@@ -13,6 +13,39 @@
 .learnBox .content {
   padding: 0;
 }
+.learnAudio,
+#learnPrivacy {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.learnAudio {
+  margin-left: auto;
+  margin-right: 12px;
+  padding-right: 20px;
+  border-right: 1px solid var(--line);
+}
+.learnAudio :is(button, select, output) {
+  font-size: 13px;
+}
+.learnAudio select {
+  padding: 6px 9px;
+}
+.learnAudio [aria-pressed='true'] .ico {
+  color: var(--hot);
+}
+.learnAudio input[type='range'] {
+  width: clamp(86px, 9vw, 122px);
+  margin-left: 6px;
+}
+.learnAudio output {
+  min-width: 38px;
+  color: #d5dfe9;
+  font-variant-numeric: tabular-nums;
+}
+#learnVoiceStatus {
+  color: #ffbd80;
+}
 .learnGrid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 315px;

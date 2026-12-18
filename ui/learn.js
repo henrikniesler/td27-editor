@@ -64,23 +64,25 @@ function openPadLearn(row) {
       t('Selected pad', 'Ausgewähltes Pad') +
       '</label><select id="learnTarget"></select></div><div id="learnState" role="status" aria-live="polite"></div></aside></div>' +
       '<div class="row learnFooter">' +
+      '<span id="learnPrivacy">' +
       ico('lock', 15) +
-      '<span>' +
       t(
         'Input mapping only. No changes to the TD-27.',
         'Nur die Zuordnung im Editor ändert sich. Das TD-27 bleibt unverändert.',
       ) +
-      '</span><span class="space"></span>' +
+      '</span><span id="learnVoiceStatus" role="status" hidden></span><span class="space"></span>' +
       btn('learnDone', nested ? t('Back to pads', 'Zurück zu Pads') : t('Done', 'Fertig')) +
       '</div>',
     'learnBox',
   )
+  padVoice.mount(learnSession)
   paintLearnKit()
 }
 function endPadLearn(back = false) {
   const q = learnSession
   learnSession = null
   if (!q) return
+  padVoice.stop(q)
   if (dlg.open) dlg.close()
   if (back && q.nested) {
     modal(t('Kit layout', 'Kit-Aufbau'), '<div id="layoutPanel"></div>', 'layoutBox')
@@ -105,6 +107,7 @@ function paintLearnState() {
   const q = learnSession
   if (!q) return
   const { d, z, hit, done, issue, reading } = q
+  padVoice.sync(q)
   const ready = learnReady(q)
   const area = $('#learnState')
   const target = learnLabel(d, z)
@@ -295,6 +298,7 @@ function captureLearnHit(note, ch, vel) {
     if (zones.length !== 1) {
       if (q.all) q.all.kicks = []
       q.issue = {
+        ambiguous: zones.length > 1,
         title: 'CH ' + (ch + 1) + '  ·  Note ' + note,
         info: zones.length
           ? t(

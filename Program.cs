@@ -29,6 +29,7 @@ sealed class EditorForm : Form
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
     readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(16, 19, 23) };
     MidiPort? port;
+    LearnSpeech? speech;
     readonly LiveInstrument instrument;
     CoreWebView2? edge;
     const string home = "https://td27.local/";
@@ -48,7 +49,7 @@ sealed class EditorForm : Form
         if (!test && (s.Width <= 1600 || s.Height <= 1000)) WindowState = FormWindowState.Maximized;
         if (test) { StartPosition = FormStartPosition.Manual; Location = new Point(-2300, 0); Size = new Size(1480, 924); ShowInTaskbar = false; }
         Controls.Add(web);
-        FormClosed += (_, _) => { port?.Dispose(); instrument.Dispose(); web.Dispose(); };
+        FormClosed += (_, _) => { CloseSpeech(); port?.Dispose(); instrument.Dispose(); web.Dispose(); };
         Shown += async (_, _) =>
         {
             int dark = 1; DwmSetWindowAttribute(Handle, 20, ref dark, 4);
@@ -71,7 +72,11 @@ sealed class EditorForm : Form
         edge.Settings.IsZoomControlEnabled = false;
         edge.Settings.IsPinchZoomEnabled = false;
         edge.NewWindowRequested += (_, a) => a.Handled = true;
-        edge.NavigationStarting += (_, a) => { if (a.Uri != home && a.Uri != home + "index.html") a.Cancel = true; };
+        edge.NavigationStarting += (_, a) =>
+        {
+            if (a.Uri != home && a.Uri != home + "index.html") a.Cancel = true;
+            else CloseSpeech();
+        };
         edge.AddWebResourceRequestedFilter("https://*/*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
         edge.WebResourceRequested += (_, a) =>
         {
@@ -109,6 +114,11 @@ sealed class EditorForm : Form
             {
                 using var j = JsonDocument.Parse(a.WebMessageAsJson); var p = j.RootElement;
                 var cmd = p.GetProperty("cmd").GetString();
+                if (cmd is "learnSpeak" or "learnSilence")
+                {
+                    SpeechCommand(cmd, p);
+                    return;
+                }
                 if (cmd != null && cmd.StartsWith("vst", StringComparison.Ordinal))
                 {
                     if (!test || cmd == "vstList") instrument.Command(cmd, p, port != null);
@@ -151,7 +161,47 @@ sealed class EditorForm : Form
         edge.Navigate(home);
     }
     Guid current;
-    void Disconnect() { current = Guid.Empty; var x = port; port = null; x?.Dispose(); if (x != null) instrument.OnDisconnect(); }
+    void Disconnect() { speech?.Silence(); current = Guid.Empty; var x = port; port = null; x?.Dispose(); if (x != null) instrument.OnDisconnect(); }
+    void CloseSpeech() { var old = speech; speech = null; old?.Dispose(); }
+    void SpeechCommand(string cmd, JsonElement p)
+    {
+        long id = 0;
+        try
+        {
+            if (cmd == "learnSilence") { speech?.Silence(); return; }
+            id = p.GetProperty("id").GetInt64();
+            var text = p.GetProperty("text").GetString();
+            var lang = p.GetProperty("lang").GetString();
+            int volume = p.GetProperty("volume").GetInt32();
+            if (id <= 0 || lang is not ("en" or "de") || volume is < 0 or > 100 ||
+                string.IsNullOrWhiteSpace(text) || text.Length > 160 || text.Any(char.IsControl))
+                throw new ArgumentException();
+            if (test) { Reply(new { type = "learnVoice", id, status = "ok" }); return; }
+            if (speech == null)
+            {
+                LearnSpeech? owner = null;
+                speech = owner = new LearnSpeech((cueId, status) =>
+                {
+                    try
+                    {
+                        BeginInvoke(() =>
+                        {
+                            if (speech == owner && !IsDisposed)
+                                Reply(new { type = "learnVoice", id = cueId, status });
+                        });
+                    }
+                    catch (InvalidOperationException) { } // editor closed
+                });
+            }
+            speech.Speak(id, text, lang, volume);
+        }
+        catch (Exception)
+        {
+            // A bad announcement must never reach the MIDI disconnect handler.
+            speech?.Silence();
+            Reply(new { type = "learnVoice", id, status = "error" });
+        }
+    }
     void Dispatch(Guid token, Action a) { try { if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { if (current == token) a(); }); } catch (InvalidOperationException) { } }
     void Fit() { var dpi = DeviceDpi / 96.0; web.ZoomFactor = Math.Clamp(Math.Min(web.Width / dpi / 1130, web.Height / dpi / 680), 0.50, 1); }
     void Reply(object obj) => edge?.PostWebMessageAsJson(JsonSerializer.Serialize(obj));

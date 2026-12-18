@@ -36,8 +36,9 @@ function sequencePlan(run) {
   }
   return validLayout(next) ? { next, targets, pending } : null
 }
-function sequenceStep(q, z) {
+function sequenceStep(q, z, skipped = false) {
   const run = q.all
+  run.skipped = skipped
   run.review = z === undefined
   q.z = z ?? run.home
   q.issue = null
@@ -50,7 +51,7 @@ function sequenceAdvance(q, hit, at) {
   else run.hits.delete(q.z)
   // Suppress a rebound or cross-trigger from the last pad.
   run.readyAt = at + 400
-  sequenceStep(q, run.fixing ? undefined : run.order[i + 1])
+  sequenceStep(q, run.fixing ? undefined : run.order[i + 1], !hit)
   run.fixing = false
 }
 function sequenceStrike(q, hit, at) {

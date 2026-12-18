@@ -491,6 +491,7 @@ function toggleArm() {
   render()
 }
 function packetIncoming(m) {
+  if (m.type === 'learnVoice') return padVoice.reply(m)
   if (m.type?.startsWith('vst')) return instrumentEvent(m)
   if (m.type === 'ports') {
     S.ins = m.inputs

@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.13.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.14.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -79,6 +79,10 @@ The 5 + 5 preset illustrates two mono pads sharing one stereo input. Its assignm
 
 Connect both TD-27 MIDI ports and read the active kit. Choose **MIDI Learn → Learn all pads**. Play the orange pad once, then follow the next prompt. Start with kick and snare, then the toms, hi-hat and cymbals in your layout. Completed pads turn green. Allow about half a second between strikes so a rebound cannot advance the sequence.
 
+**Voice prompts** are on by default for the guided run. The editor speaks one pad name at a time, including custom labels. If you miss a cue, it repeats once after eight seconds. When you reach the review, the voice asks you to check the inputs. You still decide when to apply them.
+
+Choose **Auto** to follow the interface language or select **Deutsch** or **English** independently. Adjust the voice volume and press **Listen** to hear the selected pad, even offline. The editor remembers these settings on this PC. Speech uses an installed Windows desktop voice and the default Windows speech output. If your headphones are connected to the module, make sure you can hear Windows audio there. Muting or exiting the run stops prompts. You can continue visually if a voice is unavailable.
+
 ![Guided MIDI Learn with Tom 5 highlighted and hi-hat next, simulated input](docs/sequence.png)
 
 - **Skip without touching the computer.** Once the kick has been identified, play three distinct kick strokes within 1.9 seconds. **Skip** and **Back** are also available on screen. Ambiguous notes and repeated inputs leave the prompt on the same pad.
@@ -131,7 +135,7 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.13.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.14.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
 **VST-Instrument spielen.** Klicke oben auf **VSTi** und wähle ein installiertes VST3-Instrument für Windows x64. Lade nur vertrauenswürdige Plug-ins. Ohne Modul kannst du die Bildschirm-Pads nutzen. Zum Spielen mit Hardware wählst du den MIDI-Eingang des Moduls oder verwendest die bestehende Verbindung im Lesemodus. Stelle einen Audioausgang und eine niedrige Lautstärke ein. Wähle **Instrument laden → Snare testen**. Über **Plug-in öffnen** erreichst du die Klänge und die Notenzuordnung. Schließe den Einstellungsdialog und klicke auf die Pads. **Panik** schaltet die Wiedergabe bis zur nächsten Note stumm. Mit **Entladen** gibst du das Audiogerät frei.
 
@@ -150,6 +154,10 @@ Der Editor speichert den Zustand, den das Plug-in bereitstellt, mit der Auswahl 
 **Aufbau übernehmen** speichert deine Änderungen. **Abbrechen** verwirft die Änderungen im Dialog. **Rückgängig** oder Strg+Z nimmt den letzten Schritt zurück. **Positionen zurücksetzen** stellt Positionen und Größen wieder her und behält Namen und Eingänge bei. Die Vorlagen **3 + 3** und **5 + 5** im Kit-Aufbau ersetzen auch die Zuordnung der Eingänge.
 
 **Aufbau einstellen.** Unter dem Schlagzeug **Kit-Aufbau** öffnen. Toms und Becken werden getrennt von Kick, Snare und Hi-Hat gezählt. Öffne **Eingänge · 2× Mono**. Wähle je Eingang ein Pad oder zwei Mono-Pads mit einem passenden analogen Splitter. Weise A und B einzeln zu. Sind beide belegt, verschiebe zuerst eines davon auf einen freien Platz, um auf ein Pad zurückzuschalten. Der Aufbau merkt sich auch teilweise belegte Splitter. Kick, Snare und Hi-Hat sind fest zugeordnet. Der Ride-Eingang behält seine drei Zonen. Im Beispiel teilen sich Tom 5 und Becken 5 den Eingang AUX 2. Die beiden Mono-Signale liegen auf Head und Rim. Wähle die passenden Zonen für deine Verkabelung. Bei bereits belegten Zonen tauscht der Editor die Zuordnung. **Lernen** nutzt die MIDI-Note des angeschlagenen Pads im aktiven Kit. Die Ansicht ändert keine Trigger-Einstellungen. Klang und Lautstärke lassen sich pro Zone einstellen, Trigger und Kompressor gelten für den gemeinsamen Eingang.
+
+**Sprachausgabe.** Öffne **Pad anlernen** und wähle oben **Auto**, **Deutsch** oder **English**. Bei **Auto** folgt die Stimme der Oberfläche. Lautstärke und Sprache lassen sich separat einstellen und bleiben auf diesem PC gespeichert. Mit **Anhören** testest du die Ansage des ausgewählten Pads auch ohne Modul.
+
+Im geführten Durchlauf ist die Sprachausgabe zunächst eingeschaltet. Du hörst den Namen des nächsten Pads, auch bei eigenen Bezeichnungen. Bleibt der Anschlag aus, wiederholt die Stimme die Ansage nach acht Sekunden einmal. Am Ende fordert sie dich auf, die Eingänge zu prüfen. Beim Ausschalten oder Abbrechen verstummt sie. Die Ansagen laufen lokal über eine installierte Windows-Stimme und die Windows-Standardausgabe für Sprache. Wenn du Kopfhörer am TD-27 verwendest, muss dort auch der Ton von Windows ankommen.
 
 **Alle Pads nacheinander anlernen.** Verbinde beide MIDI-Ports des TD-27 und lies das aktive Kit ein. Öffne **Pad anlernen → Alle Pads anlernen**. Spiele das orange markierte Pad einmal und folge der Anzeige. Nach Kick und Snare kommen deine Toms, die Hi-Hat und deine Becken. Bereits erkannte Pads sind grün. Lass etwa eine halbe Sekunde zwischen den Schlägen. Bei mehrdeutigen Noten oder doppelten Treffern wartet der Editor auf einen neuen Anschlag.
 
@@ -179,6 +187,7 @@ node tests/layout.cjs
 node tests/routing.cjs
 node tests/hits.cjs
 node tests/learn.cjs
+node tests/voice.cjs
 node tests/presets.cjs
 dotnet run --project tests/Audio/Audio.csproj
 dotnet publish TD27.csproj -c Release -r win-x64 --self-contained true

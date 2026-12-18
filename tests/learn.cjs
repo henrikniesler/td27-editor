@@ -42,6 +42,7 @@ for (const name of [
   'routing',
   'layout',
   'presets',
+  'voice',
   'learn',
   'sequence',
 ]) {
