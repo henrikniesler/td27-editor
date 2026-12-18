@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.11.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.12.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -75,7 +75,18 @@ The 5 + 5 preset illustrates two mono pads sharing one stereo input. Its assignm
 
 ![Pad mapping with a split input](docs/layout.png)
 
-In read-only mode, use **Learn** and hit a pad. The editor matches its channel and note against the active kit. If notes are duplicated or a pad sends no note, choose the zone manually. A layout change affects the view only. It cannot change wiring, split a trigger electrically, or create an independent third zone. Split pads have separate sound and volume controls. Input compression and trigger settings are shared.
+### Identify a pad by striking it
+
+1. Use **Connect MIDI** with the TD-27 input and output and the correct global channel. Stay in read-only mode and select the active module kit. A standalone performance input cannot read the kit map.
+2. Click **MIDI Learn** below the drums, select a pad in the picture and strike that pad on the real kit. The screen pad is silent in this window. For overlapping pads, use the list. The result shows the detected input, zone, channel, note and velocity.
+3. For a split, test each pad separately. A is Head/Bow and B is Rim/Edge. A rim note can mean either a normal rim or a second mono pad. If the split is new, choose the matching cable arrangement. An occupied input shows the proposed swap.
+4. Choose **Use input** to update the working layout, then click another pad. If you started from **Kit layout → Learn**, finish with **Apply layout**. Save or overwrite a named layout to keep the mapping with it.
+
+![MIDI Learn showing the two assignments in a proposed swap with simulated MIDI input](docs/learn.png)
+
+A [TD-27 Note On](https://static.roland.com/assets/media/pdf/TD-27_MIDI_Imple_eng04_W.pdf#page=6) carries a channel, note and velocity. The editor reads the active kit's MIDI table and checks the match again before applying a change. If multiple zones share a note on the same channel, the editor lists them and leaves the assignment unchanged. If a strike sends no note, check MIDI transmit, the pad's note setting and your splitter, or map the input by hand. Keep other MIDI sources quiet while learning.
+
+A layout change affects the view only. It cannot change wiring, split a trigger electrically, or create an independent third zone. Split pads have separate sound and volume controls. Input compression and trigger settings are shared.
 
 ## Use the editor
 
@@ -110,7 +121,7 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.11.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.12.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
 **VST-Instrument spielen.** Klicke oben auf **VSTi** und wähle ein installiertes VST3-Instrument für Windows x64. Lade nur vertrauenswürdige Plug-ins. Ohne Modul kannst du die Bildschirm-Pads nutzen. Zum Spielen mit Hardware wählst du den MIDI-Eingang des Moduls oder verwendest die bestehende Verbindung im Lesemodus. Stelle einen Audioausgang und eine niedrige Lautstärke ein. Wähle **Instrument laden → Snare testen**. Über **Plug-in öffnen** erreichst du die Klänge und die Notenzuordnung. Schließe den Einstellungsdialog und klicke auf die Pads. **Panik** schaltet die Wiedergabe bis zur nächsten Note stumm. Mit **Entladen** gibst du das Audiogerät frei.
 
@@ -130,6 +141,10 @@ Der Editor speichert den Zustand, den das Plug-in bereitstellt, mit der Auswahl 
 
 **Aufbau einstellen.** Unter dem Schlagzeug **Kit-Aufbau** öffnen. Toms und Becken werden getrennt von Kick, Snare und Hi-Hat gezählt. Öffne **Eingänge · 2× Mono**. Wähle je Eingang ein Pad oder zwei Mono-Pads mit einem passenden analogen Splitter. Weise A und B einzeln zu. Sind beide belegt, verschiebe zuerst eines davon auf einen freien Platz, um auf ein Pad zurückzuschalten. Der Aufbau merkt sich auch teilweise belegte Splitter. Kick, Snare und Hi-Hat sind fest zugeordnet. Der Ride-Eingang behält seine drei Zonen. Im Beispiel teilen sich Tom 5 und Becken 5 den Eingang AUX 2. Die beiden Mono-Signale liegen auf Head und Rim. Wähle die passenden Zonen für deine Verkabelung. Bei bereits belegten Zonen tauscht der Editor die Zuordnung. **Lernen** nutzt die MIDI-Note des angeschlagenen Pads im aktiven Kit. Die Ansicht ändert keine Trigger-Einstellungen. Klang und Lautstärke lassen sich pro Zone einstellen, Trigger und Kompressor gelten für den gemeinsamen Eingang.
 
+**Pad anlernen.** Verbinde das TD-27 über **MIDI verbinden** mit Ein- und Ausgang und wähle den richtigen globalen MIDI-Kanal. Bleib im Lesemodus beim aktiven Kit. Ein reiner VSTi-Eingang kann die Notentabelle nicht auslesen. Klicke unter dem Schlagzeug auf **Pad anlernen**, dann auf das Pad in der Grafik. Schlage das echte Pad einmal an. Der Editor zeigt Eingang, Zone, Kanal, Note und Anschlagstärke. Mit **Eingang übernehmen** änderst du die Arbeitskopie. Beim Start über **Kit-Aufbau → Lernen** am Ende zusätzlich **Aufbau übernehmen** wählen. Einen benannten Aufbau anschließend speichern oder überschreiben.
+
+Bei einem Split beide Pads einzeln testen. A entspricht Head oder Bow, B entspricht Rim oder Edge. Für einen neuen Split wählst du bei einem Randtreffer zwischen **2× Mono** und einem einzelnen Pad mit zwei Zonen. Ein belegter Eingang zeigt den vorgeschlagenen Tausch. Mehrdeutige Noten bleiben ohne Zuordnung. Wenn keine Note ankommt, MIDI-Versand, Noteneinstellung und Splitter prüfen. Andere MIDI-Quellen während des Anlernens pausieren.
+
 **Klänge bearbeiten.** Pad anklicken und rechts das Instrument wählen. Über Main und Sub kannst du zwei Sounds kombinieren. Die Vorschau erzeugt eigene Klänge. Die Werksnamen dienen der Orientierung, die Demowerte sind Beispiele. Für den Originalklang und die Effekte brauchst du das Modul. Ziehe einen Drehregler waagerecht oder klicke auf die Zahl. Mit Strg+S sicherst du das Kit. Unter **Bibliothek** kannst du das Projekt sichern oder kompatible Dateien importieren.
 
 **Samples vorbereiten.** WAVs per Drag-and-drop in Samples einfügen, zuschneiden und als WAV oder ZIP exportieren. Den Ordner `IMPORT` auf der SD-Karte nutzen. ZIP vorher entpacken. Am Modul über **USER SAMPLE → IMPORT** laden. Bei Dateinamen wie `U401_Kick.wav` kannst du freie Plätze in der lokalen Bibliothek beim Import zuordnen. Vergleiche die U-Nummern am Modul und weise sie dem Pad zu. Kitdateien enthalten nur Verweise auf die Sample-Plätze.
@@ -148,6 +163,8 @@ node tests/protocol.cjs
 node tests/transfer.cjs
 node tests/layout.cjs
 node tests/routing.cjs
+node tests/hits.cjs
+node tests/learn.cjs
 node tests/presets.cjs
 dotnet run --project tests/Audio/Audio.csproj
 dotnet publish TD27.csproj -c Release -r win-x64 --self-contained true

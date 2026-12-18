@@ -254,17 +254,54 @@ function midiCh(db, k, z) {
   let ch = db[k.m]?.[140 + z]
   return ch != null && ch < 16 ? ch : link.ch
 }
+// TD-27 KitMidi. Keep the primary notes first so normal pad highlighting
+// retains its priority. Learn must consider every possible source of a hit.
+const hitAssignments = [
+  ...noteAt.map((o, z) => [o, z]),
+  [12, 1], // snare brush uses the head channel
+  [16, 2], // cross-stick uses the rim channel
+  [52, 9], // closed hi-hat bow
+  [56, 10], // closed hi-hat edge
+  [60, 9], // pedal shares the bow channel
+]
+function matchHits(db, k, n, ch, globalCh = link.ch) {
+  const b = db?.[k?.m]
+  if (
+    !Number.isInteger(n) ||
+    n < 0 ||
+    n > 127 ||
+    !Number.isInteger(ch) ||
+    ch < 0 ||
+    ch > 15 ||
+    !Number.isInteger(globalCh) ||
+    globalCh < 0 ||
+    globalCh > 15 ||
+    byAddr.get(k?.m)?.type !== 'KitMidi' ||
+    !full(k.m, b) ||
+    b.includes(undefined)
+  )
+    return []
+  // An incomplete or corrupt block could conceal an otherwise ambiguous hit.
+  for (let z = 0; z < 24; z++) {
+    const gate = b[116 + z]
+    if (gate < 1 || gate > 80 || b[140 + z] > 16) return []
+  }
+  const hits = []
+  for (const [o, z] of hitAssignments) {
+    // Each note is four nibbles, 00 00 08 00 means OFF.
+    if (b[o] || b[o + 1] || b[o + 3] > 15) return []
+    const note = 16 * b[o + 2] + b[o + 3]
+    if (note > 128) return []
+    if (note !== n) continue
+    const assigned = b[140 + z]
+    if ((assigned === 16 ? globalCh : assigned) === ch && !hits.includes(z)) hits.push(z)
+  }
+  return hits
+}
 function matchHit(db, k, n, ch) {
-  let extra = [
-    [12, 1],
-    [16, 2],
-    [52, 9],
-    [56, 10],
-    [60, 9],
-  ]
-  for (let z = 0; z < 24; z++) if (midiNote(db, k, z) === n && midiCh(db, k, z) === ch) return z
-  for (let [o, z] of extra) if (db[k.m] && val(db[k.m], o, 4) === n && midiCh(db, k, z) === ch) return z
-  return -1
+  // Retain the old preview map before a kit is loaded. Learn never uses it.
+  if (db && k && db[k.m] === undefined && ch === link.ch) return defaultNotes.indexOf(n)
+  return matchHits(db, k, n, ch)[0] ?? -1
 }
 function packet(dev, cmd, addr, data) {
   const body = [...split7(addr), ...data]

@@ -152,7 +152,7 @@ function renderStatus() {
     S.vel +
     '</span><span class="split"></span>' +
     btn('monitor', 'MIDI  ↓ ' + link.inCount + '   ↑ ' + link.outCount, '', 'plain') +
-    '<span class="split"></span>v0.11.0'
+    '<span class="split"></span>v0.12.0'
   let busyEl = $('#busy')
   if (link.busy && !busyEl) {
     busyEl = document.createElement('div')
@@ -269,9 +269,10 @@ function kitView() {
     '</div>' +
     '<div class="canvasBottom">' +
     btn('kitSettings', ico('mix') + t('Kit settings', 'Kit-Parameter')) +
-    '<div class="space"></div><span>' +
+    btn('padLearn', ico('wave') + t('MIDI Learn', 'Pad anlernen')) +
+    '<div class="space"></div><span class="playHelp">' +
     t('Click to play · Drag to move', 'Klick zum Hören · Ziehen zum Verschieben') +
-    '</span><kbd>' +
+    '</span><kbd class="playHelp">' +
     t('Space', 'Leertaste') +
     '</kbd></div></section>' +
     '<aside class="inspect"><div class="inshead"><div class="row"><i class="marker"></i><h2>' +

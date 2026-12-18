@@ -372,6 +372,8 @@ async function act(a, x, e) {
     return
   }
   if (link.busy) return
+  if (learnSession) return learnAction(a, j)
+  if (a === 'padLearn') return openPadLearn()
   if (a.startsWith('vst')) return instrumentAction(a)
   if (a === 'layouts') return openPresets()
   if (a === 'arrange' || (dlg.open && dlg.classList.contains('arrangeBox'))) return handleArrange(a, j)

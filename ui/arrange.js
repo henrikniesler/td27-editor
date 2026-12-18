@@ -173,7 +173,7 @@ function stopPadDrag() {
 }
 document.addEventListener('pointerdown', (e) => {
   const pad = e.target.closest('.rack button[data-zone]')
-  if (!pad || !e.isPrimary || e.button !== 0 || link.busy || padDrag) return
+  if (!pad || !e.isPrimary || e.button !== 0 || link.busy || padDrag || learnSession) return
   const editing = arrangeOpen()
   if (editing !== !!pad.closest('.arrange-stage')) return
   const z = +pad.dataset.zone

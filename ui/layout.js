@@ -60,8 +60,7 @@ function validLayout(x) {
 }
 let layout = pref('layout', null),
   draft,
-  draftPreset,
-  learning = -1
+  draftPreset
 if (!validLayout(layout)) layout = defaultLayout()
 function nameZ(z) {
   let n =
@@ -94,7 +93,6 @@ function selectedBase(z = S.z) {
   return r ? r.z : starts[phys(z)]
 }
 function showLayout() {
-  learning = -1
   wiringOpen = false
   draftPreset = null
   draft = structuredClone(layout)
@@ -143,9 +141,9 @@ function layoutRows() {
           '</span>' +
           btn(
             'learn',
-            learning === i ? t('Hit…', 'Spielen…') : t('Learn', 'Lernen'),
+            t('Learn', 'Lernen'),
             i,
-            learning === i ? 'lit' : '',
+            '',
             t('Learn by MIDI note', 'Per MIDI-Note lernen'),
             !S.live || S.kit !== liveKit,
           ) +
@@ -168,12 +166,6 @@ function layoutRows() {
     '</div>'
 }
 function remap(i, z) {
-  if (routingPairs.includes(z - 1) && !routingSplit(draft, z) && learning === i) {
-    if (!confirm(t('Use two mono pads on ', 'Zwei Mono-Pads an ') + pads[phys(z)] + '?')) return
-    const res = routingMode(draft, z - 1, true)
-    if (!res.ok) return
-    draft = res.layout
-  }
   const result = routingMove(draft, i, z, true)
   if (result.ok) draft = result.layout
   else
@@ -183,30 +175,18 @@ function remap(i, z) {
         'Freien Eingang wählen oder zuerst 2× Mono aktivieren.',
       ),
     )
-  learning = -1
   layoutRows()
-}
-function learnPad(z) {
-  if ($('#layoutLibrary')?.open) return false
-  if (!$('#dialog').open || !$('#layoutPanel') || learning < 0) return false
-  if (availableZones.includes(z)) remap(learning, z)
-  return true
 }
 function editLayout(a, i) {
   if (a === 'layout') showLayout()
   if (a === 'wiring' || a === 'padmap') {
-    learning = -1
     // Record the cable choice even when its last pad is removed later.
     draft = routingNormalize(draft)
     wiringOpen = a === 'wiring'
     layoutRows()
   }
-  if (a === 'learn') {
-    learning = learning === i ? -1 : i
-    layoutRows()
-  }
+  if (a === 'learn') return openPadLearn(i)
   if (a === 'stock' || a === 'large') {
-    learning = -1
     draftPreset = null
     draft = a === 'stock' ? defaultLayout(3, 3) : defaultLayout()
     layoutRows()
@@ -220,7 +200,6 @@ function editLayout(a, i) {
     if (!saveLayout(draft, true)) return
     applyLayoutInstrument(draftPreset)
     if (!layoutChannels().some((row) => row.z === previous)) choosePad(1)
-    learning = -1
     dlg.close()
     S.mute.clear()
     S.solo.clear()
@@ -236,7 +215,6 @@ document.addEventListener('change', (e) => {
       n = +u.value
     if (!Number.isInteger(n) || n < 0 || n > 6) return
     draft = positionedLayout(draft)
-    learning = -1
     const total = () => (tom ? draft.nt : draft.nc)
     while (total() > n) removePad(draft, draft.rows[(tom ? draft.nt : draft.rows.length) - 1].z)
     while (total() < n) if (appendPad(draft, tom) === null) break

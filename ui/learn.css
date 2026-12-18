@@ -1,0 +1,137 @@
+.canvasBottom [data-do='padLearn'] .ico {
+  color: var(--hot);
+}
+@media (max-width: 1260px) {
+  .canvasBottom .playHelp {
+    display: none;
+  }
+}
+.learnBox {
+  width: min(1110px, 95vw);
+  max-height: 95vh;
+}
+.learnBox .content {
+  padding: 0;
+}
+.learnGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 315px;
+  height: min(555px, calc(94vh - 138px));
+  min-height: 320px;
+}
+.learnPanel {
+  border-left: 1px solid var(--line);
+  padding: 21px 19px;
+  overflow: auto;
+}
+.learnPanel label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: #c6d1de;
+  margin-bottom: 8px;
+}
+.learnPanel select {
+  display: block;
+  width: 100%;
+  font-size: 13px;
+  padding: 8px;
+}
+.learnPanel button {
+  justify-content: center;
+  width: 100%;
+  font-size: 13px;
+  margin-top: 8px;
+}
+.learnPanel .learnActions {
+  margin-top: 16px;
+}
+.learnCard {
+  margin: 18px 0;
+  padding: 16px;
+  border: 1px solid #3c4652;
+  border-radius: 8px;
+  background: #141a20;
+}
+.learnCard h3 {
+  font-size: 16px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.learnCard p,
+.learnProposal,
+.learnHint {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: #c0ccda;
+  line-height: 1.55;
+}
+.learnCard p {
+  margin: 6px 0 0;
+}
+.learnCard.armed {
+  background: #31251e;
+  border-color: #805038;
+}
+.learnCard.armed h3,
+.learnCard.warn h3 {
+  color: var(--hot);
+}
+.learnCard.ok {
+  background: #152c28;
+  border-color: #306e5f;
+}
+.learnCard.ok h3 {
+  color: #81e7ba;
+}
+.learnProposal {
+  margin: 14px 0 7px;
+  font-size: 14px;
+  color: #e4e9ef;
+}
+.learnHint {
+  margin: 12px 0;
+}
+.learnFooter {
+  padding: 12px 18px;
+  font-size: 13px;
+  color: #afbdcc;
+  border-top: 1px solid var(--line);
+}
+.learnFooter button {
+  min-width: 98px;
+}
+#learnKit [data-zone] {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#learnKit .roundpad.picked span {
+  background: #fe7d43;
+  color: #161b22;
+}
+#learnKit .roundpad.waiting::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  border: 2px solid #ff9653;
+  box-shadow: 0 0 22px #ff8c4755;
+  pointer-events: none;
+}
+@media (max-height: 740px) {
+  .learnBox .dhead,
+  .learnFooter {
+    padding: 10px 16px;
+  }
+  .learnPanel {
+    padding: 15px;
+  }
+  .learnCard {
+    margin: 12px 0;
+    padding: 12px;
+  }
+  .learnGrid {
+    height: calc(94vh - 115px);
+  }
+}

@@ -62,6 +62,7 @@ window.toast = (msg) => {
   toastTime = setTimeout(() => e.classList.remove('show'), 4000)
 }
 let offline = pref('offline', {}),
+  learnSession = null,
   db = offline,
   hw = {},
   undo = [],
@@ -432,6 +433,7 @@ async function loadKit(i, program = false) {
   })
 }
 function closeLink() {
+  if (learnSession) endPadLearn()
   guard++
   link.close()
   queuedKit = undefined
@@ -511,9 +513,11 @@ link.onEdit = (a, v) => {
   let o = a - b.addr
   if (eq(db[b.addr].slice(o, o + v.length), v)) return
   put(db[b.addr], o, v)
+  if (learnSession && b.addr === K().m) resetLearnHit()
   if (S.tab !== 'samples') queueRender()
 }
 function followKit(i) {
+  if (learnSession && i !== liveKit) endPadLearn()
   liveKit = i
   if (link.busy) queuedKit = i
   else if (i !== S.kit) loadKit(i, false)
@@ -524,13 +528,16 @@ link.onVoice = (b) => {
     followKit(b[1])
     return
   }
-  if ((b[0] & 240) !== 144 || !b[2]) return
+  if ((b[0] & 240) !== 144 || b.length !== 3 || !b[2] || !okBytes(b.slice(1))) return
+  if (learnSession) {
+    captureLearnHit(b[1], b[0] & 15, b[2])
+    return
+  }
   let z = matchHit(db, K(), b[1], b[0] & 15)
   link.record(
     'CH ' + ((b[0] & 15) + 1) + '   Note ' + b[1] + '   v' + b[2] + '   ' + (z >= 0 ? zoneText(z) : '—'),
   )
   if (z < 0) return
-  if (learnPad(z)) return
   if (
     S.auto &&
     S.z !== z &&

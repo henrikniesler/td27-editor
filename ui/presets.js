@@ -119,7 +119,6 @@ function openPresets() {
   const target = arrangeOpen() ? 'arrange' : dlg.open && $('#layoutPanel') ? 'map' : 'kit'
   const source = target === 'arrange' ? arrangement.d : target === 'map' ? draft : layout
   if (!validLayout(source)) return alert(t('Please name each pad first.', 'Bitte zuerst jedes Pad benennen.'))
-  learning = -1
   if (target === 'map') layoutRows()
   const items = presetItems(),
     previous = pref('previousLayout', null)
