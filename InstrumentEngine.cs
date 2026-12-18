@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
@@ -31,7 +32,8 @@ internal sealed class InstrumentEngine : IDisposable
         return key?.GetSubKeyNames().Order(StringComparer.OrdinalIgnoreCase).ToArray() ?? [];
     }
 
-    public InstrumentEngine(string path, string output, int latencyMs, int volume, Action<string> error)
+    public InstrumentEngine(string path, string output, int latencyMs, int volume, Action<string> error,
+        string? restorePath = null)
     {
         this.error = error;
         try
@@ -42,7 +44,7 @@ internal sealed class InstrumentEngine : IDisposable
                 if (!AsioNames().Contains(driver, StringComparer.OrdinalIgnoreCase))
                     throw new ArgumentException("ASIO driver not found.");
                 asio = AsioDevice.Open(driver);
-                renderer = new Renderer(path, asio.CurrentSampleRate, volume);
+                renderer = new Renderer(path, asio.CurrentSampleRate, volume, restorePath);
                 Name = renderer.Plugin.ClassInfo.Name;
                 asio.InitPlayback(new AsioPlaybackOptions { Source = renderer.ToWaveProvider() });
                 asio.Stopped += OnStopped;
@@ -65,7 +67,7 @@ internal sealed class InstrumentEngine : IDisposable
                 if (latencyMs <= 10) builder.WithLowLatency();
                 player = builder.Build();
                 int rate = player.DeviceMixFormat.SampleRate;
-                renderer = new Renderer(path, rate, volume);
+                renderer = new Renderer(path, rate, volume, restorePath);
                 Name = renderer.Plugin.ClassInfo.Name;
                 player.Init(renderer.ToWaveProvider());
                 player.PlaybackStopped += OnStopped;
@@ -101,6 +103,14 @@ internal sealed class InstrumentEngine : IDisposable
         if (editor.WindowState == FormWindowState.Minimized) editor.WindowState = FormWindowState.Normal;
         if (!editor.Visible) editor.Show();
         editor.Activate();
+    }
+
+    public void SavePreset(string path)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (Environment.CurrentManagedThreadId != uiThread)
+            throw new InvalidOperationException("Save on the instrument's UI thread.");
+        renderer.SavePreset(path);
     }
 
     public void Send(byte[] packet)
@@ -161,12 +171,13 @@ internal sealed class InstrumentEngine : IDisposable
         private readonly int channels;
         private readonly float[] scratch;
         private readonly InstrumentEvents events = new();
+        private readonly System.Threading.Lock renderGate = new();
         private volatile float gain;
         private volatile bool silenced;
         private bool disposed;
         public WaveFormat WaveFormat { get; }
 
-        public Renderer(string path, int rate, int volume)
+        public Renderer(string path, int rate, int volume, string? restorePath = null)
         {
             if (rate <= 0) throw new InvalidOperationException("Invalid device sample rate.");
             if (!Path.IsPathFullyQualified(path) || !path.EndsWith(".vst3", StringComparison.OrdinalIgnoreCase))
@@ -179,6 +190,7 @@ internal sealed class InstrumentEngine : IDisposable
                 Plugin = module.CreatePlugin(cls, rate, 1024);
                 if (!Plugin.IsInstrument || Plugin.OutputChannelCount < 1)
                     throw new InvalidOperationException("The instrument has no usable audio output.");
+                if (restorePath != null) new PresetState(Plugin).Restore(restorePath);
                 source = new Vst3InstrumentSampleProvider(Plugin);
                 events.Install(Plugin);
                 channels = source.WaveFormat.Channels;
@@ -194,6 +206,29 @@ internal sealed class InstrumentEngine : IDisposable
         }
 
         public void SetVolume(int volume) => gain = Math.Clamp(volume, 0, 100) / 100f;
+
+        public void SavePreset(string path)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            PresetState.CheckPath(path);
+            if (Path.Exists(path)) throw new IOException("The preset already exists.");
+            // Only the two native calls need exclusive access. File I/O is outside
+            // the gate so the audio thread can resume before the save completes.
+            byte[] component, controller;
+            lock (renderGate) (component, controller) = new PresetState(Plugin).Capture();
+            string temp = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+            var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            try
+            {
+                using (stream)
+                {
+                    Vst3Preset.Write(stream, Plugin.ClassInfo.ClassId, component, controller);
+                    stream.Flush(true);
+                }
+                File.Move(temp, path, overwrite: false);
+            }
+            catch { File.Delete(temp); throw; }
+        }
 
         public void Send(ReadOnlySpan<byte> packet)
         {
@@ -238,6 +273,18 @@ internal sealed class InstrumentEngine : IDisposable
 
         public int Read(Span<float> output)
         {
+            // Never wait on a potentially slow getState inside a driver callback.
+            if (!renderGate.TryEnter())
+            {
+                output.Clear();
+                return output.Length & ~1;
+            }
+            try { return Render(output); }
+            finally { renderGate.Exit(); }
+        }
+
+        private int Render(Span<float> output)
+        {
             int length = output.Length & ~1;
             for (int offset = 0; offset < length;)
             {
@@ -273,6 +320,86 @@ internal sealed class InstrumentEngine : IDisposable
             disposed = true;
             try { Plugin?.Dispose(); }
             finally { module.Dispose(); }
+        }
+    }
+
+    // NAudio.Vst3 3.4.0's public LoadPreset discards the native setState result,
+    // and SavePreset silently replaces failures with empty chunks. Keep its stream
+    // adapter and standard file format, but check each actual plug-in return code.
+    // Like the MIDI adapter below, revalidate these hooks when changing NAudio.
+    private sealed class PresetState(Vst3Plugin plugin)
+    {
+        private const int NotImplemented = unchecked((int)0x80004001);
+
+        [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "CaptureBlob")]
+        private static extern byte[] CaptureBlob(Vst3Plugin? type, Func<nint, int> write);
+        [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ApplyBlob")]
+        private static extern void ApplyBlob(Vst3Plugin? type, Func<nint, int> read, byte[] bytes);
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_hasSeparateController")]
+        private static extern ref bool HasSeparateController(Vst3Plugin plugin);
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_processing")]
+        private static extern ref bool Processing(Vst3Plugin plugin);
+
+        // The three COM interfaces are internal to NAudio. Use their generated
+        // interop methods so no raw native vtable offsets are needed.
+        private int Call(string field, string method, object arg, bool optional = false)
+        {
+            var info = typeof(Vst3Plugin).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance);
+            var target = info?.GetValue(plugin);
+            if (target == null || info!.FieldType.GetMethod(method) is not { } entry)
+                throw new NotSupportedException("The VST3 state adapter is incompatible with this host.");
+            int hr = (int)entry.Invoke(target, [arg])!;
+            if (hr != 0 && !(optional && hr == NotImplemented))
+                throw new InvalidOperationException($"VST3 {field[1..]}.{method} failed (0x{hr:X8}).");
+            return hr;
+        }
+
+        public static void CheckPath(string path)
+        {
+            if (!Path.IsPathFullyQualified(path) || !path.EndsWith(".vstpreset", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Expected an absolute .vstpreset path.");
+        }
+
+        public (byte[], byte[]) Capture()
+        {
+            var component = CaptureBlob(null, p => Call("_component", "GetState", p));
+            if (component.Length == 0) throw new InvalidDataException("The instrument returned no preset state.");
+            // A combined component/controller may store everything in Comp.
+            var controller = CaptureBlob(null, p => Call("_controller", "GetState", p, optional: true));
+            return (component, controller);
+        }
+
+        public void Restore(string path)
+        {
+            CheckPath(path);
+            var state = Vst3Preset.Read(path);
+            if (state.FormatVersion != 1 || state.ComponentState.Length == 0)
+                throw new InvalidDataException("Unsupported or empty VST3 preset.");
+            if (!string.Equals(state.ClassId, plugin.ClassInfo.ClassId, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("This preset belongs to a different VST3 instrument.");
+
+            // Only during construction, before the audio device starts. On failure
+            // the constructor disposes the stopped instance without playing a note.
+            Call("_processor", "SetProcessing", (byte)0, optional: true);
+            Processing(plugin) = false;
+            Apply("_component", "SetState", state.ComponentState);
+            if (HasSeparateController(plugin))
+                Apply("_controller", "SetComponentState", state.ComponentState, optional: true);
+            if (state.ControllerState is { Length: > 0 } controller)
+                Apply("_controller", "SetState", controller);
+            Call("_processor", "SetProcessing", (byte)1, optional: true);
+            Processing(plugin) = true;
+        }
+
+        private void Apply(string field, string method, byte[] data, bool optional = false)
+        {
+            bool called = false;
+            ApplyBlob(null, p =>
+            {
+                called = true;
+                return Call(field, method, p, optional);
+            }, data);
+            if (!called) throw new InvalidOperationException("Could not initialize the VST3 state stream.");
         }
     }
 

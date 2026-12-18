@@ -20,7 +20,10 @@ function readPresets() {
   } catch {}
   return null // never overwrite an unreadable library
 }
-function changePresets(action, index, name, source) {
+function validInstrument(ref) {
+  return ref && typeof ref.id === 'string' && /^[a-f0-9]{32}$/.test(ref.id) && !!presetText(ref.name)
+}
+function changePresets(action, index, name, source, instrument) {
   const data = readPresets()
   if (!data || !Number.isInteger(index) || (action === 'save' ? index !== -1 : !data[index])) return false
   if (action === 'save' || action === 'rename') {
@@ -33,15 +36,21 @@ function changePresets(action, index, name, source) {
       return false
   }
   if ((action === 'save' || action === 'update') && !validLayout(source)) return false
+  if (instrument != null && !validInstrument(instrument)) return false
+  const link = instrument ? { instrument: { id: instrument.id, name: instrument.name } } : {}
   switch (action) {
     case 'save':
-      data.push({ name, layout: positionedLayout(source) })
+      data.push({ name, layout: positionedLayout(source), ...link })
       break
     case 'rename':
       data[index].name = name
       break
     case 'update':
       data[index].layout = positionedLayout(source)
+      if (instrument !== undefined) {
+        delete data[index].instrument
+        Object.assign(data[index], link)
+      }
       break
     case 'remove':
       data.splice(index, 1)
@@ -55,7 +64,8 @@ function sameLayout(a, b) {
   return (
     validLayout(a) &&
     validLayout(b) &&
-    JSON.stringify(positionedLayout(a)) === JSON.stringify(positionedLayout(b))
+    JSON.stringify(routingNormalize(positionedLayout(a))) ===
+      JSON.stringify(routingNormalize(positionedLayout(b)))
   )
 }
 function presetItems() {
@@ -78,7 +88,25 @@ function layoutButton(detail = false) {
     : ''
   return btn('layouts', ico('folder', 16) + label + info + ico('down', 13), '', 'layoutButton')
 }
-let shelf
+let shelf,
+  captureSequence = 0
+function applyLayoutInstrument(selected) {
+  if (!selected) return
+  savePref('chosenLayout', selected.name)
+  if (!selected.instrument) return
+  // Even identical pad layouts can have completely different sounds.
+  const id = selected.instrument.id
+  if (!validInstrument(selected.instrument) || !readPresets()?.some((p) => p.instrument?.id === id)) {
+    toast(
+      t(
+        'Saved instrument unavailable. Load the layout again.',
+        'Gespeichertes Instrument fehlt. Aufbau neu laden.',
+      ),
+    )
+    return
+  }
+  sendHost('vstLoadPreset', { id })
+}
 function libraryAction(key, text, cls = '') {
   return '<button type="button" class="' + cls + '" data-lib="' + key + '">' + text + '</button>'
 }
@@ -121,6 +149,7 @@ function openPresets() {
     '">' +
     libraryAction('save', ico('save', 16) + t('Save', 'Speichern')) +
     '<span id="presetStatus" role="status"></span></div>' +
+    '<div id="presetAudio" class="row"><label class="row"><input type="checkbox" id="includeVst"><span></span></label><small></small></div>' +
     '<div class="presetBody"><aside id="layoutChoices"></aside><div class="presetPane canvas">' +
     '<div class="presetHeading"><h3 id="presetTitle"></h3><span class="space"></span><small>' +
     t('Preview', 'Vorschau') +
@@ -156,7 +185,7 @@ function showPresets(msg = '') {
     '" title="' +
     esc(p.name) +
     '">' +
-    ico(p.index !== undefined ? 'kit' : 'lock', 16) +
+    ico(p.instrument ? 'keys' : p.index !== undefined ? 'kit' : 'lock', 16) +
     '<span>' +
     esc(p.name) +
     '</span><small>' +
@@ -189,7 +218,8 @@ function showPresets(msg = '') {
   $('#layoutChoices').scrollTop = oldTop
   $('#layoutChoices [aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
   const d = selected.layout
-  $('#presetTitle').textContent = selected.name
+  $('#presetTitle').textContent =
+    selected.name + (selected.instrument ? '  ·  VSTi  /  ' + selected.instrument.name : '')
   $('#layoutPreview').innerHTML = drums(d)
   for (const pad of $$('#layoutPreview button')) {
     pad.classList.remove('picked')
@@ -202,19 +232,35 @@ function showPresets(msg = '') {
     t(' cymbals', ' Becken') +
     '   +   Hi-Hat   ·   ' +
     (d.left ? t('Left-handed', 'Linkshänder') : t('Right-handed', 'Rechtshänder')) +
-    (d.rows.some((r) => splitZone(r.z, d.rows)) ? '   ·   SPLIT' : '')
+    (routingPairs.some((h) => routingSplit(d, h)) ? '   ·   SPLIT' : '')
   for (const b of $$(
     '.presetFooter [data-lib=rename],.presetFooter [data-lib=update],.presetFooter [data-lib=remove]',
   ))
     b.disabled = selected.index === undefined
   $('#layoutLibrary [data-lib=load]').disabled = selected === working
   shelf.rename = false
+  presetAudioOptions()
   $('#presetName').value = ''
   $('#presetLabel').textContent = t('Save current layout as', 'Aktuellen Aufbau speichern als')
   $('#layoutLibrary [data-lib=save]').innerHTML = ico('save', 16) + t('Save', 'Speichern')
   presetStatus(msg)
 }
+function presetAudioOptions() {
+  if (!shelf || shelf.saving) return
+  const ready = vi.state === 'ready'
+  const keep = shelf.selected.instrument
+  const box = $('#includeVst')
+  $('#presetAudio').hidden = shelf.rename || !(ready || keep)
+  box.checked = ready || !!keep
+  $('#presetAudio span').textContent = ready
+    ? t('Save VSTi settings', 'VSTi-Einstellungen speichern') + '  ·  ' + vi.name
+    : t('Keep saved VSTi on overwrite', 'Beim Überschreiben gespeichertes VSTi behalten')
+  $('#presetAudio small').textContent = ready
+    ? t('Includes the current plug-in kit', 'Mit dem aktuellen Kit des Plug-ins')
+    : (keep?.name ?? '')
+}
 function dismissPresets() {
+  if (shelf?.saving) return
   $('#layoutLibrary').close()
   $('#layoutLibrary').replaceChildren()
   shelf = null
@@ -227,10 +273,12 @@ function loadPreset() {
   if (target === 'arrange') {
     rememberArrangement()
     arrangement.d = d
+    arrangement.pending = selected
     if (!padPosition(d, arrangement.z)) arrangement.z = 1
     paintArrangement()
   } else if (target === 'map') {
     draft = d
+    draftPreset = selected
     layoutRows()
   } else {
     const old = selectedBase()
@@ -240,13 +288,14 @@ function loadPreset() {
     S.mute.clear()
     S.solo.clear()
     lastMove = null
-    savePref('chosenLayout', selected.name)
+    applyLayoutInstrument(selected)
     render()
   }
   dismissPresets()
 }
 function presetCommand(action) {
-  const { working, selected, items } = shelf
+  if (shelf.saving) return
+  const { selected, items } = shelf
   if (action === 'cancel' || action === 'close') return dismissPresets()
   if (action === 'load') return loadPreset()
   if (action === 'previous') {
@@ -256,6 +305,7 @@ function presetCommand(action) {
   const input = $('#presetName')
   if (action === 'rename') {
     shelf.rename = true
+    presetAudioOptions()
     $('#presetLabel').textContent = t('Rename selected layout', 'Auswahl umbenennen')
     $('#layoutLibrary [data-lib=save]').innerHTML = ico('check', 16) + t('Rename', 'Umbenennen')
     input.value = selected.name
@@ -274,12 +324,19 @@ function presetCommand(action) {
     )
       return presetStatus(t('This name is already in use.', 'Dieser Name ist bereits vergeben.'), true)
   }
+  const include = $('#includeVst').checked
+  const capture = include && vi.state === 'ready' && !shelf.rename
+  const detail = capture
+    ? t(' Save current VSTi settings too.', ' Aktuelle VSTi-Einstellungen werden mitgespeichert.')
+    : selected.instrument && !include
+      ? t(' This will remove the saved VSTi.', ' Das gespeicherte VSTi wird entfernt.')
+      : ''
   if (
     action === 'update' &&
     !confirm(
       t(
-        'Replace “' + selected.name + '” with the current layout?',
-        '„' + selected.name + '“ durch den aktuellen Aufbau ersetzen?',
+        'Replace “' + selected.name + '” with the current layout?' + detail,
+        '„' + selected.name + '“ durch den aktuellen Aufbau ersetzen?' + detail,
       ),
     )
   )
@@ -294,12 +351,57 @@ function presetCommand(action) {
     )
   )
     return
-  if (!changePresets(action, index, name, working.layout))
+  if ((action === 'save' || action === 'update') && capture) {
+    const request = ++captureSequence
+    shelf.saving = { request, action, index, name }
+    $('#layoutLibrary').setAttribute('aria-busy', 'true')
+    for (const el of $$('#layoutLibrary button:enabled,#layoutLibrary input:enabled')) {
+      el.dataset.pending = ''
+      el.disabled = true
+    }
+    presetStatus(t('Saving instrument…', 'Instrument wird gespeichert…'))
+    sendHost('vstCapture', { request })
+    return
+  }
+  finishPreset(action, index, name, include ? undefined : null)
+}
+function receiveCapture(m) {
+  const job = shelf?.saving
+  if (!job || m.request !== job.request) return
+  shelf.saving = null
+  $('#layoutLibrary').removeAttribute('aria-busy')
+  for (const el of $$('#layoutLibrary [data-pending]')) {
+    delete el.dataset.pending
+    el.disabled = false
+  }
+  if (m.error || !validInstrument(m)) {
+    presetAudioOptions()
+    return presetStatus(
+      m.error && m.error !== 'capture'
+        ? m.error
+        : t('Could not save VSTi. Layout unchanged.', 'VSTi nicht gespeichert. Aufbau unverändert.'),
+      true,
+    )
+  }
+  finishPreset(job.action, job.index, job.name, { id: m.id, name: m.name })
+}
+function finishPreset(action, index, name, instrument) {
+  const { working, selected } = shelf
+  if (!changePresets(action, index, name, working.layout, instrument)) {
+    if (instrument) sendHost('vstForget', { id: instrument.id })
     return presetStatus(
       t('Could not save changes on this PC.', 'Änderungen konnten nicht gespeichert werden.'),
       true,
     )
+  }
   shelf.items = presetItems()
+  if (
+    (action === 'update' || action === 'remove') &&
+    validInstrument(selected.instrument) &&
+    !shelf.items.some((p) => p.instrument?.id === selected.instrument.id)
+  ) {
+    sendHost('vstForget', { id: selected.instrument.id })
+  }
   shelf.selected =
     action === 'remove'
       ? (matchingItem(working.layout, shelf.items) ?? working)
@@ -316,7 +418,7 @@ function presetCommand(action) {
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('#layoutLibrary button')
-  if (!b || b.disabled || !shelf) return
+  if (!b || b.disabled || !shelf || shelf.saving) return
   if (b.dataset.item) {
     shelf.selected = shelf.items.find((p) => p.id === b.dataset.item)
     showPresets()

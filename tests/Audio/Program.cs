@@ -34,13 +34,24 @@ internal static class Program
         _ = dispatcher.Handle;
         dispatcher.BeginInvoke(async () =>
         {
+            string path = Path.GetFullPath(args[0]);
+            string snapshot = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".vstpreset");
             try
             {
-                using var renderer = new InstrumentEngine.Renderer(Path.GetFullPath(args[0]), 48000, 50);
-                await Task.Run(() => CheckDrumAudio(renderer));
+                using (var renderer = new InstrumentEngine.Renderer(path, 48000, 50))
+                {
+                    await Task.Run(() => CheckDrumAudio(renderer));
+                    renderer.SavePreset(snapshot);
+                    Check(new FileInfo(snapshot).Length > 48);
+                    try { renderer.SavePreset(snapshot); Check(false); }
+                    catch (IOException) { }
+                }
+                using var restored = new InstrumentEngine.Renderer(path, 48000, 50, snapshot);
+                await Task.Run(() => CheckDrumAudio(restored));
+                Console.WriteLine("PASS | VST3 state stored and loaded in a fresh instance");
             }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
-            finally { ctx.ExitThread(); }
+            finally { File.Delete(snapshot); ctx.ExitThread(); }
         });
         Application.Run(ctx);
         return Environment.ExitCode;

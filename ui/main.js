@@ -448,6 +448,8 @@ async function act(a, x, e) {
       break
     }
     case 'layout':
+    case 'wiring':
+    case 'padmap':
     case 'layoutSave':
     case 'learn':
     case 'stock':

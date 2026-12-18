@@ -127,6 +127,14 @@ function paintInstrument() {
       ? btn('vstStop', t('Unload', 'Entladen'), '', '', '', vi.state === 'stopping') +
         btn('vstEditor', ico('keys') + t('Open plug-in', 'Plug-in öffnen'), '', 'primary', '', !playing)
       : btn(
+          'vstStartPreset',
+          ico('folder', 16) + t('Load preset…', 'Preset laden…'),
+          '',
+          '',
+          '.vstpreset',
+          vi.plugin < 0 || !vi.outputs.length,
+        ) +
+        btn(
           'vstStart',
           ico('play', 16) + t('Load instrument', 'Instrument laden'),
           '',
@@ -154,6 +162,7 @@ function instrumentAction(a) {
     case 'vstBrowse':
       sendHost('vstBrowse')
       break
+    case 'vstStartPreset':
     case 'vstStart': {
       if (viActive() || vi.plugin < 0) return
       if (S.live) vi.input = -1
@@ -163,7 +172,7 @@ function instrumentAction(a) {
       savePref('vstOutput', vi.outputs[output])
       savePref('vstLatency', latency)
       viRefresh()
-      sendHost('vstStart', { plugin, output, input, latency, volume })
+      sendHost(a, { plugin, output, input, latency, volume })
       break
     }
     case 'vstStop':
@@ -181,6 +190,45 @@ function instrumentAction(a) {
   }
 }
 function instrumentEvent(m) {
+  if (m.type === 'vstCaptured') return receiveCapture(m)
+  if (m.type === 'vstRestore') {
+    const { plugin, output, input, latency, volume, missingInput } = m
+    Object.assign(vi, {
+      state: 'loading',
+      error: '',
+      format: '',
+      name: vi.plugins[plugin],
+      plugin,
+      output,
+      input,
+      latency,
+      volume,
+      missingInput,
+    })
+    viRefresh()
+    presetAudioOptions()
+    return
+  }
+  if (m.type === 'vstRecallError') {
+    const issue =
+      m.error === 'plugin'
+        ? t('Plug-in not found.', 'Plug-in nicht gefunden.')
+        : m.error === 'output'
+          ? t(
+              'Reconnect the saved audio output and try again.',
+              'Gespeicherten Audioausgang anschließen und erneut laden.',
+            )
+          : t(
+              'The saved VSTi settings are missing or damaged.',
+              'Gespeicherte VSTi-Einstellungen fehlen oder sind beschädigt.',
+            )
+    alert(t('Layout loaded. VSTi unchanged. ', 'Aufbau geladen. VSTi unverändert. ') + issue)
+    return
+  }
+  if (m.type === 'vstForgetError') {
+    toast(t('Could not remove the old VSTi file.', 'Alte VSTi-Datei konnte nicht gelöscht werden.'))
+    return
+  }
   if (m.type === 'vstIn') {
     if (vi.state !== 'ready') return
     const z = matchHit(db, K(), m.note, m.channel)
@@ -226,6 +274,13 @@ function instrumentEvent(m) {
   }
   if (m.type !== 'vst') return
   Object.assign(vi, { state: m.state, name: m.name || '', format: m.format || '', error: m.error || '' })
+  if (vi.state === 'ready' && vi.missingInput)
+    vi.error = t(
+      'Saved MIDI input unavailable. Use screen pads or Connect MIDI.',
+      'MIDI-Eingang fehlt. Bildschirm-Pads nutzen oder MIDI verbinden.',
+    )
+  if (vi.state !== 'loading') vi.missingInput = false
+  presetAudioOptions()
   viRefresh()
   if (!(dlg.open && dlg.classList.contains('vstPanel'))) {
     if (vi.error) toast(vi.error)

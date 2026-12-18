@@ -60,6 +60,34 @@
 #presetStatus.error {
   color: var(--hot);
 }
+#presetAudio[hidden] {
+  display: none;
+}
+#presetAudio {
+  justify-content: space-between;
+  padding: 9px 20px;
+  background: #1b242c;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+#presetAudio label {
+  cursor: pointer;
+  min-width: 0;
+  gap: 9px;
+}
+#presetAudio span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#presetAudio small {
+  white-space: nowrap;
+  font-size: 12px;
+  color: #b8c5d1;
+}
+#presetAudio:not([hidden]) + .presetBody {
+  height: min(525px, calc(93vh - 228px));
+}
 .presetBody {
   height: min(540px, calc(93vh - 190px));
   min-height: 320px;

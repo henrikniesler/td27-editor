@@ -152,7 +152,7 @@ function renderStatus() {
     S.vel +
     '</span><span class="split"></span>' +
     btn('monitor', 'MIDI  ↓ ' + link.inCount + '   ↑ ' + link.outCount, '', 'plain') +
-    '<span class="split"></span>v0.10.0'
+    '<span class="split"></span>v0.11.0'
   let busyEl = $('#busy')
   if (link.busy && !busyEl) {
     busyEl = document.createElement('div')
@@ -283,8 +283,11 @@ function kitView() {
       S.z - starts[S.pad],
     ) +
     '</div>' +
-    (S.pad >= 9 || splitZone(S.z)
-      ? '<small class="connection">' + zoneText(S.z) + (splitZone(S.z) ? ' · SPLIT' : '') + '</small>'
+    (S.pad >= 9 || routingSplit(layout, S.z)
+      ? '<small class="connection">' +
+        zoneText(S.z) +
+        (routingSplit(layout, S.z) ? ' · SPLIT' : '') +
+        '</small>'
       : '') +
     '<div class="layers">' +
     [0, 1]

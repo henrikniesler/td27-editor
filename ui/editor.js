@@ -641,7 +641,8 @@ function audition(z = S.z, velocity = S.velocity) {
     if (gain <= 0) continue
     level += 20 * Math.log10(gain)
     if (b[8] === 1) {
-      window.playTd27Sample(id + 1, level, pan, tune)
+      // Imported WAVs keep their own dynamics. Scale quieter pad strikes too.
+      window.playTd27Sample(id + 1, level + 20 * Math.log10(clamp(velocity, 1, 127) / 127), pan, tune)
       continue
     }
     window.demoHit({

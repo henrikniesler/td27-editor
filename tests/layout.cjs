@@ -12,7 +12,7 @@ const context = vm.createContext({
   localStorage: { getItem: (k) => data.get(k), setItem: (k, v) => data.set(k, v) },
 })
 context.window = context
-for (let f of ['names', 'params', 'engine', 'editor', 'visual', 'views', 'layout']) {
+for (let f of ['names', 'params', 'engine', 'editor', 'visual', 'views', 'routing', 'layout']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'ui', f + '.js'), 'utf8'), context, {
     filename: f + '.js',
   })

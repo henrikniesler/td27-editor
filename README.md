@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.10.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.11.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -24,7 +24,7 @@ Factory titles and instrument IDs are lookup data. Offline demo kits use illustr
 3. Choose a stereo output. Start with **WASAPI · Windows default** at low volume. You can also select an installed ASIO driver. The ASIO driver controls its buffer. The WASAPI buffer target is a request, not a latency measurement.
 4. Click **Load instrument**, then **Test snare**. Use **Open plug-in** to pick sounds and set the drum map in the instrument's own window. Close the setup dialog to play the drum graphic. Closing the plug-in window leaves audio running. Choose **Panic** to silence playback until the next host note. **Unload** releases the instrument so you can change devices.
 
-Hardware notes, velocity, controller input including CC4, pitch bend and pressure reach the host without a round trip through the web view. Controller response and cymbal chokes depend on plug-in support and mapping. Screen hits use the current kit's MIDI notes and channels. While an instrument is active they trigger it exclusively. The plug-in has its own sound controls and sample library. The TD-27 inspector and mixer still edit TD-27 kit data. Store custom instrument settings in the plug-in before unloading. Live hosting supports one instrument at a time and uses the first stereo pair. VST2 DLLs are unsupported.
+Hardware notes, velocity, controller input including CC4, pitch bend and pressure reach the host without a round trip through the web view. Controller response and cymbal chokes depend on plug-in support and mapping. Screen hits use the current kit's MIDI notes and channels. While an instrument is active they trigger it exclusively. The plug-in has its own sound controls and sample library. The TD-27 inspector and mixer still edit TD-27 kit data. Live hosting supports one instrument at a time and uses the first stereo pair. VST2 DLLs are unsupported.
 
 ![Setting up a live instrument](docs/live.png)
 
@@ -34,7 +34,13 @@ Open **Layouts** above the drum graphic, type a name such as **Rehearsal** and c
 
 Copies include pad counts, names, positions, sizes, mirror setting, cymbal finish and input zones. Edits affect your working copy. You can rename, overwrite or delete your own snapshots. The built-in presets are protected. When opened from **Arrange** or **Kit layout**, loading replaces the draft until you choose **Apply layout**. A named copy saved there stays in the library even if you cancel the draft.
 
-Layouts are local to this PC and shared across kits. They are separate from kit files, plug-in states and module data.
+### Recall an instrument with a layout
+
+1. Open **VSTi**, select your installed instrument and choose **Load instrument**. To start from an existing trusted `.vstpreset` file, select its instrument first, then choose **Load preset**. The host checks the plug-in class.
+2. Choose a kit in the plug-in, wait for the samples to load and close its window. Leave the instrument running. Open **Layouts**, check **Save VSTi settings** and save **Live**. For an existing layout choose **Overwrite**. The editor saves the current pad layout and the state the plug-in supplies, including its kit selection when supported.
+3. Choose **Live → Load layout** to recall it, even if the pads are already in the right positions. Inside **Arrange** or **Kit layout**, recall waits for **Apply layout**. A preview, an app restart or loading a layout without a VSTi leaves the instrument alone. Save current changes before switching. Loading a linked layout restarts the instrument and can take time. Save between songs, as capture can briefly interrupt the audio.
+
+Layouts are local to this PC and shared across TD-27 kits. VST3 snapshots and device choices live in `%LOCALAPPDATA%\TD27-KitStudio\Instruments`. They stay separate from the editor's kit files and module settings. Keep the plug-in and its sample libraries installed. The saved audio output must be available. A connected TD-27 takes priority over a separate MIDI input. Missing or ambiguous MIDI inputs fall back to screen pads. A muted active host remains muted on recall.
 
 ![Preview of a saved rehearsal layout](docs/layouts.png)
 
@@ -51,6 +57,10 @@ Open **Arrange** under the drum graphic for a larger view from the drummer's sea
 ![Arranging a five-tom kit and resizing Tom 5](docs/arrange.png)
 
 Use **Kit layout** to rename pads, change their physical inputs and zones, or mirror the kit for a left-handed player. Picking an occupied zone swaps assignments. Check the suggested input of each newly added pad. The **3 + 3** and **5 + 5** presets replace both positions and assignments when applied.
+
+Open **Kit layout → Inputs · 2× Mono** to map a cable. Choose **1 pad** to use all zones of one pad or **2× Mono** for a compatible analog splitter. Set A (Head/Bow) and B (Rim/Edge) independently. Choose a pad on a free input to move it. When both sides are occupied, move one pad before switching back. Apply the layout or save it by name to keep even a partly assigned split. The kick, snare and hi-hat stay fixed. The ride input keeps its three zones. The map describes wiring and never configures the module's trigger type or rewrites kit sounds.
+
+![Choosing an input and assigning two mono pads](docs/inputs.png)
 
 The 5 + 5 preset illustrates two mono pads sharing one stereo input. Its assignments are examples. Verify your actual wiring.
 
@@ -96,15 +106,19 @@ Choose a digital pad model manually according to its registration order. Check t
 - `.td27kit` holds one editor kit. Connect and load the destination slot, enable live editing and open **Library → Transfer kit to this slot**. A whole-kit transfer requires a revision-2 identity, confirmation and a fresh read of the target. It keeps one local recovery copy, writes changed parameters and reads back the result. Interrupting a transfer may leave partial changes. Use **Library → Save last recovery copy** to keep the previous state. Individual live adjustments do not create this backup.
 - `.td27` holds the loaded workspace. **Read complete module** requests all documented blocks. This can take several minutes. Audio, sample memory and device-specific settings outside the MIDI map require a Roland SD backup. There is no one-click full-module overwrite.
 - Import compatible TD-27 v2 `.vdrum` and `.vkit` files from [V-Drum Explorer](https://jskeet.github.io/DemoCode/Drums/) into the offline workspace. Only complete supported files up to 1 MiB with an explicit revision are accepted. Missing Fade End fields in the older format are set to 159 after confirmation. The editor does not write those formats or Roland `.TD0` files.
-- Keep WAV originals. Export 44.1 kHz, 16-bit PCM from **Samples** to the card's `IMPORT` folder. Extract a ZIP onto the card first. Use **USER SAMPLE → IMPORT** on the TD-27. Record the assigned U number in the library and choose the matching User Sample on your pad. U numbers are manual associations. MIDI does not carry the WAV files.
+- Keep WAV originals. Export 44.1 kHz, 16-bit PCM from **Samples** to the card's `IMPORT` folder. Extract a ZIP onto the card first. Use **USER SAMPLE → IMPORT** on the TD-27. Record the assigned U number in the library and choose the matching User Sample on your pad. For filenames such as `U401_Kick.wav`, the editor offers to fill free local slots on import. Existing or ambiguous mappings are skipped. Verify the actual U numbers on the module. MIDI does not carry the WAV files.
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.10.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.11.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
 **VST-Instrument spielen.** Klicke oben auf **VSTi** und wähle ein installiertes VST3-Instrument für Windows x64. Lade nur vertrauenswürdige Plug-ins. Ohne Modul kannst du die Bildschirm-Pads nutzen. Zum Spielen mit Hardware wählst du den MIDI-Eingang des Moduls oder verwendest die bestehende Verbindung im Lesemodus. Stelle einen Audioausgang und eine niedrige Lautstärke ein. Wähle **Instrument laden → Snare testen**. Über **Plug-in öffnen** erreichst du die Klänge und die Notenzuordnung. Schließe den Einstellungsdialog und klicke auf die Pads. **Panik** schaltet die Wiedergabe bis zur nächsten Note stumm. Mit **Entladen** gibst du das Audiogerät frei.
 
-Der Editor unterstützt jeweils ein Instrument und das erste Stereo-Ausgangspaar. Neben WASAPI stehen installierte ASIO-Treiber zur Auswahl. Das Pufferziel ist keine Messung der tatsächlichen Verzögerung. Hi-Hat-Steuerung und Beckenstopps hängen von Plug-in und MIDI-Zuordnung ab. Speichere eigene Klänge im Plug-in. Die Regler im TD-27-Editor bearbeiten weiterhin die Daten des Moduls.
+Der Editor unterstützt jeweils ein Instrument und das erste Stereo-Ausgangspaar. Neben WASAPI stehen installierte ASIO-Treiber zur Auswahl. Das Pufferziel ist keine Messung der tatsächlichen Verzögerung. Hi-Hat-Steuerung und Beckenstopps hängen von Plug-in und MIDI-Zuordnung ab. Die Regler im TD-27-Editor bearbeiten weiterhin die Daten des Moduls.
+
+**VSTi im Aufbau speichern.** Wähle unter **VSTi** ein installiertes Instrument. **Preset laden** öffnet eine passende, vertrauenswürdige `.vstpreset`-Datei. Alternativ über **Instrument laden → Plug-in öffnen** einen Sound auswählen. Warte, bis die Samples geladen sind. Lass das Instrument laufen. Wähle **Aufbauten → VSTi-Einstellungen speichern** und speichere den aktuellen Aufbau als „Live“. Bei einem bestehenden Eintrag **Überschreiben** wählen. **Live → Aufbau laden** startet das Plug-in mit dem gespeicherten Zustand neu. Im Entwurf passiert das erst bei **Aufbau übernehmen**. Aufbauten ohne VSTi lassen das aktuelle Instrument weiterspielen.
+
+Der Editor speichert den Zustand, den das Plug-in bereitstellt, mit der Auswahl von Audiogerät und MIDI-Eingang lokal auf dem PC. Plug-in, Bibliotheken und Audioausgang müssen verfügbar bleiben. Bei fehlendem MIDI-Eingang kannst du die Bildschirm-Pads nutzen. Speichere Änderungen vor dem Wechsel. Beim Speichern kann die Wiedergabe kurz aussetzen, beim Laden größerer Kits auch länger.
 
 **Aufbauten speichern.** Öffne über der Grafik **Aufbauten**, gib „Proberaum“ ein und klicke auf **Speichern**. Ändere das Set und speichere eine weitere Kopie als „Live“. Wähle einen Eintrag zur Vorschau und klicke auf **Aufbau laden**. Unter **Original** findest du 3 + 3, unter **Erweitert** 5 + 5. Die Hi-Hat zählt jeweils separat. Gespeichert werden auch Größen, Namen, Positionen, Eingänge, Zonen, Spiegelung und Beckenfarbe. Eigene Kopien kannst du umbenennen, überschreiben und löschen. Die Vorlagen bleiben erhalten.
 
@@ -114,11 +128,11 @@ Der Editor unterstützt jeweils ein Instrument und das erste Stereo-Ausgangspaar
 
 **Aufbau übernehmen** speichert deine Änderungen. **Abbrechen** verwirft die Änderungen im Dialog. **Rückgängig** oder Strg+Z nimmt den letzten Schritt zurück. **Positionen zurücksetzen** stellt Positionen und Größen wieder her und behält Namen und Eingänge bei. Die Vorlagen **3 + 3** und **5 + 5** im Kit-Aufbau ersetzen auch die Zuordnung der Eingänge.
 
-**Aufbau einstellen.** Unter dem Schlagzeug **Kit-Aufbau** öffnen. Toms und Becken werden getrennt von Kick, Snare und Hi-Hat gezählt. Im Beispiel teilen sich Tom 5 und Becken 5 den Eingang AUX 2. Die beiden Mono-Signale liegen auf Head und Rim. Wähle die passenden Zonen für deine Verkabelung. Bei bereits belegten Zonen tauscht der Editor die Zuordnung. **Lernen** nutzt die MIDI-Note des angeschlagenen Pads im aktiven Kit. Die Ansicht ändert keine Trigger-Einstellungen. Klang und Lautstärke lassen sich pro Zone einstellen, Trigger und Kompressor gelten für den gemeinsamen Eingang.
+**Aufbau einstellen.** Unter dem Schlagzeug **Kit-Aufbau** öffnen. Toms und Becken werden getrennt von Kick, Snare und Hi-Hat gezählt. Öffne **Eingänge · 2× Mono**. Wähle je Eingang ein Pad oder zwei Mono-Pads mit einem passenden analogen Splitter. Weise A und B einzeln zu. Sind beide belegt, verschiebe zuerst eines davon auf einen freien Platz, um auf ein Pad zurückzuschalten. Der Aufbau merkt sich auch teilweise belegte Splitter. Kick, Snare und Hi-Hat sind fest zugeordnet. Der Ride-Eingang behält seine drei Zonen. Im Beispiel teilen sich Tom 5 und Becken 5 den Eingang AUX 2. Die beiden Mono-Signale liegen auf Head und Rim. Wähle die passenden Zonen für deine Verkabelung. Bei bereits belegten Zonen tauscht der Editor die Zuordnung. **Lernen** nutzt die MIDI-Note des angeschlagenen Pads im aktiven Kit. Die Ansicht ändert keine Trigger-Einstellungen. Klang und Lautstärke lassen sich pro Zone einstellen, Trigger und Kompressor gelten für den gemeinsamen Eingang.
 
 **Klänge bearbeiten.** Pad anklicken und rechts das Instrument wählen. Über Main und Sub kannst du zwei Sounds kombinieren. Die Vorschau erzeugt eigene Klänge. Die Werksnamen dienen der Orientierung, die Demowerte sind Beispiele. Für den Originalklang und die Effekte brauchst du das Modul. Ziehe einen Drehregler waagerecht oder klicke auf die Zahl. Mit Strg+S sicherst du das Kit. Unter **Bibliothek** kannst du das Projekt sichern oder kompatible Dateien importieren.
 
-**Samples vorbereiten.** WAVs per Drag-and-drop in Samples einfügen, zuschneiden und als WAV oder ZIP exportieren. Den Ordner `IMPORT` auf der SD-Karte nutzen. ZIP vorher entpacken. Am Modul über **USER SAMPLE → IMPORT** laden. U-Nummer im Editor eintragen und dem Pad zuweisen. Kitdateien enthalten nur Verweise auf die Sample-Plätze.
+**Samples vorbereiten.** WAVs per Drag-and-drop in Samples einfügen, zuschneiden und als WAV oder ZIP exportieren. Den Ordner `IMPORT` auf der SD-Karte nutzen. ZIP vorher entpacken. Am Modul über **USER SAMPLE → IMPORT** laden. Bei Dateinamen wie `U401_Kick.wav` kannst du freie Plätze in der lokalen Bibliothek beim Import zuordnen. Vergleiche die U-Nummern am Modul und weise sie dem Pad zu. Kitdateien enthalten nur Verweise auf die Sample-Plätze.
 
 **Erster Hardwaretest.** Die App wurde mit simuliertem MIDI und Beispieldaten geprüft. Der Test an einem echten TD-27 steht noch aus. Sichere alle Daten inklusive User Samples auf SD. Verbinde USB COMPUTER oder beide MIDI-Richtungen. Aktiviere unter **SYSTEM → MIDI → BASIC** MIDI Tx/Rx, Receive Exclusive, Transmit Edit Data und Program Change Tx/Rx. Wähle in **MIDI verbinden** beide Ports und den globalen Kanal. Vergleiche zunächst im Lesemodus Kitnamen, Anschläge und Zonen.
 
@@ -133,6 +147,7 @@ dotnet build TD27.csproj
 node tests/protocol.cjs
 node tests/transfer.cjs
 node tests/layout.cjs
+node tests/routing.cjs
 node tests/presets.cjs
 dotnet run --project tests/Audio/Audio.csproj
 dotnet publish TD27.csproj -c Release -r win-x64 --self-contained true
@@ -142,6 +157,6 @@ dotnet publish TD27.csproj -c Release -r win-x64 --self-contained true
 
 The editor uses WinMM and a local WebView2 interface. It runs without a server or cloud account. The tests exercise MIDI addressing, checksums, block handling, write protection, transfer failure recovery and kit layouts. See the [Roland MIDI specification](https://static.roland.com/assets/media/pdf/TD-27_MIDI_Imple_eng04_W.pdf), [Data List](https://static.roland.com/assets/media/pdf/TD-27_Data_List_eng04_W.pdf) and [Reference Manual](https://static.roland.com/assets/media/pdf/TD-27_Reference_eng02_W.pdf). Third-party notices are in [third-party](third-party/).
 
-The audio test checks the event buffer without a plug-in. Pass a trusted local drum instrument path after `--` to test rendering, panic and mute without playing audio through a device. This optional test expects an instrument that plays notes 36 or 38 on channel 10 by default. Audio hosting uses [NAudio.Vst3](https://www.nuget.org/packages/NAudio.Vst3/3.4.0), WASAPI and ASIO. The x64 VST3 event adapter depends on the pinned version of NAudio. Repeat the native instrument tests before changing it.
+The audio test checks the event buffer without a plug-in. Pass a trusted local drum instrument path after `--` to test rendering, preset save and reload, panic and mute without playing audio through a device. This optional test expects an instrument that plays notes 36 or 38 on channel 10 by default. Audio hosting uses [NAudio.Vst3](https://www.nuget.org/packages/NAudio.Vst3/3.4.0), WASAPI and ASIO. The x64 VST3 event adapter depends on the pinned version of NAudio. Repeat the native instrument tests before changing it.
 
 Independent project. Roland and V-Drums are trademarks of their respective owner. VST is a registered trademark of Steinberg Media Technologies GmbH. No affiliation or endorsement.

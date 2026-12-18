@@ -68,7 +68,7 @@ function paintArrangement() {
     .map((row) => opt(row.z, padLabel(row.name), row.z === z))
     .join('')
   $('#padCount').textContent = d.nt + ' / 6 Toms   ·   ' + d.nc + ' / 6 ' + t('cymbals', 'Becken')
-  $('#padInput').textContent = zoneText(z) + (splitZone(z, d.rows) ? '   ·   SPLIT' : '')
+  $('#padInput').textContent = zoneText(z) + (routingSplit(d, z) ? '   ·   SPLIT' : '')
   $('#finish').value = d.graphite ? 'dark' : 'gold'
   $('[data-do=addTom]').disabled = d.nt >= 6
   $('[data-do=addCym]').disabled = d.nc >= 6
@@ -78,7 +78,7 @@ function paintArrangement() {
 }
 function rememberArrangement() {
   const { history, d, z } = arrangement
-  history.push({ d: structuredClone(d), z })
+  history.push({ d: structuredClone(d), z, pending: arrangement.pending })
   if (history.length > 60) history.shift()
   $('[data-do=arrangeUndo]').disabled = false
 }
@@ -114,11 +114,12 @@ function handleArrange(a, j) {
       state.d = positionedLayout(d, true)
       break
     case 'arrangeUndo':
-      if (history.length) Object.assign(state, history.pop())
+      if (history.length) Object.assign(state, { pending: null }, history.pop())
       break
     case 'arrangeSave': {
       const previous = selectedBase()
       if (!saveLayout(d, true)) return
+      applyLayoutInstrument(state.pending)
       lastMove = null
       const keep = new Set(layoutChannels().map((ch) => ch.z))
       for (const set of [S.mute, S.solo]) for (const key of set) if (!keep.has(key)) set.delete(key)

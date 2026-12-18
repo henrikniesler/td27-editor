@@ -20,7 +20,17 @@ const context = vm.createContext({
   },
 })
 context.window = context
-for (const name of ['names', 'params', 'engine', 'editor', 'visual', 'views', 'layout', 'presets']) {
+for (const name of [
+  'names',
+  'params',
+  'engine',
+  'editor',
+  'visual',
+  'views',
+  'routing',
+  'layout',
+  'presets',
+]) {
   const file = name + '.js'
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'ui', file), 'utf8'), context, {
     filename: file,
@@ -132,6 +142,24 @@ assert.equal(changePresets('remove', 0), true)
 assert.deepEqual(read(), [])
 
 // A subsequent read must reflect external storage changes, not a stale memory cache.
+const one = { id: 'a'.repeat(32), name: 'Drum instrument' }
+const two = { id: 'b'.repeat(32), name: 'Drum instrument' }
+assert(!changePresets('save', -1, 'Invalid', active, { id: '../external', name: 'Sample' }))
+assert(changePresets('save', -1, 'Rehearsal', active, { ...one, path: 'never persist paths' }))
+assert(changePresets('save', -1, 'Live', active, two))
+assert(changePresets('rename', 1, 'Gig'))
+assert(changePresets('update', 1, '', club.layout))
+assert.deepEqual(
+  read().map((p) => p.instrument),
+  [one, two],
+)
+rejectWrites = true
+assert(!changePresets('update', 1, '', active, one))
+assert.deepEqual(read()[1].instrument, two)
+rejectWrites = false
+assert(changePresets('update', 1, '', active, null))
+assert(!read()[1].instrument)
+assert.deepEqual(read()[0].instrument, one)
 data.set(key, JSON.stringify([first]))
 assert.deepEqual(read(), [first])
 data.delete(key)

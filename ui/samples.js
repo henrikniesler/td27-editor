@@ -1,4 +1,4 @@
-// Local, non-destructive WAV library. Slots are handwritten notes, never MIDI commands.
+// Local, non-destructive WAV library. Slot notes do not send MIDI commands.
 ;(() => {
   'use strict'
   const RATE = 44100,
@@ -874,7 +874,21 @@
         decoded
       await ready
       if (busy) return
-      for (const file of files) {
+      // Sample sets can declare their intended slot in a short SD filename.
+      // Never replace an existing assignment or guess between duplicate names.
+      const slots = files.map((file) => Number(/^U(\d{3})[_ -].*\.wav$/i.exec(file.name)?.[1]))
+      const taken = new Set([...rows.values()].map(row => row.slot))
+      const free = new Set()
+      for (const n of slots) {
+        if (!(n >= 1 && n <= 500) || taken.has(n)) continue
+        if (free.delete(n)) taken.add(n)
+        else free.add(n)
+      }
+      const assign = free.size && confirm(t(
+        'Use the U numbers in the filenames for ' + free.size + ' free slots in the local library? Cancel imports without assigning slots. The TD-27 stays unchanged.',
+        'U-Nummern aus den Dateinamen für ' + free.size + ' freie Plätze in der lokalen Bibliothek übernehmen? Abbrechen importiert ohne Zuordnung. Das TD-27 bleibt unverändert.'
+      ))
+      for (const [fileIndex, file] of files.entries()) {
         announce(t('Importing ', 'Import ') + (added + errors.length + 1) + ' / ' + files.length)
         try {
           const { audio, hz, bits, copy } = await decode(file, true)
@@ -895,7 +909,7 @@
             end: audio.length,
             normal: false,
             mono: false,
-            slot: null,
+            slot: assign && free.has(slots[fileIndex]) ? slots[fileIndex] : null,
           }
           await persist(row, copy)
           rows.set(row.id, row)

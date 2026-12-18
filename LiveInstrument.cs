@@ -8,6 +8,10 @@ internal sealed class LiveInstrument : IDisposable
     readonly Form owner;
     readonly Action<object> reply;
     readonly InstrumentBridge bridge;
+    readonly string store;
+    // Neither the module path nor the VST3 state passes through the web view.
+    sealed record Setup(string Plugin, string Output, string? Input, int Latency, int Volume);
+    Setup? active;
     readonly List<string> plugins = [];
     readonly List<(string Key, string Label)> outputs = [];
     string[] inputs = [];
@@ -16,17 +20,24 @@ internal sealed class LiveInstrument : IDisposable
     int generation;
     bool running, disposed;
 
-    public LiveInstrument(Form owner, Action<object> reply)
+    public LiveInstrument(Form owner, Action<object> reply, string? store = null)
     {
         this.owner = owner;
         this.reply = reply;
-        bridge = new InstrumentBridge(message => Post(() =>
+        this.store = store ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "TD27-KitStudio", "Instruments");
+        bridge = new InstrumentBridge(message =>
         {
-            var state = JsonSerializer.SerializeToElement(message).GetProperty("state").GetString();
-            playing = state == "ready";
-            if (state is "stopped" or "error") ReleaseInput();
-            reply(message);
-        }));
+            var token = Volatile.Read(ref generation);
+            Post(() =>
+            {
+                if (token != generation) return;
+                var state = JsonSerializer.SerializeToElement(message).GetProperty("state").GetString();
+                playing = state == "ready";
+                if (state is "stopped" or "error") ReleaseInput();
+                reply(message);
+            });
+        });
     }
 
     void Post(Action fn)
@@ -57,7 +68,7 @@ internal sealed class LiveInstrument : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    void Discover()
+    void Discover(bool report = true)
     {
         plugins.RemoveAll(path => !Path.Exists(path));
         var common = Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles);
@@ -77,7 +88,7 @@ internal sealed class LiveInstrument : IDisposable
         catch (Exception) { /* Default output and ASIO remain available. */ }
         foreach (string driver in InstrumentEngine.AsioNames())
             outputs.Add(("asio:" + driver, "ASIO · " + driver));
-        ReportList();
+        if (report) ReportList();
     }
 
     void ReportList(int selected = -1)
@@ -104,6 +115,28 @@ internal sealed class LiveInstrument : IDisposable
         ReportList(plugins.FindIndex(name => name.Equals(path, StringComparison.OrdinalIgnoreCase)));
     }
 
+    void BrowsePreset(JsonElement request, bool connected)
+    {
+        if (running) return;
+        try
+        {
+            using var picker = new OpenFileDialog
+            {
+                Title = "VST3 · Preset", Filter = "VST3 Preset (*.vstpreset)|*.vstpreset",
+                RestoreDirectory = true, CheckFileExists = true, Multiselect = false
+            };
+            if (picker.ShowDialog(owner) == DialogResult.OK && !disposed)
+                Start(request, connected, Path.GetFullPath(picker.FileName));
+            else if (!disposed)
+                reply(new { type = "vst", state = "stopped" });
+        }
+        catch (Exception ex)
+        {
+            ReleaseInput();
+            if (!disposed) reply(new { type = "vst", state = "error", error = ex.Message });
+        }
+    }
+
     // Called on the WinMM worker, independently of WebView painting or SysEx reads.
     public void FromEditor(byte[] packet)
     {
@@ -118,6 +151,7 @@ internal sealed class LiveInstrument : IDisposable
         performance?.Dispose();
         performance = null;
         manualInput = false;
+        if (active != null) active = active with { Input = null };
         bridge.Panic();
         reply(new { type = "vstAuto" });
     }
@@ -128,6 +162,7 @@ internal sealed class LiveInstrument : IDisposable
     void ReleaseInput()
     {
         ++generation;
+        active = null;
         playing = false;
         running = false;
         performance?.Dispose();
@@ -135,7 +170,7 @@ internal sealed class LiveInstrument : IDisposable
         manualInput = false;
     }
 
-    void Start(JsonElement request, bool connected)
+    void Start(JsonElement request, bool connected, string? restorePath = null)
     {
         if (running) return;
         int Read(string key) => request.GetProperty(key).GetInt32();
@@ -168,7 +203,90 @@ internal sealed class LiveInstrument : IDisposable
             }));
             performance.OpenInput(input);
         }
-        bridge.Start(plugins[slot], outputs[output].Key, Math.Clamp(Read("latency"), 5, 200), Read("volume"));
+        active = new(plugins[slot], outputs[output].Key, manualInput ? inputs[input] : null,
+            Math.Clamp(Read("latency"), 5, 200), Math.Clamp(Read("volume"), 0, 100));
+        bridge.Start(active.Plugin, active.Output, active.Latency, active.Volume, restorePath);
+    }
+
+    string Snapshot(JsonElement request)
+    {
+        if (!Guid.TryParseExact(request.GetProperty("id").GetString(), "N", out var id))
+            throw new InvalidDataException("Invalid VSTi reference.");
+        return Path.Combine(store, id.ToString("N"));
+    }
+
+    static void Forget(string prefix)
+    {
+        File.Delete(prefix + ".json");
+        File.Delete(prefix + ".vstpreset");
+    }
+
+    async Task Capture(int request)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var prefix = Path.Combine(store, id);
+        var setup = active;
+        var token = generation;
+        try
+        {
+            if (!playing || setup == null) throw new InvalidOperationException();
+            Directory.CreateDirectory(store);
+            await bridge.SavePresetAsync(prefix + ".vstpreset");
+            if (disposed || generation != token || !playing || new FileInfo(prefix + ".vstpreset").Length == 0)
+                throw new InvalidOperationException();
+            // Each overwrite gets a fresh id. The page commits the new reference
+            // before releasing the old one, so a failed save keeps the old kit.
+            File.WriteAllBytes(prefix + ".json", JsonSerializer.SerializeToUtf8Bytes(setup));
+            reply(new { type = "vstCaptured", request, id, name = Path.GetFileNameWithoutExtension(setup.Plugin) });
+        }
+        catch (Exception)
+        {
+            try { Forget(prefix); } catch (Exception) { }
+            if (!disposed) reply(new { type = "vstCaptured", request, error = "capture" });
+        }
+    }
+
+    void Recall(JsonElement request, bool connected)
+    {
+        var prefix = Snapshot(request);
+        var path = prefix + ".vstpreset";
+        var setup = JsonSerializer.Deserialize<Setup>(File.ReadAllBytes(prefix + ".json"));
+        if (setup == null || !File.Exists(path) || !Path.IsPathFullyQualified(setup.Plugin) ||
+            !setup.Plugin.EndsWith(".vst3", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException();
+        if (!Path.Exists(setup.Plugin))
+        {
+            reply(new { type = "vstRecallError", error = "plugin" });
+            return;
+        }
+        // Match devices by stable key / exact name, never a stale list index.
+        Discover(false);
+        AddPlugin(setup.Plugin);
+        int plugin = plugins.FindIndex(p => p.Equals(setup.Plugin, StringComparison.OrdinalIgnoreCase));
+        int output = outputs.FindIndex(o => o.Key == setup.Output);
+        int input = connected || setup.Input == null || inputs.Count(x => x == setup.Input) != 1
+            ? -1 : Array.IndexOf(inputs, setup.Input);
+        if (output < 0)
+        {
+            reply(new { type = "vstRecallError", error = "output" });
+            return;
+        }
+        int latency = Math.Clamp(setup.Latency, 5, 200);
+        int volume = active?.Volume == 0 ? 0 : Math.Clamp(setup.Volume, 0, 100);
+        bool missingInput = !connected && setup.Input != null && input == -1;
+        if (running) bridge.Stop();
+        ReleaseInput();
+        ReportList(plugin);
+        reply(new { type = "vstRestore", plugin, output, input, latency, volume, missingInput });
+        try
+        {
+            Start(JsonSerializer.SerializeToElement(new { plugin, output, input, latency, volume }), connected, path);
+        }
+        catch (Exception ex)
+        {
+            ReleaseInput();
+            reply(new { type = "vst", state = "error", error = ex.Message });
+        }
     }
 
     async void Hit(int note, int channel, int velocity)
@@ -191,15 +309,31 @@ internal sealed class LiveInstrument : IDisposable
                 case "vstList": if (running) ReportList(); else Discover(); break;
                 case "vstBrowse": Post(Browse); break;
                 case "vstStart": Start(request, connected); break;
+                case "vstStartPreset":
+                    var selection = request.Clone();
+                    Post(() => BrowsePreset(selection, connected));
+                    break;
+                case "vstCapture": _ = Capture(Read("request")); break;
+                case "vstLoadPreset": Recall(request, connected); break;
+                case "vstForget": Forget(Snapshot(request)); break;
                 case "vstStop": playing = false; bridge.Stop(); break;
                 case "vstEditor": bridge.ShowEditor(); break;
                 case "vstPanic": bridge.Panic(); break;
-                case "vstGain": bridge.SetVolume(Read("volume")); break;
+                case "vstGain":
+                    int volume = Math.Clamp(Read("volume"), 0, 100);
+                    if (active != null) active = active with { Volume = volume };
+                    bridge.SetVolume(volume);
+                    break;
                 case "vstHit": Hit(Read("note"), Read("channel"), Read("velocity")); break;
             }
         }
         catch (Exception ex)
         {
+            if (cmd == "vstLoadPreset" || cmd == "vstForget")
+            {
+                reply(new { type = cmd == "vstForget" ? "vstForgetError" : "vstRecallError", error = "snapshot" });
+                return;
+            }
             if (cmd == "vstStart") ReleaseInput();
             reply(new { type = cmd == "vstStart" ? "vst" : "vstWarning", state = "error", error = ex.Message });
         }

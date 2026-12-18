@@ -1,0 +1,140 @@
+.layoutBox .maprows {
+  max-height: calc(92vh - 340px);
+}
+.layoutBox.wiringBox {
+  width: min(810px, 94vw);
+  max-height: 96vh;
+}
+.wireTabs {
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+}
+.wireTabs button {
+  padding: 6px 11px;
+  font-size: 13px;
+}
+.wireTabs small,
+.wireFoot {
+  color: #b1bfcc;
+  font-size: 12px;
+}
+.wireHint {
+  color: #c3d1db;
+  font-size: 13px;
+  line-height: 1.4;
+  margin: 0 0 12px;
+}
+.wireHint.warn {
+  color: var(--hot);
+}
+.wireTable {
+  overflow: auto;
+  max-height: calc(96vh - 326px);
+  min-height: 145px;
+  border-block: 1px solid var(--line);
+  background: #151a20;
+  scrollbar-gutter: stable;
+}
+.wireRow {
+  display: grid;
+  grid-template-columns: 104px 125px minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 5px 12px;
+}
+.wireHeading {
+  padding-right: 29px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: #a6b6c4;
+  font-weight: 600;
+}
+.wireRow strong {
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.wireRow strong i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 3px solid #80909e;
+  background: #101316;
+}
+.wireTable .wireRow + .wireRow {
+  border-top: 1px solid #29313a;
+}
+.wireRow select {
+  min-width: 0;
+  width: 100%;
+  font-size: 13px;
+  padding: 5px 9px;
+  height: 31px;
+  text-overflow: ellipsis;
+}
+.wireRow .vacant,
+.wireSecondary,
+.wireFixed {
+  color: #94a6b6;
+}
+.wireRow .vacant {
+  background: #161b20;
+  border-style: dashed;
+}
+.wireFixed,
+.wireSecondary,
+.wireFoot,
+.wireFoot span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wireFixed,
+.wireSecondary {
+  padding-left: 11px;
+  font-size: 12px;
+}
+.wireRow.paired {
+  background: #34251f;
+}
+.wireRow.paired strong,
+.wireRow.paired [data-input-mode] {
+  color: var(--hot);
+}
+.wireRow.paired strong i {
+  border-color: var(--hot);
+}
+.wireFoot {
+  padding: 9px 12px;
+  background: #1a2027;
+  justify-content: space-between;
+}
+.layoutBox.wiringBox .note {
+  font-size: 12px;
+  line-height: 1.4;
+  margin-bottom: 12px;
+}
+@media (max-height: 760px) {
+  .wiringBox .content {
+    padding: 10px 16px;
+  }
+  .wiringBox .dhead {
+    padding: 10px 16px;
+  }
+  .wireTabs {
+    margin-bottom: 8px;
+    padding-bottom: 8px;
+  }
+  .wireRow {
+    padding-block: 3px;
+  }
+  .wireTable {
+    max-height: calc(96vh - 297px);
+  }
+}

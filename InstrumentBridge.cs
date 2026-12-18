@@ -16,9 +16,16 @@ internal sealed class InstrumentBridge : IDisposable
     const string NonceVariable = "TD27_PRIVATE_INSTRUMENT_SESSION";
     const string PipePrefix = "TD27-Instrument-";
     const int MaxFrame = 65536;
-    const byte Silence = 1, OpenUI = 2, Volume = 3, Ping = 4;
-    sealed record Settings(string Path, string Output, int Latency, int Volume);
-    sealed record Report(string State, string Name = "", string Format = "", string Error = "");
+    const byte Silence = 1, OpenUI = 2, Volume = 3, Ping = 4, Save = 5;
+    sealed record Settings(string Path, string Output, int Latency, int Volume, string? RestorePath);
+    sealed record Report(string State, string Name = "", string Format = "", string Error = "", long RequestId = 0);
+    readonly record struct Command(uint Word, byte[]? Payload = null);
+    sealed record SaveRequest(long Id, string Path);
+    sealed class PendingSave(long id)
+    {
+        public readonly long Id = id;
+        public readonly TaskCompletionSource<bool> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
 
     [DllImport("kernel32.dll")]
     static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint pid);
@@ -29,12 +36,17 @@ internal sealed class InstrumentBridge : IDisposable
     [DllImport("kernel32.dll")]
     static extern int WerSetFlags(uint flags);
 
+    static bool PresetPath(string? path) => path is { Length: > 0 } &&
+        Path.IsPathFullyQualified(path) && !path.Contains('\0') &&
+        path.EndsWith(".vstpreset", StringComparison.OrdinalIgnoreCase);
+
     static bool Valid(Settings options)
     {
         return Path.IsPathFullyQualified(options.Path) &&
             options.Path.EndsWith(".vst3", StringComparison.OrdinalIgnoreCase) &&
             !options.Path.Contains('\0') && options.Latency is >= 1 and <= 500 &&
             options.Volume is >= 0 and <= 100 &&
+            (options.RestorePath == null || PresetPath(options.RestorePath)) &&
             options.Output is { Length: > 0 and <= 4096 } && !options.Output.Contains('\0') &&
             (options.Output == "wasapi" ||
              (options.Output.StartsWith("wasapi:", StringComparison.Ordinal) && options.Output.Length > 7) ||
@@ -45,12 +57,15 @@ internal sealed class InstrumentBridge : IDisposable
     {
         public readonly Settings Options = settings;
         public readonly CancellationTokenSource Exit = new();
-        public readonly Channel<uint> Commands = Channel.CreateBounded<uint>(new BoundedChannelOptions(512)
+        public readonly TaskCompletionSource Ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly Channel<Command> Commands = Channel.CreateBounded<Command>(new BoundedChannelOptions(512)
         {
             SingleReader = true, SingleWriter = false, AllowSynchronousContinuations = false
         });
         public volatile bool Ready;
         public int Gain = settings.Volume;
+        public long NextRequestId;
+        public PendingSave? Saving;
         public string? Failure;
         public void Stop(string? message = null)
         {
@@ -64,7 +79,7 @@ internal sealed class InstrumentBridge : IDisposable
         {
             // Never block a MIDI callback. A sustained overload must not
             // discard note-offs while continuing to play indefinitely.
-            if (Ready && !Commands.Writer.TryWrite(command) && Ready)
+            if (Ready && !Commands.Writer.TryWrite(new(command)) && Ready)
                 Stop("VST MIDI queue overflow. Instrument stopped.");
         }
     }
@@ -77,13 +92,14 @@ internal sealed class InstrumentBridge : IDisposable
 
     public InstrumentBridge(Action<object> notify) => this.notify = notify;
 
-    public void Start(string path, string output, int latencyMs, int volume)
+    public void Start(string path, string output, int latencyMs, int volume, string? restorePath = null)
     {
         lock (gate)
         {
             if (disposed) return;
             current?.Stop();
-            var session = new Session(new(Path.TrimEndingDirectorySeparator(path), output, latencyMs, Math.Clamp(volume, 0, 100)));
+            var session = new Session(new(Path.TrimEndingDirectorySeparator(path), output, latencyMs,
+                Math.Clamp(volume, 0, 100), restorePath));
             current = session;
             Task previous = tail;
             tail = Task.Run(async () =>
@@ -99,6 +115,37 @@ internal sealed class InstrumentBridge : IDisposable
     public void Stop() => current?.Stop();
     public void Panic() => current?.Post(Silence);
     public void ShowEditor() => current?.Post(OpenUI);
+    public async Task SavePresetAsync(string path)
+    {
+        var s = current;
+        if (s == null || !s.Ready || s.Exit.IsCancellationRequested)
+            throw new InvalidOperationException("No instrument is ready.");
+        if (!PresetPath(path)) throw new ArgumentException("Expected an absolute .vstpreset path.");
+        var pending = new PendingSave(Interlocked.Increment(ref s.NextRequestId));
+        if (Interlocked.CompareExchange(ref s.Saving, pending, null) != null)
+            throw new InvalidOperationException("A preset save is already in progress.");
+        try
+        {
+            // Only the authenticated child sees the native file path. The hot
+            // MIDI path never waits for disk I/O or for the plug-in's UI thread.
+            byte[] payload = Frame(new SaveRequest(pending.Id, path));
+            if (!s.Ready || s.Exit.IsCancellationRequested || !s.Commands.Writer.TryWrite(new(Save, payload)))
+                throw new InvalidOperationException("Instrument stopped or command queue full.");
+            bool saved = await pending.Result.Task.WaitAsync(TimeSpan.FromSeconds(15),s.Exit.Token).ConfigureAwait(false);
+            if (!saved) throw new IOException("The instrument could not save its preset.");
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
+        {
+            // The caller removes incomplete presets on failure. Let the child
+            // finish or terminate first so a delayed write can't recreate one.
+            if (ex is TimeoutException) s.Stop("VST preset save timed out.");
+            try { await s.Ended.Task.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+            catch (TimeoutException) { }
+            if (ex is TimeoutException) throw;
+            throw new InvalidOperationException("The instrument stopped while saving.");
+        }
+        finally { Interlocked.CompareExchange(ref s.Saving, null, pending); }
+    }
     public void SetVolume(int volume)
     {
         var s = current;
@@ -135,6 +182,11 @@ internal sealed class InstrumentBridge : IDisposable
         try { end.Wait(1600); } catch (AggregateException) { }
     }
 
+    // Native plug-in and IO exceptions can include local paths. Never forward
+    // such strings or the private save protocol to the web view.
+    static string PublicText(string text,string fallback) =>
+        text.Contains('\\') || text.Contains(":/") || text.StartsWith('/') ? fallback : text;
+
     void Publish(Session s, string state, string name = "", string format = "", string error = "")
     {
         lock (gate)
@@ -142,6 +194,9 @@ internal sealed class InstrumentBridge : IDisposable
             if (disposed || current != s) return;
             if (state is "stopped" or "error") current = null;
             else if (s.Exit.IsCancellationRequested) return;
+            name = PublicText(name,"VST3");
+            format = PublicText(format,"");
+            error = PublicText(error,"VST host failed. Check the plug-in, preset and audio device.");
             try { notify(new { type = "vst", state, name, format, error }); }
             catch (Exception) { /* Editor is closing. */ }
         }
@@ -177,10 +232,19 @@ internal sealed class InstrumentBridge : IDisposable
             {
                 token.ThrowIfCancellationRequested();
                 int size = 0;
-                while (size < bytes.Length && queue.TryRead(out uint packet))
+                while (size < bytes.Length && queue.TryRead(out var packet))
                 {
-                    BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(size), packet);
+                    BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(size), packet.Word);
                     size += 4;
+                    if (packet.Payload != null)
+                    {
+                        // Single writer: the length-prefixed request follows
+                        // its control word without interleaved MIDI packets.
+                        await stream.WriteAsync(bytes.AsMemory(0,size),token).ConfigureAwait(false);
+                        await stream.WriteAsync(packet.Payload,token).ConfigureAwait(false);
+                        size = 0;
+                        break;
+                    }
                 }
                 if (size != 0) await stream.WriteAsync(bytes.AsMemory(0,size),token).ConfigureAwait(false);
             }
@@ -249,6 +313,13 @@ internal sealed class InstrumentBridge : IDisposable
                 {
                     io.CancelAfter(TimeSpan.FromSeconds(12));
                     report = await ReadFrame<Report>(pipe,io.Token).ConfigureAwait(false);
+                    if (report.State is "saved" or "saveFailed")
+                    {
+                        var pending = Volatile.Read(ref s.Saving);
+                        if (pending != null && pending.Id == report.RequestId)
+                            pending.Result.TrySetResult(report.State == "saved");
+                        continue;
+                    }
                     if (report.State != "alive") throw new InvalidOperationException(report.Error);
                 }
             }
@@ -279,6 +350,7 @@ internal sealed class InstrumentBridge : IDisposable
                 catch (Exception) { }
                 child.Dispose();
             }
+            s.Ended.TrySetResult();
             Publish(s,s.Failure == null ? "stopped" : "error",name,format,s.Failure ?? "");
         }
     }
@@ -366,6 +438,26 @@ internal sealed class InstrumentBridge : IDisposable
                         case Volume: engine!.SetVolume(Math.Clamp((int)frame[1],0,100)); break;
                         case OpenUI: dispatcher.BeginInvoke(() => { if (!closing.IsCancellationRequested) engine!.ShowEditor(); }); break;
                         case Ping: dispatcher.BeginInvoke(() => { if (!closing.IsCancellationRequested) ReportToParent(new("alive")); }); break;
+                        case Save:
+                        {
+                            var request = await ReadFrame<SaveRequest>(pipe,closing.Token).ConfigureAwait(false);
+                            dispatcher.BeginInvoke(() =>
+                            {
+                                if (closing.IsCancellationRequested) return;
+                                bool saved = false;
+                                try
+                                {
+                                    if (PresetPath(request.Path) && !Path.Exists(request.Path))
+                                    {
+                                        engine!.SavePreset(request.Path);
+                                        saved = true;
+                                    }
+                                }
+                                catch (Exception) { /* Refusing state export is not an engine failure. */ }
+                                ReportToParent(new(saved ? "saved" : "saveFailed",RequestId:request.Id));
+                            });
+                            break;
+                        }
                         case >= 0x80 and < 0xF0:
                             int n = frame[0] is >= 0xC0 and < 0xE0 ? 2 : 3;
                             if (frame[1] <= 127 && (n==2 || frame[2] <= 127)) engine!.Send(frame[..n]);
@@ -386,7 +478,7 @@ internal sealed class InstrumentBridge : IDisposable
             {
                 try
                 {
-                    engine = new InstrumentEngine(settings.Path,settings.Output,settings.Latency,settings.Volume,OnFailure);
+                    engine = new InstrumentEngine(settings.Path,settings.Output,settings.Latency,settings.Volume,OnFailure,settings.RestorePath);
                     if (closing.IsCancellationRequested) return;
                     ReportToParent(new("ready",engine.Name,engine.Format));
                     work = Task.Run(Receive);

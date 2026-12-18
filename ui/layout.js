@@ -55,11 +55,12 @@ function validLayout(x) {
         r.name.trim() &&
         r.name.length <= 12,
     ) &&
-    new Set(x.rows.map((r) => r.z)).size === x.rows.length
+    routingValid(x)
   )
 }
 let layout = pref('layout', null),
   draft,
+  draftPreset,
   learning = -1
 if (!validLayout(layout)) layout = defaultLayout()
 function nameZ(z) {
@@ -94,13 +95,18 @@ function selectedBase(z = S.z) {
 }
 function showLayout() {
   learning = -1
+  wiringOpen = false
+  draftPreset = null
   draft = structuredClone(layout)
   modal(t('Kit layout', 'Kit-Aufbau'), '<div id="layoutPanel"></div>', 'layoutBox')
   layoutRows()
 }
 function layoutRows() {
   let root = $('#layoutPanel')
+  dlg.classList.toggle('wiringBox', wiringOpen)
+  if (wiringOpen) return paintWiring()
   root.innerHTML =
+    wiringTabs() +
     '<div class="row counts"><label>Toms <select id="nt">' +
     count(7, (i) => opt(i, i, draft.nt === i)).join('') +
     '</select></label><label>' +
@@ -114,8 +120,8 @@ function layoutRows() {
     '</label></div>' +
     '<p class="note">' +
     t(
-      'Kick, snare and hi-hat are separate. Map split cables to Head and Rim. MIDI Learn uses incoming notes from the active kit.',
-      'Kick, Snare und Hi-Hat zählen separat. Geteilte Eingänge auf Head und Rim legen. MIDI Learn nutzt die Noten des aktiven Kits.',
+      'Use Inputs to set up a splitter. Selecting an occupied zone swaps pads. Learn listens to the active kit.',
+      'Unter Eingänge legst du Splitter fest. Bei belegten Zonen tauschen die Pads. Lernen nutzt das aktive Kit.',
     ) +
     '</p>' +
     '<div class="maprows">' +
@@ -131,9 +137,9 @@ function layoutRows() {
           '"><select data-address="' +
           i +
           '">' +
-          availableZones.map((x) => opt(x, zoneText(x), z === x)).join('') +
+          padRoutingOptions(z) +
           '</select><span class="tag">' +
-          (splitZone(z, draft.rows) ? 'SPLIT' : '') +
+          (routingSplit(draft, z) ? 'SPLIT' : '') +
           '</span>' +
           btn(
             'learn',
@@ -162,11 +168,21 @@ function layoutRows() {
     '</div>'
 }
 function remap(i, z) {
-  let d = draft.rows[i],
-    conflict = draft.rows.find((r) => r.z === z)
-  if (!d || !availableZones.includes(z)) return
-  if (conflict) conflict.z = d.z
-  d.z = z
+  if (routingPairs.includes(z - 1) && !routingSplit(draft, z) && learning === i) {
+    if (!confirm(t('Use two mono pads on ', 'Zwei Mono-Pads an ') + pads[phys(z)] + '?')) return
+    const res = routingMode(draft, z - 1, true)
+    if (!res.ok) return
+    draft = res.layout
+  }
+  const result = routingMove(draft, i, z, true)
+  if (result.ok) draft = result.layout
+  else
+    alert(
+      t(
+        'Choose a free input or enable 2× Mono first.',
+        'Freien Eingang wählen oder zuerst 2× Mono aktivieren.',
+      ),
+    )
   learning = -1
   layoutRows()
 }
@@ -178,12 +194,20 @@ function learnPad(z) {
 }
 function editLayout(a, i) {
   if (a === 'layout') showLayout()
+  if (a === 'wiring' || a === 'padmap') {
+    learning = -1
+    // Record the cable choice even when its last pad is removed later.
+    draft = routingNormalize(draft)
+    wiringOpen = a === 'wiring'
+    layoutRows()
+  }
   if (a === 'learn') {
     learning = learning === i ? -1 : i
     layoutRows()
   }
   if (a === 'stock' || a === 'large') {
     learning = -1
+    draftPreset = null
     draft = a === 'stock' ? defaultLayout(3, 3) : defaultLayout()
     layoutRows()
   }
@@ -194,6 +218,7 @@ function editLayout(a, i) {
     }
     const previous = selectedBase()
     if (!saveLayout(draft, true)) return
+    applyLayoutInstrument(draftPreset)
     if (!layoutChannels().some((row) => row.z === previous)) choosePad(1)
     learning = -1
     dlg.close()
@@ -381,10 +406,13 @@ function freeSpot(d, tom) {
 }
 function appendPad(d, tom) {
   if ((tom ? d.nt : d.nc) >= 6) return null
-  const used = new Set(d.rows.map((row) => row.z))
   const preferred = tom ? [3, 5, 7, 18, 20, 22] : [11, 13, 15, 22, 20, 18, 3, 5, 7, 21, 19, 23]
-  const z = [...preferred, ...availableZones].find((key) => !used.has(key))
-  if (z === undefined) return null
+  const z = routingFree(d, preferred, true)
+  if (z === null) return null
+  if (d.splits && routingPairs.includes(z - 1) && !d.splits.includes(z - 1)) {
+    d.splits.push(z - 1)
+    d.splits.sort((a, b) => a - b)
+  }
   const prefix = tom ? 'Tom ' : 'Cymbal '
   const group = tom ? d.rows.slice(0, d.nt) : d.rows.slice(d.nt)
   const taken = new Set(group.map((row, i) => Number(row.name.match(/\d+$/)?.[0]) || i + 1))
@@ -402,7 +430,7 @@ function appendPad(d, tom) {
 function saveLayout(d, keepPrevious = false) {
   if (
     !validLayout(d) ||
-      (keepPrevious && !sameLayout(layout, d) && !savePref('previousLayout', positionedLayout(layout))) ||
+    (keepPrevious && !sameLayout(layout, d) && !savePref('previousLayout', positionedLayout(layout))) ||
     !savePref('layout', d)
   ) {
     alert(
