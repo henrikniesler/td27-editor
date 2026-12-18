@@ -34,7 +34,17 @@ const c = vm.createContext({
 })
 c.window = c
 const run = (code) => vm.runInContext(code, c)
-for (const name of ['names', 'params', 'engine', 'editor', 'routing', 'layout', 'presets', 'learn']) {
+for (const name of [
+  'names',
+  'params',
+  'engine',
+  'editor',
+  'routing',
+  'layout',
+  'presets',
+  'learn',
+  'sequence',
+]) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'ui', name + '.js'), 'utf8'), c, {
     filename: name + '.js',
   })
@@ -71,6 +81,118 @@ respond = (bytes) => {
       input(packet(link.dev, 18, addr + 128, map.slice(128)))
     } else throw Error('Unexpected MIDI read')
   })
+}
+async function testSequence() {
+  // Advance a virtual clock for rebounds, independent steps and kick gestures.
+  run('let now=1000; Date.now=()=>now')
+  const strike = async (n, ms = 550) => {
+    run('now+=' + ms)
+    input([0x99, n, 106])
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  const go = (z = 20) => {
+    const q = arm(z)
+    act('learnAll')
+    assert.equal(q.z, 0)
+    return q
+  }
+  const preview = run('sequencePlan')
+  run('layout=positionedLayout(defaultLayout())')
+  const before = JSON.stringify(run('layout'))
+  const snapshot = saved.get('studio.layout')
+  put(map, 104, pack(4, 30))
+  const q = go()
+  assert.deepEqual(Array.from(q.all.order), [0, 1, 3, 5, 7, 18, 20, 9, 11, 13, 22, 15, 21])
+  await strike(38) // fixed Kick cannot move to Snare
+  assert.equal(q.z, 0)
+  await strike(36)
+  await strike(38, 50) // ignore cross-trigger from the last hit
+  assert.equal(q.z, 1)
+  await strike(38)
+  await strike(48)
+  await strike(48) // duplicate target is not a second pad
+  assert.equal(q.z, 5)
+  await strike(36)
+  await strike(36, 300)
+  await strike(36, 300)
+  assert.equal(q.z, 7)
+  assert.equal(q.all.hits.has(5), false)
+  for (const n of [43, 27, 30, 46, 49, 57, 31, 51, 29]) await strike(n)
+  assert(q.all.review)
+  assert.equal(q.all.hits.size, 12)
+  await strike(45)
+  assert(q.all.review && !q.all.hits.has(5))
+  act('learnRedo', 5)
+  await strike(45)
+  assert.equal(q.all.hits.size, 13)
+  assert(q.all.review)
+  const expected = [3, 5, 7, 18, 21, 11, 13, 22, 15, 20]
+  assert.deepEqual(where(preview(q.all).next), expected)
+  assert.equal(JSON.stringify(run('layout')), before)
+  assert.equal(saved.get('studio.layout'), snapshot)
+  // Recheck even the very first strike before committing the set.
+  put(map, 0, pack(4, 111))
+  await act('learnApplyAll')
+  assert(q.issue && q.all.fixing && q.z === 0)
+  assert.equal(JSON.stringify(run('layout')), before)
+  await strike(111)
+  await act('learnApplyAll')
+  assert.equal(q.done, 13)
+  assert.equal(q.z, 21)
+  assert.deepEqual(where(run('layout')), expected)
+  assert.equal(saved.get('studio.previousLayout'), before)
+  const after = saved.get('studio.layout')
+  const other = go()
+  await strike(111)
+  await strike(38)
+  await strike(50)
+  assert.deepEqual(Array.from(preview(other.all).pending), [3])
+  // A new rim is unresolved until the review. No silent split.
+  while (!other.all.review) act('learnSkip')
+  await act('learnApplyAll')
+  assert(other.all.review)
+  const rim = other.all.hits.get(3)
+  rim.pair = true
+  assert.equal(preview(other.all).next.rows[0].z, 4)
+  rim.pair = false
+  rim.target = 3
+  assert.equal(preview(other.all).next.rows[0].z, 3)
+  inside = () => {
+    inside = null
+    run('endPadLearn()')
+  }
+  await act('learnApplyAll')
+  assert.equal(saved.get('studio.layout'), after)
+  // Every size, including no movable pads. Cycle all movable inputs
+  // between pads while retaining their positions, order and custom labels.
+  const { create, capture } = run('({create:newSequence,capture:sequenceStrike})')
+  for (let nt = 0; nt <= 6; nt++)
+    for (let nc = 0; nc <= 6; nc++) {
+      const d = run('positionedLayout(defaultLayout(' + nt + ',' + nc + '))')
+      d.left = true
+      for (const row of d.rows) row.name = 'Custom'
+      const original = JSON.stringify(d)
+      const batch = { all: create(d, 1), z: 0 }
+      const rotated = where(d)
+      if (rotated.length) rotated.push(rotated.shift())
+      for (const z of batch.all.order) {
+        assert.equal(batch.z, z)
+        const idx = d.rows.findIndex((row) => row.z === z)
+        capture(batch, { zone: idx < 0 ? z : rotated[idx] }, 1000)
+      }
+      assert(batch.all.review)
+      assert.equal(batch.all.hits.size, nt + nc + 3)
+      const result = preview(batch.all).next
+      assert.deepEqual(where(result), rotated)
+      assert.equal(JSON.stringify(d), original)
+      result.rows.forEach((row, i) =>
+        assert.deepEqual({ ...row, z: d.rows[i].z }, structuredClone(d.rows[i])),
+      )
+      assert(result.left)
+    }
+  console.log(
+    'PASS | guided sequence, 49 layouts, cross-family swaps, kick skip, replay, cable review, stale note, cancel',
+  )
 }
 async function test() {
   const q = arm(20)
@@ -117,6 +239,8 @@ async function test() {
   await hit(48, 9, 111)
   assert(!inactive.hit)
   assert.equal(requests.length, count)
+  link.verified = true
+  await testSequence()
   assert.deepEqual(violations, [])
   assert.equal(link.pending, null)
   assert.equal(link.arm, false)

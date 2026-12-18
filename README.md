@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.12.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.13.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -75,6 +75,16 @@ The 5 + 5 preset illustrates two mono pads sharing one stereo input. Its assignm
 
 ![Pad mapping with a split input](docs/layout.png)
 
+### Learn all pads in one pass
+
+Connect both TD-27 MIDI ports and read the active kit. Choose **MIDI Learn → Learn all pads**. Play the orange pad once, then follow the next prompt. Start with kick and snare, then the toms, hi-hat and cymbals in your layout. Completed pads turn green. Allow about half a second between strikes so a rebound cannot advance the sequence.
+
+![Guided MIDI Learn with Tom 5 highlighted and hi-hat next, simulated input](docs/sequence.png)
+
+- **Skip without touching the computer.** Once the kick has been identified, play three distinct kick strokes within 1.9 seconds. **Skip** and **Back** are also available on screen. Ambiguous notes and repeated inputs leave the prompt on the same pad.
+- **Review once.** Check all changes, including any skipped pad moved by a swap. Choose a cable type for a new rim or edge if prompted. Use the circular arrow to repeat a single step.
+- **Apply inputs** checks the active kit and captured notes again before updating the working layout. **Discard run** leaves it unchanged. If you started from **Kit layout**, apply that draft too. Save the named layout again to retain your changes. MIDI Learn never writes to the module.
+
 ### Identify a pad by striking it
 
 1. Use **Connect MIDI** with the TD-27 input and output and the correct global channel. Stay in read-only mode and select the active module kit. A standalone performance input cannot read the kit map.
@@ -121,7 +131,7 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.12.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.13.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
 **VST-Instrument spielen.** Klicke oben auf **VSTi** und wähle ein installiertes VST3-Instrument für Windows x64. Lade nur vertrauenswürdige Plug-ins. Ohne Modul kannst du die Bildschirm-Pads nutzen. Zum Spielen mit Hardware wählst du den MIDI-Eingang des Moduls oder verwendest die bestehende Verbindung im Lesemodus. Stelle einen Audioausgang und eine niedrige Lautstärke ein. Wähle **Instrument laden → Snare testen**. Über **Plug-in öffnen** erreichst du die Klänge und die Notenzuordnung. Schließe den Einstellungsdialog und klicke auf die Pads. **Panik** schaltet die Wiedergabe bis zur nächsten Note stumm. Mit **Entladen** gibst du das Audiogerät frei.
 
@@ -140,6 +150,10 @@ Der Editor speichert den Zustand, den das Plug-in bereitstellt, mit der Auswahl 
 **Aufbau übernehmen** speichert deine Änderungen. **Abbrechen** verwirft die Änderungen im Dialog. **Rückgängig** oder Strg+Z nimmt den letzten Schritt zurück. **Positionen zurücksetzen** stellt Positionen und Größen wieder her und behält Namen und Eingänge bei. Die Vorlagen **3 + 3** und **5 + 5** im Kit-Aufbau ersetzen auch die Zuordnung der Eingänge.
 
 **Aufbau einstellen.** Unter dem Schlagzeug **Kit-Aufbau** öffnen. Toms und Becken werden getrennt von Kick, Snare und Hi-Hat gezählt. Öffne **Eingänge · 2× Mono**. Wähle je Eingang ein Pad oder zwei Mono-Pads mit einem passenden analogen Splitter. Weise A und B einzeln zu. Sind beide belegt, verschiebe zuerst eines davon auf einen freien Platz, um auf ein Pad zurückzuschalten. Der Aufbau merkt sich auch teilweise belegte Splitter. Kick, Snare und Hi-Hat sind fest zugeordnet. Der Ride-Eingang behält seine drei Zonen. Im Beispiel teilen sich Tom 5 und Becken 5 den Eingang AUX 2. Die beiden Mono-Signale liegen auf Head und Rim. Wähle die passenden Zonen für deine Verkabelung. Bei bereits belegten Zonen tauscht der Editor die Zuordnung. **Lernen** nutzt die MIDI-Note des angeschlagenen Pads im aktiven Kit. Die Ansicht ändert keine Trigger-Einstellungen. Klang und Lautstärke lassen sich pro Zone einstellen, Trigger und Kompressor gelten für den gemeinsamen Eingang.
+
+**Alle Pads nacheinander anlernen.** Verbinde beide MIDI-Ports des TD-27 und lies das aktive Kit ein. Öffne **Pad anlernen → Alle Pads anlernen**. Spiele das orange markierte Pad einmal und folge der Anzeige. Nach Kick und Snare kommen deine Toms, die Hi-Hat und deine Becken. Bereits erkannte Pads sind grün. Lass etwa eine halbe Sekunde zwischen den Schlägen. Bei mehrdeutigen Noten oder doppelten Treffern wartet der Editor auf einen neuen Anschlag.
+
+Sobald die Kick erkannt wurde, überspringst du ein Pad mit drei deutlichen Kick-Schlägen innerhalb von 1,9 Sekunden. In der Übersicht am Ende kannst du mit dem Kreispfeil einzelne Pads wiederholen. Prüfe vertauschte Eingänge, auch bei übersprungenen Pads, und wähle bei neuen Randtreffern den Kabeltyp. **Eingänge übernehmen** prüft die Noten erneut und übernimmt alle Zuordnungen zusammen. **Durchlauf verwerfen** lässt den Aufbau unverändert. Speichere einen benannten Aufbau anschließend erneut.
 
 **Pad anlernen.** Verbinde das TD-27 über **MIDI verbinden** mit Ein- und Ausgang und wähle den richtigen globalen MIDI-Kanal. Bleib im Lesemodus beim aktiven Kit. Ein reiner VSTi-Eingang kann die Notentabelle nicht auslesen. Klicke unter dem Schlagzeug auf **Pad anlernen**, dann auf das Pad in der Grafik. Schlage das echte Pad einmal an. Der Editor zeigt Eingang, Zone, Kanal, Note und Anschlagstärke. Mit **Eingang übernehmen** änderst du die Arbeitskopie. Beim Start über **Kit-Aufbau → Lernen** am Ende zusätzlich **Aufbau übernehmen** wählen. Einen benannten Aufbau anschließend speichern oder überschreiben.
 

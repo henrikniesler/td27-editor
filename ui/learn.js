@@ -37,6 +37,9 @@ function learnLabel(d, z) {
   const row = d.rows.find((r) => r.z === z)
   return row ? padLabel(row.name) : pads[phys(z)]
 }
+function learnOrder(d) {
+  return [0, 1, ...d.rows.slice(0, d.nt).map((r) => r.z), 9, ...d.rows.slice(d.nt).map((r) => r.z)]
+}
 function openPadLearn(row) {
   const nested = Number.isInteger(row)
   if (nested && !validLayout(draft))
@@ -47,9 +50,19 @@ function openPadLearn(row) {
   learnSession = { nested, d, z, kit: S.kit, session: guard, ch: link.ch }
   modal(
     t('MIDI Learn', 'Pad anlernen'),
-    '<div class="learnGrid"><div class="canvas" id="learnKit"></div><aside class="learnPanel"><label for="learnTarget">' +
+    '<div class="learnGrid"><div class="canvas" id="learnKit"></div><div id="learnReview" hidden></div>' +
+      '<aside class="learnPanel"><div id="learnSingle">' +
+      btn(
+        'learnAll',
+        ico('play') + t('Learn all pads', 'Alle Pads anlernen'),
+        '',
+        'runStart',
+        '',
+        !learnReady(learnSession),
+      ) +
+      '<label for="learnTarget">' +
       t('Selected pad', 'Ausgewähltes Pad') +
-      '</label><select id="learnTarget"></select><div id="learnState" role="status" aria-live="polite"></div></aside></div>' +
+      '</label><select id="learnTarget"></select></div><div id="learnState" role="status" aria-live="polite"></div></aside></div>' +
       '<div class="row learnFooter">' +
       ico('lock', 15) +
       '<span>' +
@@ -83,8 +96,7 @@ function resetLearnHit() {
 function paintLearnKit() {
   const { d, z } = learnSession
   $('#learnKit').innerHTML = drums(d)
-  const zones = [0, 1, ...d.rows.slice(0, d.nt).map((r) => r.z), 9, ...d.rows.slice(d.nt).map((r) => r.z)]
-  $('#learnTarget').innerHTML = zones
+  $('#learnTarget').innerHTML = learnOrder(d)
     .map((x) => opt(x, learnLabel(d, x) + '   ·   ' + zoneText(x), z === x))
     .join('')
   paintLearnState()
@@ -96,14 +108,23 @@ function paintLearnState() {
   const ready = learnReady(q)
   const area = $('#learnState')
   const target = learnLabel(d, z)
+  $('#learnSingle').hidden = !!q.all
+  $('#learnKit').classList.toggle('guided', !!q.all)
+  $('#learnKit').hidden = !!q.all?.review
+  $('#learnReview').hidden = !q.all?.review
+  if (!q.all?.review) $('#learnReview').replaceChildren()
+  $('.learnFooter [data-do="learnDone"]').hidden = !!q.all
   $('#learnTarget').value = z
-  $('#learnTarget').disabled = !!reading
+  $('#learnTarget').disabled = !!reading || !!q.all
   for (const pad of $$('#learnKit [data-zone]')) {
     const active = +pad.dataset.zone === z
     pad.classList.toggle('picked', active)
+    pad.classList.toggle('learned', !!q.all?.hits.get(+pad.dataset.zone))
+    pad.tabIndex = q.all ? -1 : 0
     pad.classList.toggle('waiting', active && ready && !hit && !done)
     pad.setAttribute('aria-pressed', String(active))
   }
+  if (q.all) return paintSequence(q, area)
   function card(title, info, body = '', style = '') {
     area.innerHTML =
       '<div class="learnCard ' + style + '"><h3>' + esc(title) + '</h3><p>' + esc(info) + '</p></div>' + body
@@ -135,6 +156,23 @@ function paintLearnState() {
     '</p>'
   const retry = btn('learnRetry', ico('reload', 15) + t('Try again', 'Erneut lernen'))
   if (reading) return card(t('Reading MIDI notes…', 'Lese MIDI-Noten…'), 'TD-27  ·  Kit ' + padNum(q.kit + 1))
+  if (typeof done === 'number')
+    return card(
+      t('Inputs applied', 'Eingänge übernommen'),
+      done + ' / ' + learnOrder(d).length + t(' pads identified.', ' Pads erkannt.'),
+      '<p class="learnHint">' +
+        (q.nested
+          ? t(
+              'Return to the pad list and apply the layout.',
+              'Zurück zur Padliste und den Aufbau übernehmen.',
+            )
+          : t(
+              'Save your named layout again to keep these inputs.',
+              'Speichere deinen benannten Aufbau erneut, um die Eingänge zu behalten.',
+            )) +
+        '</p>',
+      'ok',
+    )
   if (done)
     return card(t('Input assigned', 'Eingang zugeordnet'), target + ' → ' + zoneText(z), hint + retry, 'ok')
   if (issue) return card(issue.title, issue.info, issue.retry ? retry : hint, 'warn')
@@ -196,7 +234,7 @@ function paintLearnState() {
   )
 }
 function selectLearnTarget(z) {
-  if (!learnSession || link.busy) return
+  if (!learnSession || learnSession.all || link.busy) return
   learnSession.z = z
   resetLearnHit()
 }
@@ -248,11 +286,14 @@ async function withLearnMap(q, action) {
 }
 function captureLearnHit(note, ch, vel) {
   const q = learnSession
-  if (!q || q.hit || q.done || q.reading || q.issue?.retry || !learnReady(q)) return
+  if (!q || q.hit || q.done || q.reading || (!q.all && q.issue?.retry) || !learnReady(q)) return
+  const at = Date.now()
+  if (q.all && (q.all.review || at < q.all.readyAt)) return
   link.record('MIDI Learn  ·  CH ' + (ch + 1) + '  ·  Note ' + note + '  ·  v' + vel)
   return withLearnMap(q, (map, k) => {
     const zones = matchHits(map, k, note, ch)
     if (zones.length !== 1) {
+      if (q.all) q.all.kicks = []
       q.issue = {
         title: 'CH ' + (ch + 1) + '  ·  Note ' + note,
         info: zones.length
@@ -271,13 +312,30 @@ function captureLearnHit(note, ch, vel) {
     }
     q.issue = null
     const zone = zones[0]
+    if (q.all) return sequenceStrike(q, { zone, note, ch, vel }, at)
     q.hit = { zone, note, ch, vel, pair: starts[phys(zone)] !== q.z || routingSplit(q.d, zone) }
   })
 }
+function commitLearnLayout(q, next, target) {
+  if (q.nested) draft = next
+  else {
+    if (!saveLayout(positionedLayout(next), true)) return false
+    lastMove = null
+    S.mute.clear()
+    S.solo.clear()
+    choosePad(phys(target), target)
+  }
+  q.d = q.nested ? draft : layout
+  q.z = target
+  q.hit = q.issue = null
+  q.done = true
+  return true
+}
 function learnAction(a, j) {
   const q = learnSession
-  if (a === 'zonepad' || a === 'pad') return selectLearnTarget(j)
   if (a === 'close' || a === 'learnDone') return endPadLearn(true)
+  if (q.all || a === 'learnAll') return sequenceAction(q, a, j)
+  if (a === 'zonepad' || a === 'pad') return selectLearnTarget(j)
   if (a === 'learnConnect') {
     endPadLearn()
     return ports()
@@ -296,20 +354,7 @@ function learnAction(a, j) {
       return
     }
     const p = learnPlan(q.d, q.z, hit.zone, hit.pair)
-    if (!p.next) return
-    if (q.nested) draft = p.next
-    else {
-      if (!saveLayout(positionedLayout(p.next), true)) return
-      lastMove = null
-      S.mute.clear()
-      S.solo.clear()
-      choosePad(phys(p.target), p.target)
-    }
-    q.d = q.nested ? draft : layout
-    q.z = p.target
-    q.hit = null
-    q.done = true
-    paintLearnKit()
+    if (p.next && commitLearnLayout(q, p.next, p.target)) paintLearnKit()
   })
 }
 document.addEventListener('change', (e) => {
