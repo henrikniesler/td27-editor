@@ -104,7 +104,7 @@ internal sealed class LiveInstrument : IDisposable
             if (plugins.Count(p => Path.GetFileNameWithoutExtension(p) == Path.GetFileNameWithoutExtension(plugins[i])) > 1)
                 names[i] += " (" + Path.GetFileName(Path.GetDirectoryName(plugins[i])) + ")";
         reply(new { type = "vstList", plugins = names, outputs = outputs.Select(x => x.Label), inputs, selected,
-            labAvailable = InstrumentBridge.LabAvailable });
+            nativeAvailable = InstrumentBridge.NativeAvailable });
     }
 
     void Browse()
@@ -183,7 +183,7 @@ internal sealed class LiveInstrument : IDisposable
         int Read(string key) => request.GetProperty(key).GetInt32();
         int slot = Read("plugin"), output = Read("output"), input = Read("input");
         var host = request.TryGetProperty("host", out var h) ? h.GetString() : "naudio";
-        if (host is not ("naudio" or "lab") || (host == "lab" && !InstrumentBridge.LabAvailable))
+        if (host is not ("naudio" or "native") || (host == "native" && !InstrumentBridge.NativeAvailable))
             throw new InvalidOperationException("VST3 host unavailable.");
         if ((uint)slot >= plugins.Count || (uint)output >= outputs.Count || input < -1 || input >= inputs.Length)
             throw new InvalidOperationException("Check instrument, audio output and MIDI input.");
@@ -264,8 +264,10 @@ internal sealed class LiveInstrument : IDisposable
         if (setup == null || !File.Exists(path) || !Path.IsPathFullyQualified(setup.Plugin) ||
             !setup.Plugin.EndsWith(".vst3", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException();
-        var host = setup.Host ?? "naudio";
-        if (host is not ("naudio" or "lab") || (host == "lab" && !InstrumentBridge.LabAvailable))
+        // Version 0.15 used the same VST3 preset format with a different host ID.
+        // Keep the original snapshot intact. New saves record the current host.
+        var host = setup.Host switch { "lab" => "native", null => "naudio", _ => setup.Host };
+        if (host is not ("naudio" or "native") || (host == "native" && !InstrumentBridge.NativeAvailable))
         {
             reply(new { type = "vstRecallError", error = "host" });
             return;

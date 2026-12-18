@@ -30,17 +30,17 @@ internal static class Program
 
     static async Task Run(string path, string? initial)
     {
-        bool lab = InstrumentBridge.LabAvailable;
-        if (!lab) Console.WriteLine("SKIP | TD27-LabHost.exe absent, testing NAudio only");
+        bool native = InstrumentBridge.NativeAvailable;
+        if (!native) Console.WriteLine("SKIP | VST3-Host.exe absent, testing NAudio only");
         var temp = Directory.CreateTempSubdirectory("TD27-Host-");
         string a = Path.Combine(temp.FullName, "naudio.vstpreset");
-        string b = Path.Combine(temp.FullName, "lab.vstpreset");
+        string b = Path.Combine(temp.FullName, "native.vstpreset");
         try
         {
             await Session("naudio", path, initial, a);
-            if (lab) await Session("lab", path, a, b);
-            await Session("naudio", path, lab ? b : a, null);
-            Console.WriteLine(lab ? "PASS | NAudio → Lab → NAudio preset round trip"
+            if (native) await Session("native", path, a, b);
+            await Session("naudio", path, native ? b : a, null);
+            Console.WriteLine(native ? "PASS | NAudio → Universal Host → NAudio preset round trip"
                                   : "PASS | NAudio preset restored in a fresh process");
         }
         finally

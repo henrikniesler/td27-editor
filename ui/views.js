@@ -152,7 +152,7 @@ function renderStatus() {
     S.vel +
     '</span><span class="split"></span>' +
     btn('monitor', 'MIDI  ↓ ' + link.inCount + '   ↑ ' + link.outCount, '', 'plain') +
-    '<span class="split"></span>v0.15.0'
+    '<span class="split"></span>v0.16.0'
   let busyEl = $('#busy')
   if (link.busy && !busyEl) {
     busyEl = document.createElement('div')

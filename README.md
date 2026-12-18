@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.15.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.16.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -28,15 +28,15 @@ Hardware notes, velocity, controller input including CC4, pitch bend and pressur
 
 ![Setting up a live instrument](docs/live.png)
 
-### Compare NAudio and Lab Player
+### Compare NAudio and Universal Host
 
-The Windows download includes **NAudio**, the default host. To add **Lab Player (JUCE)**, [build the optional Windows companion](LabHost/README.md) and put `TD27-LabHost.exe` next to the editor. Open **VSTi** and refresh the list. Only use a trusted build. Each host runs in its own process with one active VST3 instrument.
+The Windows download includes **NAudio**, the default host. The optional **Universal Host (C++)** is distributed separately for private testing. If you have it, place `VST3-Host.exe` next to the editor. Open **VSTi** and refresh the list. Only use a trusted build. Each host runs in its own process with one active VST3 instrument.
 
 1. Pick a host and load an instrument. Play a pattern and wait for the **Hits** count to update.
 2. Select **Unload**, switch hosts and load the same plug-in and preset. Keep the same MIDI and audio devices. Check the actual sample rate and frames per block. Identical buffer targets can produce different block sizes.
 3. Compare the **Mean** and **Max** in milliseconds. Each reading covers positive note-ons from the editor's MIDI bridge to their scheduled sample in the audio block. Trigger detection, USB transport, plug-in processing, driver buffering and speaker output are outside this interval. Reported plug-in and output delays appear separately in samples. A dash means unavailable.
 
-Both runs remain visible in this editor session. Loading a new instrument resets the selected host's run. A layout saved with **Save VSTi settings** also remembers the host. Older layouts use NAudio. If a saved Lab companion is missing, the current instrument keeps playing.
+Both runs remain visible in this editor session. Loading a new instrument resets the selected host's run. A layout saved with **Save VSTi settings** also remembers the host. Layouts without a host field use NAudio. Layouts saved with the previous Lab Player now request Universal Host using the original VST3 preset. If the companion is missing, the current instrument keeps playing.
 
 ## Save and recall layouts
 
@@ -145,9 +145,9 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.15.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.16.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
-**Hosts vergleichen.** NAudio bleibt Standard. Für **Lab Player (JUCE)** die [optionale Zusatzanwendung](LabHost/README.md) bauen und `TD27-LabHost.exe` neben die Editor-EXE legen. Unter **VSTi** die Liste aktualisieren, Host und Instrument wählen und spielen. Warte, bis die Schlagzahl aktualisiert ist. Wähle **Entladen**, wechsle den Host und lade dasselbe Preset. Vergleiche bei gleicher Abtastrate, Blockgröße und denselben Geräten. Mittelwert und Maximum erfassen die Zeit von der MIDI-Brücke bis zum geplanten Sample im Audioblock. Die hörbare Verzögerung am Kopfhörer hängt zusätzlich von Modul, USB, Plug-in und Audiogerät ab. Mit den VSTi-Einstellungen speicherst du auch den Host im Aufbau. Ältere Aufbauten verwenden NAudio.
+**Hosts vergleichen.** NAudio bleibt Standard. Der optionale **Universal Host (C++)** ist separat im privaten Test verfügbar. Falls vorhanden, `VST3-Host.exe` neben die Editor-EXE legen. Unter **VSTi** die Liste aktualisieren, Host und Instrument wählen und spielen. Warte, bis die Schlagzahl aktualisiert ist. Wähle **Entladen**, wechsle den Host und lade dasselbe Preset. Vergleiche bei gleicher Abtastrate, Blockgröße und denselben Geräten. Mittelwert und Maximum erfassen die Zeit von der MIDI-Brücke bis zum geplanten Sample im Audioblock. Die hörbare Verzögerung am Kopfhörer hängt zusätzlich von Modul, USB, Plug-in und Audiogerät ab. Mit den VSTi-Einstellungen speicherst du auch den Host im Aufbau. Aufbauten ohne Host-Angabe verwenden NAudio. Aufbauten mit dem früheren Lab Player öffnen ihr vorhandenes Preset im Universal Host.
 
 **VST-Instrument spielen.** Klicke oben auf **VSTi** und wähle ein installiertes VST3-Instrument für Windows x64. Lade nur vertrauenswürdige Plug-ins. Ohne Modul kannst du die Bildschirm-Pads nutzen. Zum Spielen mit Hardware wählst du den MIDI-Eingang des Moduls oder verwendest die bestehende Verbindung im Lesemodus. Stelle einen Audioausgang und eine niedrige Lautstärke ein. Wähle **Instrument laden → Snare testen**. Über **Plug-in öffnen** erreichst du die Klänge und die Notenzuordnung. Schließe den Einstellungsdialog und klicke auf die Pads. **Panik** schaltet die Wiedergabe bis zur nächsten Note stumm. Mit **Entladen** gibst du das Audiogerät frei.
 

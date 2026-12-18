@@ -2,8 +2,7 @@ bin/
 obj/
 .vs/
 artifacts/
-LabHost/build/
-TD27-LabHost.exe
+VST3-Host.exe
 *.user
 *.log
 *.vkit

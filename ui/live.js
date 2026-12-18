@@ -4,8 +4,8 @@
 const vi = {
   state: 'stopped',
   host: 'naudio',
-  labAvailable: false,
-  runs: { naudio: null, lab: null },
+  nativeAvailable: false,
+  runs: { naudio: null, native: null },
   name: '',
   format: '',
   error: '',
@@ -21,14 +21,14 @@ const vi = {
 function viActive() {
   return ['ready', 'loading', 'stopping'].includes(vi.state)
 }
-const viHosts = { naudio: 'NAudio', lab: 'Lab Player (JUCE)' }
+const viHosts = { naudio: 'NAudio', native: 'Universal Host (C++)' }
 function viCanLoad() {
-  return !viActive() && vi.plugin >= 0 && vi.outputs.length > 0 && (vi.host === 'naudio' || vi.labAvailable)
+  return !viActive() && vi.plugin >= 0 && vi.outputs.length > 0 && (vi.host === 'naudio' || vi.nativeAvailable)
 }
 function viRun(host) {
   const run = vi.runs[host]
   const live = vi.host === host && vi.state === 'ready'
-  const unavailable = host === 'lab' && !vi.labAvailable && !live
+  const unavailable = host === 'native' && !vi.nativeAvailable && !live
   const status = unavailable
     ? t('Unavailable', 'Nicht verfügbar')
     : live
@@ -48,8 +48,8 @@ function viRun(host) {
     : unavailable
       ? '<small>' +
         t(
-          'Install Lab Player and refresh the list.',
-          'Lab Player installieren und die Liste aktualisieren.',
+          'Place VST3-Host.exe next to the editor and refresh the list.',
+          'VST3-Host.exe neben die Editor-EXE legen und die Liste aktualisieren.',
         ) +
         '</small>'
       : ''
@@ -64,7 +64,7 @@ function viRun(host) {
   </div>`
 }
 function viCompare() {
-  const { naudio: a, lab: b } = vi.runs
+  const { naudio: a, native: b } = vi.runs
   const different = []
   if (a && b) {
     if (a.plugin !== b.plugin) different.push(t('plug-in', 'Plug-in'))
@@ -79,7 +79,7 @@ function viCompare() {
       different.join(', ') +
       '.</div>'
     : ''
-  return viRun('naudio') + viRun('lab') + warning
+  return viRun('naudio') + viRun('native') + warning
 }
 function paintInstrument() {
   if (!dlg.open || !dlg.classList.contains('vstPanel')) return
@@ -130,12 +130,12 @@ function paintInstrument() {
     (busy ? 'disabled' : '') +
     '>' +
     opt('naudio', viHosts.naudio, vi.host === 'naudio') +
-    (vi.labAvailable
-      ? opt('lab', viHosts.lab, vi.host === 'lab')
-      : '<option value="lab" disabled' +
-        (vi.host === 'lab' ? ' selected' : '') +
+    (vi.nativeAvailable
+      ? opt('native', viHosts.native, vi.host === 'native')
+      : '<option value="native" disabled' +
+        (vi.host === 'native' ? ' selected' : '') +
         '>' +
-        viHosts.lab +
+        viHosts.native +
         t(' · unavailable', ' · nicht verfügbar') +
         '</option>') +
     '</select></div>' +
@@ -304,7 +304,7 @@ function instrumentEvent(m) {
     const { plugin, output, input, latency, volume, missingInput } = m
     Object.assign(vi, {
       state: 'loading',
-      host: m.host === 'lab' ? 'lab' : 'naudio',
+      host: m.host === 'native' ? 'native' : 'naudio',
       error: '',
       format: '',
       name: vi.plugins[plugin],
@@ -324,7 +324,7 @@ function instrumentEvent(m) {
       m.error === 'plugin'
         ? t('Plug-in not found.', 'Plug-in nicht gefunden.')
         : m.error === 'host'
-          ? t('Install Lab Player and try again.', 'Lab Player installieren und erneut laden.')
+          ? t('Place VST3-Host.exe next to the editor and try again.', 'VST3-Host.exe neben die Editor-EXE legen und erneut laden.')
           : m.error === 'output'
             ? t(
                 'Reconnect the saved audio output and try again.',
@@ -365,8 +365,8 @@ function instrumentEvent(m) {
     const output = vi.outputs[vi.output] ?? pref('vstOutput', null)
     const input = vi.inputs[vi.input]
     vi.plugins = m.plugins
-    vi.labAvailable = !!m.labAvailable
-    if (!vi.labAvailable && !viActive()) vi.host = 'naudio'
+    vi.nativeAvailable = !!m.nativeAvailable
+    if (!vi.nativeAvailable && !viActive()) vi.host = 'naudio'
     vi.inputs = m.inputs
     vi.outputs = m.outputs
     vi.plugin = m.selected >= 0 ? m.selected : vi.plugins.indexOf(plugin)
@@ -405,7 +405,7 @@ function instrumentEvent(m) {
 document.addEventListener('change', (e) => {
   const id = e.target.id
   if (id === 'vstHost' && !viActive()) {
-    vi.host = e.target.value === 'lab' && vi.labAvailable ? 'lab' : 'naudio'
+    vi.host = e.target.value === 'native' && vi.nativeAvailable ? 'native' : 'naudio'
   }
   if (id === 'vstVolume') savePref('vstVolume', vi.volume)
   const property = { vstOutput: 'output', vstInput: 'input', vstPlugin: 'plugin', vstLatency: 'latency' }[id]

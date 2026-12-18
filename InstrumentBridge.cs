@@ -17,8 +17,8 @@ internal sealed class InstrumentBridge : IDisposable
     const string PipePrefix = "TD27-Instrument-";
     const int MaxFrame = 65536;
     const byte Silence = 1, OpenUI = 2, Volume = 3, Ping = 4, Save = 5;
-    static string LabPath => Path.Combine(Path.GetDirectoryName(Environment.ProcessPath!)!, "TD27-LabHost.exe");
-    internal static bool LabAvailable => File.Exists(LabPath);
+    static string NativePath => Path.Combine(Path.GetDirectoryName(Environment.ProcessPath!)!, "VST3-Host.exe");
+    internal static bool NativeAvailable => File.Exists(NativePath);
     sealed record Settings(string Path, string Output, int Latency, int Volume, string? RestorePath, string Host, int Protocol = 1);
     sealed record Report(string State, string Name = "", string Format = "", string Error = "", long RequestId = 0,
                          InstrumentMetrics? Metrics = null, float Peak = -1);
@@ -46,7 +46,7 @@ internal sealed class InstrumentBridge : IDisposable
 
     static bool Valid(Settings options)
     {
-        return options.Protocol == 1 && options.Host is "lab" or "naudio" && Path.IsPathFullyQualified(options.Path) &&
+        return options.Protocol == 1 && options.Host is "native" or "naudio" && Path.IsPathFullyQualified(options.Path) &&
             options.Path.EndsWith(".vst3", StringComparison.OrdinalIgnoreCase) &&
             !options.Path.Contains('\0') && options.Latency is >= 1 and <= 500 &&
             options.Volume is >= 0 and <= 100 &&
@@ -298,9 +298,9 @@ internal sealed class InstrumentBridge : IDisposable
             string nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
             using var pipe = new NamedPipeServerStream(PipePrefix + nonce, PipeDirection.InOut, 1,
                 PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | PipeOptions.FirstPipeInstance);
-            if (s.Options.Host == "lab" && !LabAvailable)
-                throw new FileNotFoundException("TD27-LabHost.exe is missing.");
-            var info = new ProcessStartInfo(s.Options.Host == "lab" ? LabPath : Environment.ProcessPath!)
+            if (s.Options.Host == "native" && !NativeAvailable)
+                throw new FileNotFoundException("VST3-Host.exe is missing.");
+            var info = new ProcessStartInfo(s.Options.Host == "native" ? NativePath : Environment.ProcessPath!)
             {
                 UseShellExecute = false, CreateNoWindow = true, ErrorDialog = false
             };
