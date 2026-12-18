@@ -10,7 +10,7 @@ internal sealed class LiveInstrument : IDisposable
     readonly InstrumentBridge bridge;
     readonly string store;
     // Neither the module path nor the VST3 state passes through the web view.
-    sealed record Setup(string Plugin, string Output, string? Input, int Latency, int Volume);
+    sealed record Setup(string Plugin, string Output, string? Input, int Latency, int Volume, string Host = "naudio");
     Setup? active;
     readonly List<string> plugins = [];
     readonly List<(string Key, string Label)> outputs = [];
@@ -32,7 +32,13 @@ internal sealed class LiveInstrument : IDisposable
             Post(() =>
             {
                 if (token != generation) return;
-                var state = JsonSerializer.SerializeToElement(message).GetProperty("state").GetString();
+                var payload = JsonSerializer.SerializeToElement(message);
+                if (payload.GetProperty("type").GetString() == "vstMetrics")
+                {
+                    if (playing) reply(message);
+                    return;
+                }
+                var state = payload.GetProperty("state").GetString();
                 playing = state == "ready";
                 if (state is "stopped" or "error") ReleaseInput();
                 reply(message);
@@ -97,7 +103,8 @@ internal sealed class LiveInstrument : IDisposable
         for (int i = 0; i < names.Length; i++)
             if (plugins.Count(p => Path.GetFileNameWithoutExtension(p) == Path.GetFileNameWithoutExtension(plugins[i])) > 1)
                 names[i] += " (" + Path.GetFileName(Path.GetDirectoryName(plugins[i])) + ")";
-        reply(new { type = "vstList", plugins = names, outputs = outputs.Select(x => x.Label), inputs, selected });
+        reply(new { type = "vstList", plugins = names, outputs = outputs.Select(x => x.Label), inputs, selected,
+            labAvailable = InstrumentBridge.LabAvailable });
     }
 
     void Browse()
@@ -175,6 +182,9 @@ internal sealed class LiveInstrument : IDisposable
         if (running) return;
         int Read(string key) => request.GetProperty(key).GetInt32();
         int slot = Read("plugin"), output = Read("output"), input = Read("input");
+        var host = request.TryGetProperty("host", out var h) ? h.GetString() : "naudio";
+        if (host is not ("naudio" or "lab") || (host == "lab" && !InstrumentBridge.LabAvailable))
+            throw new InvalidOperationException("VST3 host unavailable.");
         if ((uint)slot >= plugins.Count || (uint)output >= outputs.Count || input < -1 || input >= inputs.Length)
             throw new InvalidOperationException("Check instrument, audio output and MIDI input.");
         if (!Path.Exists(plugins[slot])) throw new FileNotFoundException("VST3 module not found.");
@@ -204,8 +214,8 @@ internal sealed class LiveInstrument : IDisposable
             performance.OpenInput(input);
         }
         active = new(plugins[slot], outputs[output].Key, manualInput ? inputs[input] : null,
-            Math.Clamp(Read("latency"), 5, 200), Math.Clamp(Read("volume"), 0, 100));
-        bridge.Start(active.Plugin, active.Output, active.Latency, active.Volume, restorePath);
+            Math.Clamp(Read("latency"), 5, 200), Math.Clamp(Read("volume"), 0, 100), host);
+        bridge.Start(active.Plugin, active.Output, active.Latency, active.Volume, restorePath, host);
     }
 
     string Snapshot(JsonElement request)
@@ -254,6 +264,12 @@ internal sealed class LiveInstrument : IDisposable
         if (setup == null || !File.Exists(path) || !Path.IsPathFullyQualified(setup.Plugin) ||
             !setup.Plugin.EndsWith(".vst3", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException();
+        var host = setup.Host ?? "naudio";
+        if (host is not ("naudio" or "lab") || (host == "lab" && !InstrumentBridge.LabAvailable))
+        {
+            reply(new { type = "vstRecallError", error = "host" });
+            return;
+        }
         if (!Path.Exists(setup.Plugin))
         {
             reply(new { type = "vstRecallError", error = "plugin" });
@@ -277,10 +293,10 @@ internal sealed class LiveInstrument : IDisposable
         if (running) bridge.Stop();
         ReleaseInput();
         ReportList(plugin);
-        reply(new { type = "vstRestore", plugin, output, input, latency, volume, missingInput });
+        reply(new { type = "vstRestore", plugin, output, input, latency, volume, missingInput, host });
         try
         {
-            Start(JsonSerializer.SerializeToElement(new { plugin, output, input, latency, volume }), connected, path);
+            Start(JsonSerializer.SerializeToElement(new { plugin, output, input, latency, volume, host }), connected, path);
         }
         catch (Exception ex)
         {

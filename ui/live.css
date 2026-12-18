@@ -23,8 +23,77 @@
   overflow: hidden;
 }
 .vstPanel {
-  width: min(600px, 90vw);
+  width: min(992px, 96vw);
   max-height: 96vh;
+}
+.vstPanel .content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 390px;
+  gap: 20px;
+}
+.vstPanel .content > section {
+  min-width: 0;
+}
+.viHost {
+  margin-top: 15px;
+  gap: 16px;
+}
+.vstPanel .content .viHost label {
+  margin: 0;
+}
+.vstPanel .content #vstHost {
+  flex: 1;
+  font-weight: 600;
+}
+.vstPanel .content select:disabled {
+  opacity: 0.72;
+}
+.viCompare {
+  border-left: 1px solid var(--line);
+  padding-left: 20px;
+}
+.viRun {
+  border: 1px solid var(--line);
+  background: var(--field);
+  border-radius: 8px;
+  margin: 13px 0;
+  padding: 12px 14px;
+}
+.viRun .row {
+  justify-content: space-between;
+}
+.viRun.live {
+  border-color: #3b8567;
+}
+.viRun.live .row small {
+  color: #82e7b5;
+  font-weight: 600;
+}
+.viRun dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 12px 0;
+}
+.viRun dt {
+  font-size: 12px;
+  color: #bac6d3;
+}
+.viRun dd {
+  font-size: 21px;
+  font-weight: 600;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.viFormat {
+  font-size: 12px;
+  color: #cad2db;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.viCompare .viWarning {
+  color: var(--hot);
+  font-weight: 600;
 }
 #vstState {
   display: flex;
@@ -130,6 +199,15 @@
     display: none;
   }
 }
+@media (max-width: 920px) {
+  .vstPanel .content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .viCompare {
+    padding-left: 0;
+    border: 0;
+  }
+}
 @media (max-height: 740px) {
   .vstPanel .content {
     padding: 14px 18px;
@@ -142,5 +220,15 @@
   }
   .viVolume {
     padding: 13px 0;
+  }
+  .viHost {
+    margin-top: 10px;
+  }
+  .viRun {
+    padding: 10px 12px;
+    margin: 10px 0;
+  }
+  .viRun dl {
+    margin: 8px 0;
   }
 }

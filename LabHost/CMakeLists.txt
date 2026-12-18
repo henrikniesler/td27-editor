@@ -1,0 +1,30 @@
+cmake_minimum_required(VERSION 3.26)
+project(TD27LabHost VERSION 0.15.0 LANGUAGES C CXX)
+
+if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+    message(FATAL_ERROR "The companion targets Windows x64.")
+endif()
+if(NOT EXISTS "${JUCE_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "Set JUCE_DIR to your local JUCE source directory (tested with 7.0.12).")
+endif()
+add_subdirectory("${JUCE_DIR}" JUCE EXCLUDE_FROM_ALL)
+juce_add_gui_app(TD27LabHost PRODUCT_NAME "TD27-LabHost" COMPANY_NAME "TD-27 Editor contributors")
+target_sources(TD27LabHost PRIVATE Main.cpp Engine.cpp)
+target_compile_features(TD27LabHost PRIVATE cxx_std_17)
+target_compile_definitions(TD27LabHost PRIVATE
+    JUCE_APPLICATION_NAME_STRING="TD27-LabHost" JUCE_APPLICATION_VERSION_STRING="${PROJECT_VERSION}"
+    JUCE_PLUGINHOST_VST3=1 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_MODAL_LOOPS_PERMITTED=1
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(TD27LabHost PRIVATE juce::juce_audio_utils juce::juce_gui_extra
+    juce::juce_recommended_config_flags)
+if(ASIO_COMMON)
+    if(NOT EXISTS "${ASIO_COMMON}/iasiodrv.h")
+        message(FATAL_ERROR "ASIO_COMMON should point to the ASIO SDK common directory.")
+    endif()
+    target_include_directories(TD27LabHost PRIVATE "${ASIO_COMMON}")
+    target_compile_definitions(TD27LabHost PRIVATE JUCE_ASIO=1)
+endif()
+if(MINGW)
+    target_compile_options(TD27LabHost PRIVATE -Wa,-mbig-obj -fno-keep-inline-dllexport)
+    target_link_options(TD27LabHost PRIVATE -static -s)
+endif()

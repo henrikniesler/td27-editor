@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 // A real instrument is optional. This test never opens MIDI ports or a playback device.
@@ -26,6 +27,24 @@ internal static class Program
         events.BeginBlock();
         Check(events.GetEventCount() == 0);
         Console.WriteLine("PASS | VST3 events, pressure and panic");
+        Check(events.GetTiming() == (0, 0, 0));
+        long start = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 100;
+        events.Send(0, 9, 36, 100, start);
+        events.Send(3, 9, 36, 127, start);
+        events.Send(1, 9, 36, 64, start);
+        events.Send(0, 9, 38, 0, start);
+        events.Send(0, 9, 40, 100, long.MaxValue);
+        Check(events.GetTiming().Hits == 0);
+        events.BeginBlock();
+        var first = events.GetTiming();
+        Check(first.Hits == 1 && first.MeanMs >= 9.99 && first.MaxMs == first.MeanMs);
+        events.BeginBlock();
+        Check(events.GetTiming() == first);
+        events.Send(0, 9, 36, 112, Stopwatch.GetTimestamp());
+        events.BeginBlock();
+        var both = events.GetTiming();
+        Check(both.Hits == 2 && both.MaxMs >= first.MaxMs && both.MeanMs <= both.MaxMs);
+        Console.WriteLine("PASS | cumulative timing of timestamped note-ons at render block entry");
         if (args.Length != 1) return 0;
 
         ApplicationConfiguration.Initialize();
@@ -46,9 +65,19 @@ internal static class Program
                     try { renderer.SavePreset(snapshot); Check(false); }
                     catch (IOException) { }
                 }
-                using var restored = new InstrumentEngine.Renderer(path, 48000, 50, snapshot);
-                await Task.Run(() => CheckDrumAudio(restored));
+                using (var restored = new InstrumentEngine.Renderer(path, 48000, 50, snapshot))
+                    await Task.Run(() => CheckDrumAudio(restored));
                 Console.WriteLine("PASS | VST3 state stored and loaded in a fresh instance");
+                using var engine = new InstrumentEngine(path, "offline", 0, 50,
+                    message => throw new InvalidOperationException(message));
+                Check(engine.GetMetrics() is { Rate: 48000, Frames: 64, OutputSamples: -1, Hits: 0 });
+                engine.Send([0x99, 36, 112], Stopwatch.GetTimestamp());
+                engine.Send([0x99, 36, 0], Stopwatch.GetTimestamp());
+                Check(engine.GetMetrics().Hits == 0);
+                Check(engine.RenderOffline() is >= 0 and <= 1);
+                var metrics = engine.GetMetrics();
+                Check(metrics.Hits == 1 && metrics.MeanMs >= 0 && metrics.MeanMs == metrics.MaxMs);
+                Console.WriteLine("PASS | offline 64-frame engine and metrics");
             }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             finally { File.Delete(snapshot); ctx.ExitThread(); }

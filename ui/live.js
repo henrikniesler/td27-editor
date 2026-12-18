@@ -3,6 +3,9 @@
 // The web view displays status and sends audition notes for screen hits.
 const vi = {
   state: 'stopped',
+  host: 'naudio',
+  labAvailable: false,
+  runs: { naudio: null, lab: null },
   name: '',
   format: '',
   error: '',
@@ -17,6 +20,66 @@ const vi = {
 }
 function viActive() {
   return ['ready', 'loading', 'stopping'].includes(vi.state)
+}
+const viHosts = { naudio: 'NAudio', lab: 'Lab Player (JUCE)' }
+function viCanLoad() {
+  return !viActive() && vi.plugin >= 0 && vi.outputs.length > 0 && (vi.host === 'naudio' || vi.labAvailable)
+}
+function viRun(host) {
+  const run = vi.runs[host]
+  const live = vi.host === host && vi.state === 'ready'
+  const unavailable = host === 'lab' && !vi.labAvailable && !live
+  const status = unavailable
+    ? t('Unavailable', 'Nicht verfügbar')
+    : live
+      ? 'Live'
+      : run
+        ? t('Last run', 'Letzter Lauf')
+        : t('No run yet', 'Noch kein Lauf')
+  const ms = (n) => (run?.hits && Number.isFinite(n) ? n.toFixed(2).replace('.', t('.', ',')) : '—')
+  const samples = (n) => (Number.isInteger(n) && n >= 0 ? n : '—')
+  const format = run?.rate && run?.frames ? run.rate + ' Hz · ' + run.frames + t(' frames', ' Frames') : '—'
+  const devices = run
+    ? [run.plugin, run.input || t('Screen pads', 'Bildschirm-Pads'), run.output].join(' · ')
+    : ''
+  const details = run
+    ? `<div class="viFormat" title="${esc(devices)}">${esc(format)} · ${esc(run.plugin)}</div>
+       <small>${t('Reported delay (samples)', 'Gemeldete Latenz (Samples)')} · Plug-in ${samples(run.pluginSamples)} · ${t('Out', 'Ausgang')} ${samples(run.outputSamples)}</small>`
+    : unavailable
+      ? '<small>' +
+        t(
+          'Install Lab Player and refresh the list.',
+          'Lab Player installieren und die Liste aktualisieren.',
+        ) +
+        '</small>'
+      : ''
+  return `<div class="viRun${live ? ' live' : ''}" data-host="${host}">
+    <div class="row"><strong>${viHosts[host]}</strong><small>${status}</small></div>
+    <dl>
+      <div><dt>${t('Hits', 'Schläge')}</dt><dd>${samples(run?.hits)}</dd></div>
+      <div><dt>${t('Mean', 'Mittel')} · ms</dt><dd>${ms(run?.meanMs)}</dd></div>
+      <div><dt>Max · ms</dt><dd>${ms(run?.maxMs)}</dd></div>
+    </dl>
+    ${details}
+  </div>`
+}
+function viCompare() {
+  const { naudio: a, lab: b } = vi.runs
+  const different = []
+  if (a && b) {
+    if (a.plugin !== b.plugin) different.push(t('plug-in', 'Plug-in'))
+    if (a.input !== b.input) different.push(t('MIDI input', 'MIDI-Eingang'))
+    if (a.output !== b.output) different.push(t('output', 'Ausgang'))
+    if (a.rate !== b.rate) different.push(t('sample rate', 'Abtastrate'))
+    if (a.frames !== b.frames) different.push(t('block size', 'Blockgröße'))
+  }
+  const warning = different.length
+    ? '<div class="note viWarning">' +
+      t('Runs differ in ', 'Unterschiede bei ') +
+      different.join(', ') +
+      '.</div>'
+    : ''
+  return viRun('naudio') + viRun('lab') + warning
 }
 function paintInstrument() {
   if (!dlg.open || !dlg.classList.contains('vstPanel')) return
@@ -52,7 +115,7 @@ function paintInstrument() {
           'Öffne nur vertrauenswürdige Plug-ins. Die Audioausgabe läuft auf diesem PC.',
         ))
   $('.vstPanel .content').innerHTML =
-    '<div id="vstState" role="status" class="' +
+    '<section><div id="vstState" role="status" class="' +
     (playing ? 'ready' : vi.error ? 'failed' : '') +
     '"><div>' +
     ico('keys', 24) +
@@ -61,6 +124,21 @@ function paintInstrument() {
     '</h3><span>' +
     esc(info) +
     '</span></div></div>' +
+    '<div class="row viHost">' +
+    label('vstHost', 'Host') +
+    '<select id="vstHost" ' +
+    (busy ? 'disabled' : '') +
+    '>' +
+    opt('naudio', viHosts.naudio, vi.host === 'naudio') +
+    (vi.labAvailable
+      ? opt('lab', viHosts.lab, vi.host === 'lab')
+      : '<option value="lab" disabled' +
+        (vi.host === 'lab' ? ' selected' : '') +
+        '>' +
+        viHosts.lab +
+        t(' · unavailable', ' · nicht verfügbar') +
+        '</option>') +
+    '</select></div>' +
     label('vstPlugin', t('Instrument · VST3 x64', 'Instrument · VST3 x64')) +
     '<div class="row">' +
     select('vstPlugin', vi.plugins, vi.plugin, t('Select a plug-in…', 'Plug-in auswählen…')) +
@@ -86,8 +164,8 @@ function paintInstrument() {
     '<div class="note">' +
     (playing
       ? t(
-          'Close this window to play the drum graphic. Set up note mapping in the plug-in. Unload the instrument before changing devices.',
-          'Schließe dieses Fenster, um die Grafik zu spielen. Passe die Notenzuordnung im Plug-in an. Vor einem Gerätewechsel das Instrument entladen.',
+          'Close this window to play the screen pads. Set up note mapping in the plug-in. Unload the instrument to change hosts or devices.',
+          'Schließe dieses Fenster, um die Bildschirm-Pads zu spielen. Passe die Notenzuordnung im Plug-in an. Vor dem Host- oder Gerätewechsel entladen.',
         )
       : t(
           'For live playing, select the module’s MIDI input here or use Connect MIDI. No write access is needed.',
@@ -132,7 +210,7 @@ function paintInstrument() {
           '',
           '',
           '.vstpreset',
-          vi.plugin < 0 || !vi.outputs.length,
+          !viCanLoad(),
         ) +
         btn(
           'vstStart',
@@ -140,9 +218,27 @@ function paintInstrument() {
           '',
           'primary',
           '',
-          vi.plugin < 0 || !vi.outputs.length,
+          !viCanLoad(),
         )) +
-    '</div>'
+    '</div></section>' +
+    '<section class="viCompare"><h3>' +
+    t('Host latency · A/B', 'Host-Latenz · A/B') +
+    '</h3>' +
+    '<div class="note">' +
+    t(
+      'Time from the MIDI bridge to the scheduled sample in the audio block, including its offset. Excludes pad, plug-in, driver and speaker latency.',
+      'Zeit ab der MIDI-Brücke bis zum geplanten Sample im Audioblock inklusive Offset. Pad, Plug-in, Treiber und Lautsprecher sind ausgenommen.',
+    ) +
+    '</div>' +
+    '<div id="vstMetrics">' +
+    viCompare() +
+    '</div>' +
+    '<div class="note">' +
+    t(
+      'Play the same pattern with the same preset and devices on each host. Unload to switch. Loading resets only the selected host’s results.',
+      'Spiele dasselbe Muster mit identischem Preset und denselben Geräten. Zum Wechseln entladen. Beim Laden beginnt für diesen Host ein neuer Lauf.',
+    ) +
+    '</div></section>'
 }
 function viRefresh() {
   paintInstrument()
@@ -164,15 +260,15 @@ function instrumentAction(a) {
       break
     case 'vstStartPreset':
     case 'vstStart': {
-      if (viActive() || vi.plugin < 0) return
+      if (!viCanLoad()) return
       if (S.live) vi.input = -1
       Object.assign(vi, { state: 'loading', error: '', name: '', format: '' })
-      const { plugin, output, input, latency, volume } = vi
+      const { host, plugin, output, input, latency, volume } = vi
       savePref('vstPlugin', vi.plugins[plugin])
       savePref('vstOutput', vi.outputs[output])
       savePref('vstLatency', latency)
       viRefresh()
-      sendHost(a, { plugin, output, input, latency, volume })
+      sendHost(a, { host, plugin, output, input, latency, volume })
       break
     }
     case 'vstStop':
@@ -190,11 +286,25 @@ function instrumentAction(a) {
   }
 }
 function instrumentEvent(m) {
+  if (m.type === 'vstMetrics') {
+    // Cumulative snapshots. Refresh only the readout, preserving focus and volume drags.
+    if (m.host !== vi.host || !['ready', 'stopping'].includes(vi.state)) return
+    vi.runs[m.host] = {
+      ...m,
+      plugin: vi.plugins[vi.plugin] || vi.name,
+      output: vi.outputs[vi.output],
+      input: vi.inputs[vi.input] ?? (S.live ? 'TD-27' : null),
+    }
+    const panel = $('.vstPanel[open] #vstMetrics')
+    if (panel) panel.innerHTML = viCompare()
+    return
+  }
   if (m.type === 'vstCaptured') return receiveCapture(m)
   if (m.type === 'vstRestore') {
     const { plugin, output, input, latency, volume, missingInput } = m
     Object.assign(vi, {
       state: 'loading',
+      host: m.host === 'lab' ? 'lab' : 'naudio',
       error: '',
       format: '',
       name: vi.plugins[plugin],
@@ -213,15 +323,17 @@ function instrumentEvent(m) {
     const issue =
       m.error === 'plugin'
         ? t('Plug-in not found.', 'Plug-in nicht gefunden.')
-        : m.error === 'output'
-          ? t(
-              'Reconnect the saved audio output and try again.',
-              'Gespeicherten Audioausgang anschließen und erneut laden.',
-            )
-          : t(
-              'The saved VSTi settings are missing or damaged.',
-              'Gespeicherte VSTi-Einstellungen fehlen oder sind beschädigt.',
-            )
+        : m.error === 'host'
+          ? t('Install Lab Player and try again.', 'Lab Player installieren und erneut laden.')
+          : m.error === 'output'
+            ? t(
+                'Reconnect the saved audio output and try again.',
+                'Gespeicherten Audioausgang anschließen und erneut laden.',
+              )
+            : t(
+                'The saved VSTi settings are missing or damaged.',
+                'Gespeicherte VSTi-Einstellungen fehlen oder sind beschädigt.',
+              )
     alert(t('Layout loaded. VSTi unchanged. ', 'Aufbau geladen. VSTi unverändert. ') + issue)
     return
   }
@@ -253,6 +365,8 @@ function instrumentEvent(m) {
     const output = vi.outputs[vi.output] ?? pref('vstOutput', null)
     const input = vi.inputs[vi.input]
     vi.plugins = m.plugins
+    vi.labAvailable = !!m.labAvailable
+    if (!vi.labAvailable && !viActive()) vi.host = 'naudio'
     vi.inputs = m.inputs
     vi.outputs = m.outputs
     vi.plugin = m.selected >= 0 ? m.selected : vi.plugins.indexOf(plugin)
@@ -273,6 +387,7 @@ function instrumentEvent(m) {
     return
   }
   if (m.type !== 'vst') return
+  if (m.state === 'ready' && vi.state !== 'ready') vi.runs[vi.host] = null
   Object.assign(vi, { state: m.state, name: m.name || '', format: m.format || '', error: m.error || '' })
   if (vi.state === 'ready' && vi.missingInput)
     vi.error = t(
@@ -284,11 +399,14 @@ function instrumentEvent(m) {
   viRefresh()
   if (!(dlg.open && dlg.classList.contains('vstPanel'))) {
     if (vi.error) toast(vi.error)
-    else if (vi.state === 'ready') toast('VSTi · ' + vi.name)
+    else if (vi.state === 'ready') toast(viHosts[vi.host] + ' · ' + vi.name)
   }
 }
 document.addEventListener('change', (e) => {
   const id = e.target.id
+  if (id === 'vstHost' && !viActive()) {
+    vi.host = e.target.value === 'lab' && vi.labAvailable ? 'lab' : 'naudio'
+  }
   if (id === 'vstVolume') savePref('vstVolume', vi.volume)
   const property = { vstOutput: 'output', vstInput: 'input', vstPlugin: 'plugin', vstLatency: 'latency' }[id]
   if (property && !viActive()) {

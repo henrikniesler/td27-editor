@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -8,6 +9,9 @@ using NAudio.CoreAudioApi;
 using NAudio.Vst3;
 using NAudio.Wave;
 
+internal sealed record InstrumentMetrics(int Rate, int Frames, int PluginSamples, int OutputSamples,
+    long Hits, double MeanMs, double MaxMs);
+
 // Lives exclusively in the instrument child. The owner creates and disposes the
 // module and its HWND editor on the same STA. Only Read runs on the audio thread.
 internal sealed class InstrumentEngine : IDisposable
@@ -16,6 +20,9 @@ internal sealed class InstrumentEngine : IDisposable
     private readonly object midiGate = new();
     private readonly int uiThread = Environment.CurrentManagedThreadId;
     private readonly Renderer renderer = null!;
+    private const int OfflineFrames = 64;
+    private readonly int fixedFrames;
+    private readonly int outputSamples = -1;
     private MMDevice? endpoint;
     private WasapiPlayer? player;
     private AsioDevice? asio;
@@ -38,7 +45,15 @@ internal sealed class InstrumentEngine : IDisposable
         this.error = error;
         try
         {
-            if (output.StartsWith("asio:", StringComparison.OrdinalIgnoreCase))
+            if (output == "offline")
+            {
+                // Test harness only. Do not enumerate or open a playback device.
+                fixedFrames = OfflineFrames;
+                renderer = new Renderer(path, 48000, volume, restorePath);
+                Name = renderer.Plugin.ClassInfo.Name;
+                Format = $"Offline · 48000 Hz · {fixedFrames} frames";
+            }
+            else if (output.StartsWith("asio:", StringComparison.OrdinalIgnoreCase))
             {
                 string driver = output[5..];
                 if (!AsioNames().Contains(driver, StringComparer.OrdinalIgnoreCase))
@@ -47,6 +62,8 @@ internal sealed class InstrumentEngine : IDisposable
                 renderer = new Renderer(path, asio.CurrentSampleRate, volume, restorePath);
                 Name = renderer.Plugin.ClassInfo.Name;
                 asio.InitPlayback(new AsioPlaybackOptions { Source = renderer.ToWaveProvider() });
+                fixedFrames = asio.FramesPerBuffer;
+                outputSamples = asio.OutputLatencySamples;
                 asio.Stopped += OnStopped;
                 asio.DriverResetRequest += ResetRequested;
                 Format = $"ASIO · {driver} · {asio.CurrentSampleRate} Hz · {asio.FramesPerBuffer} frames";
@@ -113,12 +130,25 @@ internal sealed class InstrumentEngine : IDisposable
         renderer.SavePreset(path);
     }
 
-    public void Send(byte[] packet)
+    public void Send(byte[] packet, long qpcTicks = 0)
     {
         lock (midiGate)
         {
-            if (!disposed) renderer.Send(packet);
+            if (!disposed) renderer.Send(packet, qpcTicks);
         }
+    }
+
+    public InstrumentMetrics GetMetrics() => renderer.GetMetrics(fixedFrames, outputSamples);
+
+    public float RenderOffline()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (asio != null || player != null) throw new InvalidOperationException("Playback device is active.");
+        Span<float> stereo = stackalloc float[OfflineFrames * 2];
+        renderer.Read(stereo);
+        float peak = 0;
+        foreach (float sample in stereo) peak = Math.Max(peak, Math.Abs(sample));
+        return peak;
     }
 
     public void SetVolume(int volume) => renderer.SetVolume(volume);
@@ -171,6 +201,7 @@ internal sealed class InstrumentEngine : IDisposable
         private readonly int channels;
         private readonly float[] scratch;
         private readonly InstrumentEvents events = new();
+        private volatile int callbackFrames = -1;
         private readonly System.Threading.Lock renderGate = new();
         private volatile float gain;
         private volatile bool silenced;
@@ -230,7 +261,16 @@ internal sealed class InstrumentEngine : IDisposable
             catch { File.Delete(temp); throw; }
         }
 
-        public void Send(ReadOnlySpan<byte> packet)
+        public InstrumentMetrics GetMetrics(int fixedFrames, int outputSamples)
+        {
+            // WASAPI's reported milliseconds may be rounded and its current
+            // padding isn't device latency. Use actual pulls and leave latency unknown.
+            int frames = fixedFrames > 0 ? fixedFrames : callbackFrames;
+            var (hits, mean, max) = events.GetTiming();
+            return new(WaveFormat.SampleRate, frames, (int)Plugin.LatencySamples, outputSamples, hits, mean, max);
+        }
+
+        public void Send(ReadOnlySpan<byte> packet, long qpcTicks = 0)
         {
             if (packet.Length < 2 || packet[1] > 127) return;
             int command = packet[0] & 0xf0, channel = packet[0] & 15, key = packet[1];
@@ -240,7 +280,7 @@ internal sealed class InstrumentEngine : IDisposable
             switch (command)
             {
                 case 0x90 when value != 0:
-                    events.Send(0, channel, key, value);
+                    events.Send(0, channel, key, value, qpcTicks);
                     silenced = false;
                     break;
                 case 0x80:
@@ -273,6 +313,7 @@ internal sealed class InstrumentEngine : IDisposable
 
         public int Read(Span<float> output)
         {
+            if (output.Length >= 2) callbackFrames = output.Length / 2;
             // Never wait on a potentially slow getState inside a driver callback.
             if (!renderGate.TryEnter())
             {
@@ -483,10 +524,13 @@ internal partial interface IInstrumentEvents
 [GeneratedComClass]
 internal sealed partial class InstrumentEvents : IInstrumentEvents
 {
-    private readonly ConcurrentQueue<InstrumentEvent> queue = new();
+    // Keep host timestamps outside the native 48-byte event.
+    private readonly ConcurrentQueue<(InstrumentEvent Event, long QpcTicks)> queue = new();
     private readonly InstrumentEvent[] block = new InstrumentEvent[2048];
     private readonly bool[] held = new bool[16 * 128];
     private int count;
+    private int timingVersion;
+    private long hits, sumTicks, maxTicks;
 
     // Pinned dependency. Revalidate this narrow adapter when upgrading NAudio.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_inputEventsPtr")]
@@ -502,13 +546,13 @@ internal sealed partial class InstrumentEvents : IInstrumentEvents
         Marshal.Release(old);
     }
 
-    public void Send(ushort type, int channel, int key, int value)
+    public void Send(ushort type, int channel, int key, int value, long qpcTicks = 0)
     {
         var ev = new InstrumentEvent { Flags = 1, Type = type, Channel = (short)channel, Pitch = (short)key };
         if (type != 3) held[128 * channel + key] = type == 0;
         if (type == 0) { ev.OnVelocity = value / 127f; ev.OnNoteId = -1; }
         else { ev.PressureOrOffVelocity = value / 127f; ev.OffOrPressureNoteId = -1; }
-        queue.Enqueue(ev);
+        queue.Enqueue((ev, type == 0 && value > 0 ? qpcTicks : 0));
     }
 
     public void AllNotesOff()
@@ -520,7 +564,38 @@ internal sealed partial class InstrumentEvents : IInstrumentEvents
     public void BeginBlock()
     {
         count = 0;
-        while (count < block.Length && queue.TryDequeue(out var ev)) block[count++] = ev;
+        long newHits = 0, total = 0, longest = 0;
+        while (count < block.Length && queue.TryDequeue(out var pending))
+        {
+            block[count++] = pending.Event;
+            if (pending.QpcTicks <= 0) continue;
+            long elapsed = Stopwatch.GetTimestamp() - pending.QpcTicks;
+            if (elapsed < 0) continue;
+            newHits++;
+            total += elapsed;
+            longest = Math.Max(longest, elapsed);
+        }
+        if (newHits == 0) return;
+        // Single audio writer. Only the telemetry reader retries on overlap.
+        Interlocked.Increment(ref timingVersion);
+        hits += newHits;
+        sumTicks += total;
+        maxTicks = Math.Max(maxTicks, longest);
+        Interlocked.Increment(ref timingVersion);
+    }
+
+    public (long Hits, double MeanMs, double MaxMs) GetTiming()
+    {
+        while (true)
+        {
+            int version = Volatile.Read(ref timingVersion);
+            if ((version & 1) != 0) continue;
+            long n = hits, total = sumTicks, longest = maxTicks;
+            Thread.MemoryBarrier();
+            if (version != Volatile.Read(ref timingVersion)) continue;
+            double ms = 1000d / Stopwatch.Frequency;
+            return (n, n == 0 ? 0 : total * ms / n, longest * ms);
+        }
     }
 
     public int GetEventCount() => count;
