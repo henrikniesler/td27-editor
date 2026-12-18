@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.9.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.9.1) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -19,7 +19,17 @@ Factory titles and instrument IDs are lookup data. Offline demo kits use illustr
 
 ## Match the pads to your kit
 
-**Kit layout** is below the drum graphic. Set 0–6 toms and 0–6 cymbals in addition to the kick, snare and hi-hat. Rename a row and select its physical input and zone. Picking an occupied zone swaps the assignments. The left-handed option mirrors the image. This PC stores the layout separately from kit files.
+Drag any pad directly on **Drum Kit**. The editor saves its position when you release it. Press **Esc** during a drag to cancel. A short click still plays a preview. This PC remembers one layout across all kits, separately from kit files.
+
+Open **Arrange** under the drum graphic for a larger view from the drummer's seat.
+
+- Use **+ Tom** or **+ Cymbal** to add a pad. Select a pad and use **Remove pad** or **Delete** to take it out of the picture and layout mixer. Its sound data stays intact. The editor supports 0–6 of each type plus kick, snare and hi-hat. You can move and resize those three as well.
+- Drag a pad or select it in the list if it is behind another pad. Use the arrow keys to fine-tune its position. Hold **Shift** for larger steps. **Pad size** changes the graphic only. Choose graphite or bronze cymbals.
+- **Undo** or **Ctrl+Z** reverses changes in the dialog and can undo the last direct drag. **Reset positions** restores the suggested positions and sizes while retaining names and routing. Choose **Apply layout** to save or **Cancel** to discard changes made in the dialog.
+
+![Arranging a five-tom kit and resizing Tom 5](docs/arrange.png)
+
+Use **Kit layout** to rename pads, change their physical inputs and zones, or mirror the kit for a left-handed player. Picking an occupied zone swaps assignments. Check the suggested input of each newly added pad. The **3 + 3** and **5 + 5** presets replace both positions and assignments when applied.
 
 The 5 + 5 preset illustrates two mono pads sharing one stereo input. Its assignments are examples. Verify your actual wiring.
 
@@ -69,7 +79,13 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.9.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, den Aufbau und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.9.1) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, den Aufbau und deine lokalen Änderungen auf diesem PC.
+
+**Pads verschieben.** Ziehe ein Pad direkt in der Drumkit-Ansicht. Beim Loslassen speichert der Editor die Position für alle Kits auf diesem PC. Mit Esc brichst du das Ziehen ab. Ein kurzer Klick spielt den Klang ab.
+
+**Pads hinzufügen oder entfernen.** Öffne **Anordnen** unter der Grafik. Klicke auf **+ Tom** oder **+ Becken**. Du kannst bis zu sechs Toms und sechs Becken anzeigen. Wähle zum Entfernen ein Pad in der Grafik oder in der Liste aus und klicke auf **Pad entfernen**. Die Sounds bleiben erhalten. Kick, Snare und Hi-Hat bleiben im Aufbau. Verschieben und vergrößern kannst du jedes Pad. Die Pfeiltasten helfen bei der Feineinstellung, mit Umschalt bewegst du das Pad in größeren Schritten.
+
+**Aufbau übernehmen** speichert deine Änderungen. **Abbrechen** verwirft die Änderungen im Dialog. **Rückgängig** oder Strg+Z nimmt den letzten Schritt zurück. **Positionen zurücksetzen** stellt Positionen und Größen wieder her und behält Namen und Eingänge bei. Die Vorlagen **3 + 3** und **5 + 5** im Kit-Aufbau ersetzen auch die Zuordnung der Eingänge.
 
 **Aufbau einstellen.** Unter dem Schlagzeug **Kit-Aufbau** öffnen. Toms und Becken werden getrennt von Kick, Snare und Hi-Hat gezählt. Im Beispiel teilen sich Tom 5 und Becken 5 den Eingang AUX 2. Die beiden Mono-Signale liegen auf Head und Rim. Wähle die passenden Zonen für deine Verkabelung. Bei bereits belegten Zonen tauscht der Editor die Zuordnung. **Lernen** nutzt die MIDI-Note des angeschlagenen Pads im aktiven Kit. Die Ansicht ändert keine Trigger-Einstellungen. Klang und Lautstärke lassen sich pro Zone einstellen, Trigger und Kompressor gelten für den gemeinsamen Eingang.
 

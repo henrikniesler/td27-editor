@@ -39,7 +39,7 @@ function defaultLayout(nt = 5, nc = 5) {
     rows[nt + 3].name = 'Splash'
     rows[nt + 4].name = 'China'
   }
-  return { nt, nc, rows, left: false }
+  return { nt, nc, rows, left: false, graphite: nt === 5 && nc === 5 }
 }
 function validLayout(x) {
   return (
@@ -67,7 +67,10 @@ function nameZ(z) {
     layout.rows.find((r) => r.z === z)?.name ||
     layout.rows.find((r) => r.z === starts[phys(z)])?.name ||
     pads[phys(z)]
-  return n === 'Cymbal 5' ? t(n, 'Becken 5') : n
+  return padLabel(n)
+}
+function padLabel(n) {
+  return /^Cymbal \d+$/.test(n) ? t(n, n.replace('Cymbal', 'Becken')) : n
 }
 function splitZone(z, rows = layout.rows) {
   return rows.filter((r) => phys(r.z) === phys(z)).length > 1
@@ -187,8 +190,9 @@ function editLayout(a, i) {
       alert(t('Please name each pad.', 'Bitte jedes Pad benennen.'))
       return
     }
-    layout = draft
-    savePref('layout', layout)
+    const previous = selectedBase()
+    if (!saveLayout(draft)) return
+    if (!layoutChannels().some((row) => row.z === previous)) choosePad(1)
     learning = -1
     dlg.close()
     S.mute.clear()
@@ -201,25 +205,14 @@ document.addEventListener('change', (e) => {
   if (u.hasAttribute('data-address')) remap(+u.dataset.address, +u.value)
   if (u.id === 'mirror') draft.left = u.checked
   if (u.id === 'nt' || u.id === 'nc') {
-    let nt = +$('#nt').value,
-      nc = +$('#nc').value,
-      old = draft
-    draft = defaultLayout(nt, nc)
-    draft.left = old.left
+    const tom = u.id === 'nt',
+      n = +u.value
+    if (!Number.isInteger(n) || n < 0 || n > 6) return
+    draft = positionedLayout(draft)
     learning = -1
-    const keep = []
-    for (let i = 0; i < Math.min(nt, old.nt); i++) keep.push([i, old.rows[i]])
-    for (let i = 0; i < Math.min(nc, old.nc); i++) keep.push([nt + i, old.rows[old.nt + i]])
-    const used = new Set(keep.map(([, r]) => r.z)),
-      reserved = new Set(keep.map(([i]) => i))
-    keep.forEach(([i, r]) => (draft.rows[i] = r))
-    draft.rows.forEach((r, i) => {
-      if (reserved.has(i)) return
-      if (used.has(r.z)) r.z = availableZones.find((z) => !used.has(z))
-      if (keep.some(([, k]) => k.name === r.name))
-        r.name = i < nt ? 'Tom ' + (i + 1) : 'Cymbal ' + (i - nt + 1)
-      used.add(r.z)
-    })
+    const total = () => (tom ? draft.nt : draft.nc)
+    while (total() > n) removePad(draft, draft.rows[(tom ? draft.nt : draft.rows.length) - 1].z)
+    while (total() < n) if (appendPad(draft, tom) === null) break
     layoutRows()
   }
 })
@@ -227,10 +220,24 @@ document.addEventListener('input', (e) => {
   if (e.target.hasAttribute('data-padname'))
     draft.rows[+e.target.dataset.padname].name = e.target.value.trim()
 })
-function stagePads() {
-  let nt = layout.nt,
-    nc = layout.nc,
-    flip = (x) => (layout.left ? 800 - x : x)
+// Positions are in rack units from the drummer's seat. Mirroring only affects the display.
+function presets(nt, nc) {
+  if (nt === 5 && nc === 5)
+    return {
+      fixed: { 0: [484, 89, 73], 1: [372, 371, 90], 9: [211, 322, 76] },
+      rows: [
+        [288, 220, 51],
+        [402, 205, 57],
+        [528, 206, 61],
+        [565, 331, 66],
+        [636, 444, 70],
+        [190, 108, 93],
+        [613, 99, 90],
+        [385, 75, 63],
+        [695, 249, 99],
+        [78, 290, 69],
+      ],
+    }
   let toms = [
     [],
     [[398, 242, 92]],
@@ -300,11 +307,126 @@ function stagePads() {
       [690, 252, 95],
     ],
   ][nc]
-  const stage = (row, pos, cym) => drum(phys(row.z), flip(pos[0]), pos[1], pos[2], row.z, row.name, cym)
+  return {
+    fixed: {
+      0: [400, 94, 112],
+      1: [nt === 6 ? 291 : nt >= 5 ? 284 : 269, nt >= 5 ? 399 : 404, nt >= 5 ? 94 : 103],
+      9: [101, nt === 6 ? 295 : high ? 323 : 303, nt === 6 ? 75 : 85],
+    },
+    rows: [...toms, ...cymbals],
+  }
+}
+function placed(x, y, r, z) {
+  const radius = clamp(Math.round(r), 36, 112)
+  const halfHeight = z === 0 ? Math.ceil(radius * 0.72) : radius
+  return [
+    clamp(Math.round(x), radius, 800 - radius),
+    clamp(Math.round(y), halfHeight, 520 - halfHeight),
+    radius,
+  ]
+}
+function positionedLayout(cfg, reset = false) {
+  const d = structuredClone(cfg),
+    base = presets(d.nt, d.nc)
+  const point = (p, fallback, z) => {
+    if (reset || !Array.isArray(p) || p.length !== 3 || !p.every(Number.isFinite)) p = fallback
+    return placed(...p, z)
+  }
+  d.left = !!d.left
+  d.graphite = d.graphite ?? (d.nt === 5 && d.nc === 5)
+  d.fixed = Object.fromEntries([0, 1, 9].map((z) => [z, point(cfg.fixed?.[z], base.fixed[z], z)]))
+  d.rows.forEach((row, i) => {
+    row.pos = point(row.pos, base.rows[i], row.z)
+  })
+  return d
+}
+function padPosition(d, z) {
+  return d.fixed[z] ?? d.rows.find((r) => r.z === z)?.pos
+}
+function movePad(d, z, x, y, r) {
+  const target = padPosition(d, z)
+  if (target) target.splice(0, 3, ...placed(x, y, r, z))
+}
+function removePad(d, z) {
+  const i = d.rows.findIndex((row) => row.z === z)
+  if (i < 0) return false
+  if (i < d.nt) d.nt--
+  else d.nc--
+  d.rows.splice(i, 1)
+  return true
+}
+// Score free space to avoid moving any existing pad when a new one is added.
+function freeSpot(d, tom) {
+  const occupied = [...Object.values(d.fixed), ...d.rows.map((row) => row.pos)]
+  let best = -Infinity,
+    pos
+  for (let y = 42; y <= 478; y += 8)
+    for (let x = 42; x <= 758; x += 8) {
+      const space = Math.min(
+        x,
+        800 - x,
+        y,
+        520 - y,
+        ...occupied.map(([a, b, r]) => Math.hypot(a - x, b - y) - r),
+      )
+      const score = Math.min(space, tom ? 65 : 80) - 0.035 * Math.abs(y - (tom ? 340 : 120))
+      if (score > best) {
+        best = score
+        pos = placed(x, y, clamp(space - 5, 40, tom ? 60 : 75))
+      }
+    }
+  return pos
+}
+function appendPad(d, tom) {
+  if ((tom ? d.nt : d.nc) >= 6) return null
+  const used = new Set(d.rows.map((row) => row.z))
+  const preferred = tom ? [3, 5, 7, 18, 20, 22] : [11, 13, 15, 22, 20, 18, 3, 5, 7, 21, 19, 23]
+  const z = [...preferred, ...availableZones].find((key) => !used.has(key))
+  if (z === undefined) return null
+  const prefix = tom ? 'Tom ' : 'Cymbal '
+  const group = tom ? d.rows.slice(0, d.nt) : d.rows.slice(d.nt)
+  const taken = new Set(group.map((row, i) => Number(row.name.match(/\d+$/)?.[0]) || i + 1))
+  let i = group.length + 1
+  if (taken.has(i)) i = 1
+  while (taken.has(i) || d.rows.some((row) => row.name === prefix + i)) i++
+  const row = { name: prefix + i, z, pos: freeSpot(d, tom) }
+  if (tom) d.rows.splice(d.nt++, 0, row)
+  else {
+    d.rows.push(row)
+    d.nc++
+  }
+  return z
+}
+function saveLayout(d) {
+  if (!validLayout(d) || !savePref('layout', d)) {
+    alert(
+      t(
+        'Could not save your kit layout on this PC.',
+        'Der Aufbau konnte auf diesem PC nicht gespeichert werden.',
+      ),
+    )
+    return false
+  }
+  layout = d
+  return true
+}
+function displayX(d, x) {
+  return d.left ? 800 - x : x
+}
+function stagePads(d = positionedLayout(layout)) {
+  const stage = ({ z, name, pos }, cym) =>
+    drum(phys(z), displayX(d, pos[0]), pos[1], pos[2], z, padLabel(name), cym)
+  const fixed = (z) => stage({ z, name: pads[phys(z)], pos: d.fixed[z] }, z === 9)
   return (
-    toms.map((pos, i) => stage(layout.rows[i], pos, false)).join('') +
-    drum(1, flip(nt === 6 ? 291 : nt >= 5 ? 284 : 269), nt >= 5 ? 399 : 404, nt >= 5 ? 94 : 103) +
-    cymbals.map((pos, i) => stage(layout.rows[nt + i], pos, true)).join('') +
-    drum(5, flip(101), nt === 6 ? 295 : high ? 323 : 303, nt === 6 ? 75 : 85)
+    d.rows
+      .slice(0, d.nt)
+      .map((r) => stage(r, false))
+      .join('') +
+    fixed(1) +
+    d.rows
+      .slice(d.nt)
+      .map((r) => stage(r, true))
+      .join('') +
+    fixed(9)
   )
 }

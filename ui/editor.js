@@ -546,7 +546,7 @@ function queueRender() {
   if (!frame)
     frame = requestAnimationFrame(() => {
       frame = null
-      if (document.activeElement?.matches('input,select')) {
+      if (document.activeElement?.matches('input,select') || document.querySelector('.rack .moving')) {
         setTimeout(queueRender, 120)
         return
       }

@@ -1,0 +1,173 @@
+.rack [data-zone] {
+  touch-action: none;
+  cursor: grab;
+}
+.rack [data-zone].moving {
+  z-index: 4;
+  cursor: grabbing;
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  filter: brightness(1.15) drop-shadow(0 10px 12px #000b);
+}
+.rack .picked {
+  z-index: 1;
+}
+.rack .cym[data-zone] span {
+  top: 73%;
+}
+.rack .roundpad span {
+  padding: 0.34em 0.56em;
+}
+.rack .kick span {
+  max-width: 96%;
+  padding-inline: 0.4em;
+  overflow: hidden;
+}
+.aux button[data-do='arrange'] .ico {
+  color: var(--hot);
+}
+.graphite .cym .metal {
+  --alloy: conic-gradient(
+    from 25deg,
+    #1d2025,
+    #65676a 11%,
+    #34373b 20%,
+    #212226 28%,
+    #63656a 43%,
+    #333538 52%,
+    #515459 63%,
+    #16181a 73%,
+    #35383a 81%,
+    #64666a 90%,
+    #1d2025
+  );
+  background:
+    repeating-radial-gradient(transparent 0 1px, #0007 1.4px, #fff2 2px, transparent 2.7px), var(--alloy);
+  box-shadow:
+    inset 0 0 0 1px #8c939a,
+    inset 0 0 0 4px #0e1014aa,
+    inset 0 0 10px #0a0c0eb0,
+    0 3px 0 #111416;
+}
+.graphite .cym .metal:before {
+  box-shadow: inset 0 0 0 1px #ffffff18;
+  border-color: #1b191a88;
+}
+.graphite .bell {
+  background:
+    radial-gradient(closest-side, #949da5 0 5%, #080909 7% 25%, #0008 26% 32%, transparent 58%, #07091044),
+    var(--alloy);
+  box-shadow: 0 1px 5px #090a0d99;
+}
+.graphite .hat .metal {
+  box-shadow:
+    inset 0 0 0 1px #767b80,
+    inset 0 0 10px #090a0be0,
+    0 4px 1px #08090a,
+    0 7px 1px #52565b;
+}
+.arrangeBox {
+  width: min(1220px, 96vw);
+  max-height: 96vh;
+}
+.arrangeBox .content {
+  padding: 0;
+}
+.arrange-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 258px;
+  height: min(64vw, 660px, calc(94vh - 138px));
+  min-height: 365px;
+}
+.arrange-stage .stage {
+  margin: 2%;
+}
+.arrange-stage .rack {
+  width: min(99cqw, 150cqh);
+}
+.arrange-stage:before {
+  background: radial-gradient(#9fbada30 0.8px, transparent 1px) 50% 50%/16px 16px;
+}
+.arrange-tools {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  gap: 11px;
+  padding: 22px;
+  border-left: 1px solid var(--line);
+  background: #191f26;
+}
+.arrange-tools label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #cbd2db;
+}
+.arrange-tools button {
+  flex-shrink: 0;
+  font-size: 13px;
+}
+.arrange-tools .row button {
+  flex: 1;
+}
+.arrange-tools #padSize {
+  height: 20px;
+  flex-shrink: 0;
+  margin: -3px 0 5px;
+}
+.arrange-tools hr {
+  margin: 6px 0;
+}
+.arrange-tools #padInput {
+  font-size: 12px;
+  color: var(--hot);
+  margin: -4px 0 5px;
+}
+.arrange-tools #sizeValue {
+  font-weight: 500;
+  color: var(--hot);
+}
+.arrange-tools [data-do='removePad']:enabled {
+  color: #ffb29c;
+}
+.arrange-tools #padCount {
+  white-space: pre;
+}
+.arrange-footer {
+  padding: 14px 20px;
+  border-top: 1px solid var(--line);
+  background: #1e242b;
+}
+@media (max-height: 740px) {
+  .arrange-tools {
+    padding: 13px 18px;
+    gap: 7px;
+  }
+  .arrange-tools hr {
+    margin: 3px 0;
+  }
+  .arrange-footer,
+  .arrangeBox .dhead {
+    padding: 10px 16px;
+  }
+  .arrange-body {
+    height: calc(94vh - 114px);
+  }
+}
+@media (max-width: 1080px) {
+  .aux {
+    gap: 6px;
+    padding-inline: 6px;
+  }
+  .aux button {
+    gap: 5px;
+    padding-inline: 7px;
+  }
+  .canvasBottom kbd {
+    display: none;
+  }
+  .canvasBottom {
+    font-size: 11px;
+    gap: 4px;
+    padding-inline: 8px;
+  }
+}

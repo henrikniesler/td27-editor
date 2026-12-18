@@ -372,6 +372,7 @@ async function act(a, x, e) {
     return
   }
   if (link.busy) return
+  if (a === 'arrange' || (dlg.open && dlg.classList.contains('arrangeBox'))) return handleArrange(a, j)
   if (a === 'close') {
     dlg.close()
     return

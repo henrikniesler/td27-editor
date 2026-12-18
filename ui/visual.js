@@ -1,5 +1,7 @@
 'use strict'
 const icons = {
+  move: 'M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3',
+  trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
   wave: 'M3 9v6 M7.5 5v14 M12 2v20 M16.5 6v12 M21 9v6',
   kit: 'M3 8a9 4 0 1 0 18 0a9 4 0 1 0-18 0 M3 8v9a9 4 0 0 0 18 0V8 M4 10l4 9 4-7 4 7 4-9 M2 2l12 6M22 2L10 8',
   mix: 'M5 3v6m0 4v8 M12 3v12m0 4v2 M19 3v3m0 4v11 M2 9h6v4H2zM9 15h6v4H9zM16 6h6v4h-6z',
@@ -82,26 +84,59 @@ function drum(p, x, y, r, z = starts[p], name = pads[p], cym = p >= 5 && p < 9) 
     '</span></button>'
   )
 }
-function drums() {
+function footboard([x, y, r], kick) {
+  const top = Math.min(382, y + (kick ? 218 : r - 54))
   return (
-    '<div class="stage"><div class="rack">' +
-    '<svg viewBox="0 0 800 520" class="stands"><defs><linearGradient id="hardware" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#131a21"/><stop offset=".35" stop-color="#768087"/><stop offset=".65" stop-color="#34414c"/><stop offset="1" stop-color="#14191e"/></linearGradient></defs>' +
+    '<g transform="translate(' +
+    x +
+    ' ' +
+    top +
+    ') rotate(' +
+    (kick ? 6 : -16) +
+    ')">' +
+    '<path d="M-19 0H19L15 119Q0 128-15 119Z" fill="#12171e" stroke="#525961" stroke-width="2"/>' +
+    '<path d="M-17 8Q0 2 17 8L10 100Q0 106-10 100Z" fill="#303941" stroke="#88929a" stroke-width="2"/>' +
+    '<path d="M-10 17L-5 86M10 17L5 86M0 24V91" stroke="#161c22" stroke-width="3"/>' +
+    '<path d="M-12 109H12M-12 116H12" stroke="#525b65" stroke-width="3"/>' +
+    '<rect x="-20" width="40" height="5" rx="1" fill="#9ea7b0"/></g>'
+  )
+}
+function drums(cfg = layout) {
+  const d = positionedLayout(cfg)
+  const [x, y, r] = d.fixed[0]
+  return (
+    '<div class="stage' +
+    (d.graphite ? ' graphite' : '') +
+    '"><div class="rack">' +
+    '<svg viewBox="0 0 800 520" class="stands" aria-hidden="true" ' +
+    (d.left ? 'style="transform:scaleX(-1)"' : '') +
+    '>' +
     '<g fill="none" stroke-linecap="round">' +
     ['#080c11', '#283039', '#66717c', '#363d43']
       .map(
         (c, i) =>
-          '<path d="M75 354 Q60 130 260 111 Q470 102 625 130 Q757 158 714 412 M87 345L185 146 M684 269L604 141 M691 405L634 402 M230 224L280 104M481 234L526 116" stroke="' +
+          '<path d="M86 305 Q95 146 275 131 Q467 106 616 131 Q746 162 666 401" stroke="' +
           c +
           '" stroke-width="' +
           [19, 15, 9, 5][i] +
           '"/>',
       )
       .join('') +
-    '<path d="M409 368L382 493M131 328L166 471" stroke="#525961" stroke-width="26"/><path d="M409 368L382 493M131 328L166 471" stroke="#202832" stroke-width="19"/><path d="M409 368L382 493M131 328L166 471" stroke="#454c54" stroke-dasharray="3,5" stroke-width="13"/></g></svg>' +
+    footboard(d.fixed[0], true) +
+    footboard(d.fixed[9], false) +
+    '</g></svg>' +
     '<button class="kick ' +
     (S.pad === 0 ? 'picked' : '') +
-    '" data-hit="0" data-do="pad" data-x="0"><b></b><span>Kick</span></button>' +
-    stagePads() +
+    '" data-hit="0" data-zone="0" data-do="pad" data-x="0" style="left:' +
+    displayX(d, x) / 8 +
+    '%;top:' +
+    y / 5.2 +
+    '%;width:' +
+    r / 4 +
+    '%;height:' +
+    (r * 1.44) / 5.2 +
+    '%"><b></b><span>Kick</span></button>' +
+    stagePads(d) +
     '</div></div>'
   )
 }
