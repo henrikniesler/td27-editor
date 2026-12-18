@@ -1,0 +1,100 @@
+# TD-27 Editor for Windows
+
+An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
+
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.9.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+
+![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
+
+**Hardware validation is pending.** Start offline or read-only. Before enabling writes, save a complete SD backup with user samples and use a spare kit slot. Live edits can change stored module settings immediately. The Windows preview is unsigned.
+
+## Play and edit offline
+
+1. Run `TD27-Editor-win-x64.exe` on Windows 10 or 11 x64. The .NET runtime is bundled. The app uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+2. Click a drum or press **Space**. Use **Esc** to stop long sample previews. In the inspector choose Main or Sub, open the sound name, then search by name, group or sample number. Enable the sub instrument to hear a second layer. Change velocity to test fades and switching.
+3. Drag a dial horizontally. Click the value below a dial or next to a slider to enter a number. The A/B button stores A on the first click and lets you edit B. Click again to swap versions. Switching kits clears A/B and undo history.
+4. Save a single kit with **Ctrl+S** or select **Library → Save workspace**. Local edits also persist on this PC. Back up files separately before clearing the app profile.
+
+Factory titles and instrument IDs are lookup data. Offline demo kits use illustrative settings. The built-in synthesizer approximates sounds for auditioning. It does not contain Roland audio or reproduce the module's effects. Original TD-27 voices play on the connected module.
+
+## Match the pads to your kit
+
+**Kit layout** is below the drum graphic. Set 0–6 toms and 0–6 cymbals in addition to the kick, snare and hi-hat. Rename a row and select its physical input and zone. Picking an occupied zone swaps the assignments. The left-handed option mirrors the image. This PC stores the layout separately from kit files.
+
+The 5 + 5 preset illustrates two mono pads sharing one stereo input. Its assignments are examples. Verify your actual wiring.
+
+| Playing surface | Initial input |
+| --- | --- |
+| Tom 1, 2, 3 | Tom 1, 2, 3 Head |
+| Tom 4 | AUX 1 Head |
+| Tom 5 | AUX 2 Head |
+| Crash 1 and 2, Ride | Crash 1 and 2, Ride Bow |
+| Crash 3 | AUX 3 Head |
+| Cymbal 5 | AUX 2 Rim |
+
+![Pad mapping with a split input](docs/layout.png)
+
+In read-only mode, use **Learn** and hit a pad. The editor matches its channel and note against the active kit. If notes are duplicated or a pad sends no note, choose the zone manually. A layout change affects the view only. It cannot change wiring, split a trigger electrically, or create an independent third zone. Split pads have separate sound and volume controls. Input compression and trigger settings are shared.
+
+## Use the editor
+
+| Page | Controls |
+| --- | --- |
+| Drum Kit | 100 slots, favorites, 24 zones, Main/Sub, V-Edit, transients, sends, kit tempo, naming and copying to the offline workspace |
+| Mixer | Layout or physical zones, pan, level, room, overhead and MFX sends. Mute and solo affect offline audition only. |
+| Effects | Pad EQ and compression, three MFX slots with 30 types, room, overhead, master EQ and compression. The EQ curve is a visual approximation. |
+| Set Lists | 32 lists of up to 32 kit numbers. Drag to reorder, rename or copy lists between the module and offline workspace. A list transfers references only. |
+| Samples | Local WAV library, waveforms, trimming, normalization, mono conversion, slot notes, preview, ZIP and SD export |
+| System | Eight trigger banks, analog and digital pads, kit MIDI notes, gate times and channels, outputs, click, USB and mix input levels |
+
+![Mixer with separate channels for split zones](docs/mixer.png)
+
+## First connection
+
+1. On the TD-27 make an SD backup using **SYSTEM → SD CARD → SAVE** with **With User Sample** enabled. Verify your firmware is 2.x. Do not update or reset the module for a test.
+2. Connect USB COMPUTER or use MIDI IN and OUT through a bidirectional interface. Close other software holding the ports. See [Roland drivers](https://www.roland.com/global/support/by_product/td-27/updates_drivers/) for VENDOR USB mode.
+3. Under **SYSTEM → MIDI → BASIC**, enable MIDI Tx/Rx and Receive Exclusive. Enable Transmit Edit Data for parameter feedback and Program Change Tx/Rx for kit selection. Keep the existing device ID.
+4. In **Connect MIDI**, select the correct input, output and global channel. The editor requests identity, current kit number and kit blocks. A port name alone never enables writes.
+5. Stay read-only. Compare the kit name, notes and pad assignments. Check feedback with **MIDI Monitor**. If the editor misses a change, reread the page. A different kit selected in read-only mode is inspected without changing the active kit on the module.
+6. Only after verifying the mapping, enable live editing on a spare active kit. Start with one change. Move a control, release it and verify on the module. Parameter changes at the hardware rely on the module sending edit data. Full coverage and timing need on-device verification.
+
+Choose a digital pad model manually according to its registration order. Check the module before touching trigger or routing controls. These settings can affect other kits.
+
+### Files and recovery
+
+- `.td27kit` holds one editor kit. Connect and load the destination slot, enable live editing and open **Library → Transfer kit to this slot**. A whole-kit transfer requires a revision-2 identity, confirmation and a fresh read of the target. It keeps one local recovery copy, writes changed parameters and reads back the result. Interrupting a transfer may leave partial changes. Use **Library → Save last recovery copy** to keep the previous state. Individual live adjustments do not create this backup.
+- `.td27` holds the loaded workspace. **Read complete module** requests all documented blocks. This can take several minutes. Audio, sample memory and device-specific settings outside the MIDI map require a Roland SD backup. There is no one-click full-module overwrite.
+- Import compatible TD-27 v2 `.vdrum` and `.vkit` files from [V-Drum Explorer](https://jskeet.github.io/DemoCode/Drums/) into the offline workspace. Only complete supported files up to 1 MiB with an explicit revision are accepted. Missing Fade End fields in the older format are set to 159 after confirmation. The editor does not write those formats or Roland `.TD0` files.
+- Keep WAV originals. Export 44.1 kHz, 16-bit PCM from **Samples** to the card's `IMPORT` folder. Extract a ZIP onto the card first. Use **USER SAMPLE → IMPORT** on the TD-27. Record the assigned U number in the library and choose the matching User Sample on your pad. U numbers are manual associations. MIDI does not carry the WAV files.
+
+## Deutsch
+
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.9.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, den Aufbau und deine lokalen Änderungen auf diesem PC.
+
+**Aufbau einstellen.** Unter dem Schlagzeug **Kit-Aufbau** öffnen. Toms und Becken werden getrennt von Kick, Snare und Hi-Hat gezählt. Im Beispiel teilen sich Tom 5 und Becken 5 den Eingang AUX 2. Die beiden Mono-Signale liegen auf Head und Rim. Wähle die passenden Zonen für deine Verkabelung. Bei bereits belegten Zonen tauscht der Editor die Zuordnung. **Lernen** nutzt die MIDI-Note des angeschlagenen Pads im aktiven Kit. Die Ansicht ändert keine Trigger-Einstellungen. Klang und Lautstärke lassen sich pro Zone einstellen, Trigger und Kompressor gelten für den gemeinsamen Eingang.
+
+**Klänge bearbeiten.** Pad anklicken und rechts das Instrument wählen. Über Main und Sub kannst du zwei Sounds kombinieren. Die Vorschau erzeugt eigene Klänge. Die Werksnamen dienen der Orientierung, die Demowerte sind Beispiele. Für den Originalklang und die Effekte brauchst du das Modul. Ziehe einen Drehregler waagerecht oder klicke auf die Zahl. Mit Strg+S sicherst du das Kit. Unter **Bibliothek** kannst du das Projekt sichern oder kompatible Dateien importieren.
+
+**Samples vorbereiten.** WAVs per Drag-and-drop in Samples einfügen, zuschneiden und als WAV oder ZIP exportieren. Den Ordner `IMPORT` auf der SD-Karte nutzen. ZIP vorher entpacken. Am Modul über **USER SAMPLE → IMPORT** laden. U-Nummer im Editor eintragen und dem Pad zuweisen. Kitdateien enthalten nur Verweise auf die Sample-Plätze.
+
+**Erster Hardwaretest.** Die App wurde mit simuliertem MIDI und Beispieldaten geprüft. Der Test an einem echten TD-27 steht noch aus. Sichere alle Daten inklusive User Samples auf SD. Verbinde USB COMPUTER oder beide MIDI-Richtungen. Aktiviere unter **SYSTEM → MIDI → BASIC** MIDI Tx/Rx, Receive Exclusive, Transmit Edit Data und Program Change Tx/Rx. Wähle in **MIDI verbinden** beide Ports und den globalen Kanal. Vergleiche zunächst im Lesemodus Kitnamen, Anschläge und Zonen.
+
+**Schreibzugriffe.** Erst nach der Prüfung mit einem entbehrlichen Kit testen. Einzelne Live-Änderungen werden beim Loslassen direkt übertragen. Die automatische Notfallkopie schützt nur den letzten vollständigen Kit-Transfer. Ein abgebrochener Transfer kann unvollständige Änderungen hinterlassen. Die Editor-Dateien ersetzen kein SD-Backup. Die EXE ist nicht digital signiert.
+
+## Development
+
+Use Windows x64 with the .NET 10 SDK. Node.js is needed only for the offline tests.
+
+```powershell
+dotnet build TD27.csproj
+node tests/protocol.cjs
+node tests/transfer.cjs
+node tests/layout.cjs
+dotnet publish TD27.csproj -c Release -r win-x64 --self-contained true
+```
+
+[Offer to help](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Contribution guide](CONTRIBUTING.md) · [Report a bug](https://github.com/henrikniesler/td27-editor/issues/new?template=bug.yml)
+
+The editor uses WinMM and a local WebView2 interface. It runs without a server or cloud account. The tests exercise MIDI addressing, checksums, block handling, write protection, transfer failure recovery and kit layouts. See the [Roland MIDI specification](https://static.roland.com/assets/media/pdf/TD-27_MIDI_Imple_eng04_W.pdf), [Data List](https://static.roland.com/assets/media/pdf/TD-27_Data_List_eng04_W.pdf) and [Reference Manual](https://static.roland.com/assets/media/pdf/TD-27_Reference_eng02_W.pdf). Third-party notices are in [third-party](third-party/).
+
+Independent project. Roland and V-Drums are trademarks of their respective owner. No affiliation or endorsement by Roland.

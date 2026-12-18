@@ -1,0 +1,165 @@
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+using System.Reflection;
+using System.Text.Json;
+using System.Runtime.InteropServices;
+using System.Collections.Concurrent;
+
+static class Program
+{
+    [STAThread]
+    static void Main()
+    {
+        ApplicationConfiguration.Initialize();
+        using var single = new Mutex(true, "Local\\Td27KitStudio09" +
+#if DEBUG
+         "-dev"
+#else
+   ""
+#endif
+         , out var ok);
+        if (!ok) { MessageBox.Show("TD-27 Editor is already running.\nTD-27 Editor ist bereits geöffnet."); return; }
+        Application.Run(new EditorForm());
+    }
+}
+
+sealed class EditorForm : Form
+{
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+    readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(16, 19, 23) };
+    MidiPort? port;
+    CoreWebView2? edge;
+    const string home = "https://td27.local/";
+#if DEBUG
+    readonly bool test = Environment.GetCommandLineArgs().Contains("--test");
+#else
+ readonly bool test = false;
+#endif
+    public EditorForm()
+    {
+        Text = "TD-27 Editor    ·    Kit Studio"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        BackColor = Color.FromArgb(16, 19, 23); StartPosition = FormStartPosition.CenterScreen;
+        var s = Screen.PrimaryScreen!.WorkingArea;
+        MinimumSize = new Size(Math.Min(960, s.Width), Math.Min(620, s.Height));
+        Size = new Size(Math.Min(s.Width, 1580), Math.Min(s.Height, 995));
+        if (!test && (s.Width <= 1600 || s.Height <= 1000)) WindowState = FormWindowState.Maximized;
+        if (test) { StartPosition = FormStartPosition.Manual; Location = new Point(-2300, 0); Size = new Size(1480, 924); ShowInTaskbar = false; }
+        Controls.Add(web);
+        FormClosed += (_, _) => { port?.Dispose(); web.Dispose(); };
+        Shown += async (_, _) =>
+        {
+            int dark = 1; DwmSetWindowAttribute(Handle, 20, ref dark, 4);
+            try { await StartWeb(); }
+            catch (Exception x) { if (test) File.WriteAllText("error.log", x.ToString()); else MessageBox.Show("Could not start the editor. Please check Microsoft Edge WebView2 Runtime.\nBitte die WebView2 Runtime prüfen.\n\n" + x.Message, Text); Close(); }
+        };
+    }
+    async Task StartWeb()
+    {
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TD27-KitStudio", test ? "Test" : "Profile");
+        var env = await CoreWebView2Environment.CreateAsync(null, path);
+        await web.EnsureCoreWebView2Async(env);
+        edge = web.CoreWebView2;
+        edge.Settings.AreBrowserAcceleratorKeysEnabled = false;
+        edge.Settings.AreDefaultContextMenusEnabled = false;
+        edge.Settings.AreDevToolsEnabled = test;
+        edge.Settings.IsStatusBarEnabled = false;
+        edge.Settings.IsPasswordAutosaveEnabled = false;
+        edge.Settings.IsGeneralAutofillEnabled = false;
+        edge.Settings.IsZoomControlEnabled = false;
+        edge.Settings.IsPinchZoomEnabled = false;
+        edge.NewWindowRequested += (_, a) => a.Handled = true;
+        edge.NavigationStarting += (_, a) => { if (a.Uri != home && a.Uri != home + "index.html") a.Cancel = true; };
+        edge.AddWebResourceRequestedFilter("https://*/*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+        edge.WebResourceRequested += (_, a) =>
+        {
+            var url = a.Request.Uri;
+            var f = url.StartsWith(home, StringComparison.Ordinal) ? url.Substring(home.Length) : "!";
+            if (f == "") f = "index.html";
+            var data = Assembly.GetExecutingAssembly().GetManifestResourceStream("ui." + f);
+            var mime = Path.GetExtension(f) switch { ".css" => "text/css", ".js" => "text/javascript", _ => "text/html" };
+            a.Response = env.CreateWebResourceResponse(data ?? Stream.Null, data != null ? 200 : 404, data != null ? "OK" : "Not found", "Content-Type: " + mime + "; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; connect-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; media-src blob: data:; object-src 'none'; frame-src 'none'");
+        };
+        edge.DownloadStarting += (_, a) =>
+        {
+            var name = Path.GetFileName(a.ResultFilePath);
+            if (!new[] { ".td27", ".td27kit", ".wav", ".zip" }.Contains(Path.GetExtension(name).ToLowerInvariant())) { a.Cancel = true; return; }
+            a.Handled = true;
+#if DEBUG
+            if (test) { a.ResultFilePath = Path.GetFullPath("download-" + name); return; }
+#endif
+            var deferral = a.GetDeferral();
+            BeginInvoke(() =>
+            {
+                try
+                {
+                    using var save = new SaveFileDialog { FileName = name, DefaultExt = Path.GetExtension(name).TrimStart('.'), RestoreDirectory = true, OverwritePrompt = true };
+                    if (save.ShowDialog(this) == DialogResult.OK) a.ResultFilePath = save.FileName;
+                    else a.Cancel = true;
+                }
+                finally { deferral.Complete(); }
+            });
+        };
+        edge.WebMessageReceived += (_, a) =>
+        {
+            if (!a.Source.StartsWith(home, StringComparison.Ordinal)) return;
+            try
+            {
+                using var j = JsonDocument.Parse(a.WebMessageAsJson); var p = j.RootElement;
+                switch (p.GetProperty("cmd").GetString())
+                {
+                    case "ports": Reply(new { type = "ports", inputs = MidiPort.Inputs(), outputs = MidiPort.Outputs() }); break;
+                    case "close": Disconnect(); Reply(new { type = "closed" }); break;
+                    case "open":
+                        Disconnect(); if (test) throw new Exception("Test");
+                        var token = Guid.NewGuid(); current = token;
+                        port = new MidiPort(packet => Dispatch(token, () => Reply(new { type = "midi", bytes = packet.Select(b => (int)b).ToArray() })),
+                         error => Dispatch(token, () => { Disconnect(); Reply(new { type = "error", error }); }));
+                        port.Open(p.GetProperty("input").GetInt32(), p.GetProperty("output").GetInt32()); Reply(new { type = "open" }); break;
+                    case "send":
+                        if (port == null) return;
+                        var bytes = p.GetProperty("bytes").EnumerateArray().Select(v => v.GetByte()).ToArray();
+                        if (bytes.Length <= 512 && bytes.Length > 1 && (bytes[0] is >= 0x80 and < 0xA0 or >= 0xC0 and < 0xD0 ||
+                          (bytes[0] == 0xf0 && bytes[^1] == 0xf7 && (bytes[1] == 0x7e || (bytes.Length >= 14 && bytes[1] == 0x41 && bytes[3] == 0 && bytes[4] == 0 && bytes[5] == 0 && bytes[6] == 0x63 && bytes[7] is 0x11 or 0x12))))) port.Send(bytes);
+                        break;
+                    case "zoom": web.ZoomFactor = Math.Clamp(p.GetProperty("value").GetDouble(), 0.55, 1.8); break;
+                }
+            }
+            catch (Exception e) { Disconnect(); Reply(new { type = "error", error = e.Message }); }
+        };
+        web.Resize += (_, _) => Fit(); Fit();
+#if DEBUG
+        if (test) edge.NavigationCompleted += async (_, a) =>
+        {
+            try { await Task.Delay(650); await RunTests(); } catch (Exception x) { File.WriteAllText("error.log", x.ToString()); }
+            Close();
+        };
+#endif
+        edge.Navigate(home);
+    }
+    Guid current;
+    void Disconnect() { current = Guid.Empty; var x = port; port = null; x?.Dispose(); }
+    void Dispatch(Guid token, Action a) { try { if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { if (current == token) a(); }); } catch (InvalidOperationException) { } }
+    void Fit() { var dpi = DeviceDpi / 96.0; web.ZoomFactor = Math.Clamp(Math.Min(web.Width / dpi / 1130, web.Height / dpi / 680), 0.50, 1); }
+    void Reply(object obj) => edge?.PostWebMessageAsJson(JsonSerializer.Serialize(obj));
+#if DEBUG
+    async Task RunTests()
+    {
+        await File.WriteAllTextAsync("checks.txt", "");
+        foreach (var step in File.ReadAllLines("checks.js"))
+        {
+            if (string.IsNullOrWhiteSpace(step)) continue;
+            if (step.StartsWith("shot "))
+            {
+                await Task.Delay(200); using var file = File.Create(step.Substring(5) + ".png"); await edge!.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, file);
+            }
+            else if (step.StartsWith("wait ")) await Task.Delay(int.Parse(step.Substring(5)));
+            else if (step.StartsWith("size ")) { var v = step.Split(' '); Size = new Size(int.Parse(v[1]), int.Parse(v[2])); await Task.Delay(180); }
+            else
+            {
+                var result = await edge!.ExecuteScriptAsync("(()=>{try{return (" + step + ")}catch(e){return 'FAIL '+e.stack}})()");
+                await File.AppendAllTextAsync("checks.txt", result + "\n");
+            }
+        }
+    }
+#endif
+}

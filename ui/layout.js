@@ -1,0 +1,310 @@
+'use strict'
+// A split jack still shares its input compressor and trigger electronics.
+// Layout rows point to actual TD-27 zones. The app never creates MIDI ports.
+const availableZones = [3, 5, 7, 18, 20, 22, 11, 13, 15, 19, 21, 23, 4, 6, 8, 12, 14, 16, 17]
+function defaultLayout(nt = 5, nc = 5) {
+  let rows = [],
+    inUse = new Set()
+  function add(name, z) {
+    if (inUse.has(z)) z = availableZones.find((x) => !inUse.has(x))
+    inUse.add(z)
+    rows.push({ name, z })
+  }
+  count(nt, (i) => add('Tom ' + (i + 1), [3, 5, 7, 18, 20, 22][i]))
+  const cy = nc === 1 ? [15] : [11, 15, 13, 22, 21, 19]
+  count(nc, (i) => add(cy[i] === 15 ? 'Ride' : 'Crash ' + (i ? i : 1), cy[i]))
+  // Prefer a free main input to a split unless the standard 5+5 mapping requires a split.
+  for (let i = nt; i < rows.length; i++) {
+    const item = rows[i],
+      free = [18, 20, 22, 3, 5, 7].find((z) => !inUse.has(z))
+    if (free !== undefined && item.z !== starts[phys(item.z)]) {
+      inUse.delete(item.z)
+      item.z = free
+      inUse.add(free)
+    }
+  }
+  if (nc >= 3) [rows[nt + 1], rows[nt + 2]] = [rows[nt + 2], rows[nt + 1]]
+  if (nc >= 2) {
+    let rides = rows.splice(
+      rows.findIndex((r) => r.z === 15),
+      1,
+    )
+    rows.push(...rides)
+  }
+  if (nc === 5) {
+    rows[nt + 3].name = 'Cymbal 5'
+    ;[rows[nt + 3], rows[nt + 4]] = [rows[nt + 4], rows[nt + 3]]
+  }
+  if (nc >= 6) {
+    rows[nt + 3].name = 'Splash'
+    rows[nt + 4].name = 'China'
+  }
+  return { nt, nc, rows, left: false }
+}
+function validLayout(x) {
+  return (
+    x &&
+    [x.nt, x.nc].every((n) => Number.isInteger(n) && n >= 0 && n <= 6) &&
+    Array.isArray(x.rows) &&
+    x.rows.length === x.nt + x.nc &&
+    x.rows.every(
+      (r) =>
+        r &&
+        availableZones.includes(r.z) &&
+        typeof r.name === 'string' &&
+        r.name.trim() &&
+        r.name.length <= 12,
+    ) &&
+    new Set(x.rows.map((r) => r.z)).size === x.rows.length
+  )
+}
+let layout = pref('layout', null),
+  draft,
+  learning = -1
+if (!validLayout(layout)) layout = defaultLayout()
+function nameZ(z) {
+  let n =
+    layout.rows.find((r) => r.z === z)?.name ||
+    layout.rows.find((r) => r.z === starts[phys(z)])?.name ||
+    pads[phys(z)]
+  return n === 'Cymbal 5' ? t(n, 'Becken 5') : n
+}
+function splitZone(z, rows = layout.rows) {
+  return rows.filter((r) => phys(r.z) === phys(z)).length > 1
+}
+function zoneLabel(z) {
+  let name = nameZ(z)
+  return name === pads[phys(z)] ? zoneText(z) : name + ' · ' + zoneText(z)
+}
+function layoutChannels() {
+  return [
+    { z: 0, name: 'Kick' },
+    { z: 1, name: 'Snare' },
+    ...layout.rows.slice(0, layout.nt),
+    { z: 9, name: 'Hi-Hat' },
+    ...layout.rows.slice(layout.nt),
+  ].map((r) => ({ ...r, name: nameZ(r.z) }))
+}
+function selectedBase(z = S.z) {
+  let r = layout.rows.find((r) => r.z === z)
+  return r ? r.z : starts[phys(z)]
+}
+function showLayout() {
+  learning = -1
+  draft = structuredClone(layout)
+  modal(t('Kit layout', 'Kit-Aufbau'), '<div id="layoutPanel"></div>', 'layoutBox')
+  layoutRows()
+}
+function layoutRows() {
+  let root = $('#layoutPanel')
+  root.innerHTML =
+    '<div class="row counts"><label>Toms <select id="nt">' +
+    count(7, (i) => opt(i, i, draft.nt === i)).join('') +
+    '</select></label><label>' +
+    t('Cymbals', 'Becken') +
+    ' <select id="nc">' +
+    count(7, (i) => opt(i, i, draft.nc === i)).join('') +
+    '</select></label><div class="space"></div><label><input id="mirror" type="checkbox" ' +
+    (draft.left ? 'checked' : '') +
+    '> ' +
+    t('Left-handed', 'Linkshänder') +
+    '</label></div>' +
+    '<p class="note">' +
+    t(
+      'Kick, snare and hi-hat are separate. Map split cables to Head and Rim. MIDI Learn uses incoming notes from the active kit.',
+      'Kick, Snare und Hi-Hat zählen separat. Geteilte Eingänge auf Head und Rim legen. MIDI Learn nutzt die Noten des aktiven Kits.',
+    ) +
+    '</p>' +
+    '<div class="maprows">' +
+    draft.rows
+      .map(
+        ({ name, z }, i) =>
+          '<div class="maprow"><small>' +
+          (i < draft.nt ? 'Tom ' + (i + 1) : t('Cymbal ', 'Becken ') + (i - draft.nt + 1)) +
+          '</small><input maxlength="12" data-padname="' +
+          i +
+          '" value="' +
+          esc(name) +
+          '"><select data-address="' +
+          i +
+          '">' +
+          availableZones.map((x) => opt(x, zoneText(x), z === x)).join('') +
+          '</select><span class="tag">' +
+          (splitZone(z, draft.rows) ? 'SPLIT' : '') +
+          '</span>' +
+          btn(
+            'learn',
+            learning === i ? t('Hit…', 'Spielen…') : t('Learn', 'Lernen'),
+            i,
+            learning === i ? 'lit' : '',
+            t('Learn by MIDI note', 'Per MIDI-Note lernen'),
+            !S.live || S.kit !== liveKit,
+          ) +
+          '</div>',
+      )
+      .join('') +
+    '</div>' +
+    '<p class="note">' +
+    t(
+      'Each zone has its own sound and level. Split pads share trigger settings and compressor. This layout only changes the editor.',
+      'Jede Zone hat eigenen Klang und Pegel. Geteilte Pads teilen Trigger-Einstellungen und Kompressor. Der Aufbau ändert nur den Editor.',
+    ) +
+    '</p>' +
+    '<div class="row">' +
+    btn('stock', '3 + 3') +
+    btn('large', '5 + 5') +
+    '<div class="space"></div>' +
+    btn('layoutSave', t('Apply layout', 'Aufbau übernehmen'), '', 'primary') +
+    '</div>'
+}
+function remap(i, z) {
+  let d = draft.rows[i],
+    conflict = draft.rows.find((r) => r.z === z)
+  if (!d || !availableZones.includes(z)) return
+  if (conflict) conflict.z = d.z
+  d.z = z
+  learning = -1
+  layoutRows()
+}
+function learnPad(z) {
+  if (!$('#dialog').open || !$('#layoutPanel') || learning < 0) return false
+  if (availableZones.includes(z)) remap(learning, z)
+  return true
+}
+function editLayout(a, i) {
+  if (a === 'layout') showLayout()
+  if (a === 'learn') {
+    learning = learning === i ? -1 : i
+    layoutRows()
+  }
+  if (a === 'stock' || a === 'large') {
+    learning = -1
+    draft = a === 'stock' ? defaultLayout(3, 3) : defaultLayout()
+    layoutRows()
+  }
+  if (a === 'layoutSave') {
+    if (!validLayout(draft)) {
+      alert(t('Please name each pad.', 'Bitte jedes Pad benennen.'))
+      return
+    }
+    layout = draft
+    savePref('layout', layout)
+    learning = -1
+    dlg.close()
+    S.mute.clear()
+    S.solo.clear()
+    render()
+  }
+}
+document.addEventListener('change', (e) => {
+  let u = e.target
+  if (u.hasAttribute('data-address')) remap(+u.dataset.address, +u.value)
+  if (u.id === 'mirror') draft.left = u.checked
+  if (u.id === 'nt' || u.id === 'nc') {
+    let nt = +$('#nt').value,
+      nc = +$('#nc').value,
+      old = draft
+    draft = defaultLayout(nt, nc)
+    draft.left = old.left
+    learning = -1
+    const keep = []
+    for (let i = 0; i < Math.min(nt, old.nt); i++) keep.push([i, old.rows[i]])
+    for (let i = 0; i < Math.min(nc, old.nc); i++) keep.push([nt + i, old.rows[old.nt + i]])
+    const used = new Set(keep.map(([, r]) => r.z)),
+      reserved = new Set(keep.map(([i]) => i))
+    keep.forEach(([i, r]) => (draft.rows[i] = r))
+    draft.rows.forEach((r, i) => {
+      if (reserved.has(i)) return
+      if (used.has(r.z)) r.z = availableZones.find((z) => !used.has(z))
+      if (keep.some(([, k]) => k.name === r.name))
+        r.name = i < nt ? 'Tom ' + (i + 1) : 'Cymbal ' + (i - nt + 1)
+      used.add(r.z)
+    })
+    layoutRows()
+  }
+})
+document.addEventListener('input', (e) => {
+  if (e.target.hasAttribute('data-padname'))
+    draft.rows[+e.target.dataset.padname].name = e.target.value.trim()
+})
+function stagePads() {
+  let nt = layout.nt,
+    nc = layout.nc,
+    flip = (x) => (layout.left ? 800 - x : x)
+  let toms = [
+    [],
+    [[398, 242, 92]],
+    [
+      [353, 217, 92],
+      [567, 377, 108],
+    ],
+    [
+      [314, 213, 84],
+      [495, 209, 90],
+      [581, 393, 105],
+    ],
+    [
+      [313, 222, 84],
+      [489, 213, 88],
+      [501, 392, 92],
+      [681, 399, 91],
+    ],
+    [
+      [239, 220, 72],
+      [389, 212, 74],
+      [542, 218, 76],
+      [506, 389, 91],
+      [681, 407, 88],
+    ],
+    [
+      [241, 215, 71],
+      [390, 204, 72],
+      [539, 217, 74],
+      [485, 383, 82],
+      [640, 405, 85],
+      [108, 428, 75],
+    ],
+  ][nt]
+  let high = nt >= 5 || nc >= 4
+  let cymbals = [
+    [],
+    [[687, 246, 106]],
+    [
+      [141, 119, 100],
+      [687, 245, 104],
+    ],
+    [
+      [145, 113, 102],
+      [640, 105, 98],
+      [687, 265, 105],
+    ],
+    [
+      [116, 126, 96],
+      [268, 80, 73],
+      [592, 99, 94],
+      [687, 247, 100],
+    ],
+    [
+      [103, 143, 90],
+      [244, 82, 74],
+      [542, 79, 71],
+      [692, 257, 93],
+      [688, 101, 77],
+    ],
+    [
+      [94, 173, 84],
+      [186, 74, 68],
+      [292, 75, 60],
+      [534, 80, 70],
+      [670, 99, 74],
+      [690, 252, 95],
+    ],
+  ][nc]
+  const stage = (row, pos, cym) => drum(phys(row.z), flip(pos[0]), pos[1], pos[2], row.z, row.name, cym)
+  return (
+    toms.map((pos, i) => stage(layout.rows[i], pos, false)).join('') +
+    drum(1, flip(nt === 6 ? 291 : nt >= 5 ? 284 : 269), nt >= 5 ? 399 : 404, nt >= 5 ? 94 : 103) +
+    cymbals.map((pos, i) => stage(layout.rows[nt + i], pos, true)).join('') +
+    drum(5, flip(101), nt === 6 ? 295 : high ? 323 : 303, nt === 6 ? 75 : 85)
+  )
+}

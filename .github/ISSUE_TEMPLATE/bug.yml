@@ -1,0 +1,38 @@
+name: "Report a bug / Fehler melden"
+description: "Help us reproduce a problem. Hilf uns, einen Fehler nachzustellen."
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Public issue.** Remove personal details and private file paths. Keep backups and samples private. Do not repeat a risky MIDI write.
+
+        **Öffentliches Issue.** Entferne persönliche Daten und private Dateipfade. Behalte Backups und Samples für dich. Wiederhole keinen riskanten MIDI-Schreibvorgang.
+  - type: input
+    id: setup
+    attributes:
+      label: Editor and Windows versions / Editor- und Windows-Version
+      description: Add TD-27 firmware if connected. Bei verbundenem Modul bitte die TD-27-Firmware ergänzen.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Connection / Verbindung
+      options:
+        - Offline
+        - TD-27 with writes locked / Schreibschutz aktiv
+        - TD-27 with writes enabled / Schreiben freigegeben
+        - Unknown / Unbekannt
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps and results / Schritte und Ergebnis
+      description: |
+        What did you do, what did you expect, and what happened? Include any error message.
+
+        Was hast du gemacht, was hast du erwartet und was ist passiert? Ergänze ggf. die Fehlermeldung.
+    validations:
+      required: true

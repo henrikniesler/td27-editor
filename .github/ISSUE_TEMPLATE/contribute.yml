@@ -1,0 +1,35 @@
+name: "Join the project / Mitmachen"
+description: "Offer help or ask for a first task. Biete Hilfe an oder frage nach einer ersten Aufgabe."
+title: "[Contribute] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** We can coordinate here on GitHub. Leave out personal details, contact information and private files.
+
+        **Dieses Issue ist öffentlich.** Wir stimmen uns hier auf GitHub ab. Bitte keine persönlichen Daten, Kontaktdaten oder privaten Dateien posten.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area / Bereich
+      multiple: true
+      options:
+        - MIDI and SysEx / MIDI und SysEx
+        - Kits and set lists / Kits und Setlisten
+        - Samples and audio / Samples und Audio
+        - Interface and accessibility / Bedienung und Barrierefreiheit
+        - Testing / Tests
+        - Documentation and translation / Dokumentation und Übersetzung
+        - Other or undecided / Sonstiges oder noch offen
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal and first task / Ziel und erste Aufgabe
+      description: |
+        What would you like to improve? Link an existing issue, propose a small step or ask for a suggestion.
+
+        Was möchtest du verbessern? Verlinke ein Issue, schlage einen ersten Schritt vor oder bitte um einen Vorschlag.
+    validations:
+      required: true
