@@ -1,5 +1,6 @@
 'use strict'
 const icons = {
+  keys: 'M2 5h20v14H2zM7 5v8H5V5m7 0v8h-2V5m8 0v8h-2V5M6 13v6m5-6v6m6-6v6',
   move: 'M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3',
   trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
   wave: 'M3 9v6 M7.5 5v14 M12 2v20 M16.5 6v12 M21 9v6',

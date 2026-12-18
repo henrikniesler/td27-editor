@@ -8,9 +8,10 @@ using System.Collections.Concurrent;
 static class Program
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        if (InstrumentBridge.RunChild(args)) return;
         using var single = new Mutex(true, "Local\\Td27KitStudio09" +
 #if DEBUG
          "-dev"
@@ -28,6 +29,7 @@ sealed class EditorForm : Form
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
     readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(16, 19, 23) };
     MidiPort? port;
+    readonly LiveInstrument instrument;
     CoreWebView2? edge;
     const string home = "https://td27.local/";
 #if DEBUG
@@ -37,6 +39,7 @@ sealed class EditorForm : Form
 #endif
     public EditorForm()
     {
+        instrument = new LiveInstrument(this, Reply);
         Text = "TD-27 Editor    ·    Kit Studio"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(16, 19, 23); StartPosition = FormStartPosition.CenterScreen;
         var s = Screen.PrimaryScreen!.WorkingArea;
@@ -45,7 +48,7 @@ sealed class EditorForm : Form
         if (!test && (s.Width <= 1600 || s.Height <= 1000)) WindowState = FormWindowState.Maximized;
         if (test) { StartPosition = FormStartPosition.Manual; Location = new Point(-2300, 0); Size = new Size(1480, 924); ShowInTaskbar = false; }
         Controls.Add(web);
-        FormClosed += (_, _) => { port?.Dispose(); web.Dispose(); };
+        FormClosed += (_, _) => { port?.Dispose(); instrument.Dispose(); web.Dispose(); };
         Shown += async (_, _) =>
         {
             int dark = 1; DwmSetWindowAttribute(Handle, 20, ref dark, 4);
@@ -105,14 +108,25 @@ sealed class EditorForm : Form
             try
             {
                 using var j = JsonDocument.Parse(a.WebMessageAsJson); var p = j.RootElement;
-                switch (p.GetProperty("cmd").GetString())
+                var cmd = p.GetProperty("cmd").GetString();
+                if (cmd != null && cmd.StartsWith("vst", StringComparison.Ordinal))
+                {
+                    if (!test || cmd == "vstList") instrument.Command(cmd, p, port != null);
+                    return;
+                }
+                switch (cmd)
                 {
                     case "ports": Reply(new { type = "ports", inputs = MidiPort.Inputs(), outputs = MidiPort.Outputs() }); break;
                     case "close": Disconnect(); Reply(new { type = "closed" }); break;
                     case "open":
                         Disconnect(); if (test) throw new Exception("Test");
+                        instrument.BeforeEditorConnect();
                         var token = Guid.NewGuid(); current = token;
-                        port = new MidiPort(packet => Dispatch(token, () => Reply(new { type = "midi", bytes = packet.Select(b => (int)b).ToArray() })),
+                        port = new MidiPort(packet =>
+                        {
+                            instrument.FromEditor(packet);
+                            Dispatch(token, () => Reply(new { type = "midi", bytes = packet.Select(b => (int)b).ToArray() }));
+                        },
                          error => Dispatch(token, () => { Disconnect(); Reply(new { type = "error", error }); }));
                         port.Open(p.GetProperty("input").GetInt32(), p.GetProperty("output").GetInt32()); Reply(new { type = "open" }); break;
                     case "send":
@@ -137,7 +151,7 @@ sealed class EditorForm : Form
         edge.Navigate(home);
     }
     Guid current;
-    void Disconnect() { current = Guid.Empty; var x = port; port = null; x?.Dispose(); }
+    void Disconnect() { current = Guid.Empty; var x = port; port = null; x?.Dispose(); if (x != null) instrument.OnDisconnect(); }
     void Dispatch(Guid token, Action a) { try { if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { if (current == token) a(); }); } catch (InvalidOperationException) { } }
     void Fit() { var dpi = DeviceDpi / 96.0; web.ZoomFactor = Math.Clamp(Math.Min(web.Width / dpi / 1130, web.Height / dpi / 680), 0.50, 1); }
     void Reply(object obj) => edge?.PostWebMessageAsJson(JsonSerializer.Serialize(obj));

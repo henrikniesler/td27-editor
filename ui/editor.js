@@ -489,6 +489,7 @@ function toggleArm() {
   render()
 }
 function packetIncoming(m) {
+  if (m.type?.startsWith('vst')) return instrumentEvent(m)
   if (m.type === 'ports') {
     S.ins = m.inputs
     S.outs = m.outputs
@@ -535,6 +536,7 @@ link.onVoice = (b) => {
     S.z !== z &&
     ['kit', 'mix', 'fx', 'sys'].includes(S.tab) &&
     !$('dialog').open &&
+    !$('#layoutLibrary')?.open &&
     !document.activeElement?.matches('input,select')
   ) {
     choosePad(phys(z), z)
@@ -596,6 +598,12 @@ function audition(z = S.z, velocity = S.velocity) {
   const k = K(),
     p = phys(z)
   flash(p, velocity, z)
+  if (vi.state === 'ready') {
+    const note = midiNote(db, k, z)
+    if (note > 127) return toast('Note OFF')
+    return sendHost('vstHit', { note, channel: midiCh(db, k, z), velocity })
+  }
+  if (vi.state === 'loading' || vi.state === 'stopping') return
   if (S.live) {
     if (!link.arm || liveKit !== S.kit || link.busy)
       return toast(

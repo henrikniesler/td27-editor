@@ -372,6 +372,8 @@ async function act(a, x, e) {
     return
   }
   if (link.busy) return
+  if (a.startsWith('vst')) return instrumentAction(a)
+  if (a === 'layouts') return openPresets()
   if (a === 'arrange' || (dlg.open && dlg.classList.contains('arrangeBox'))) return handleArrange(a, j)
   if (a === 'close') {
     dlg.close()
@@ -730,11 +732,15 @@ document.addEventListener('change', (e) => {
   render()
 })
 document.addEventListener('keydown', (e) => {
+  if ($('#layoutLibrary').open) return
   if (dlg.open) {
     if (e.key === 'Enter' && e.target.id === 'newName') dlg.querySelector('[data-do="nameDo"]').click()
     return
   }
-  if (e.key === 'Escape') window.stopTd27Samples?.()
+  if (e.key === 'Escape') {
+    window.stopTd27Samples?.()
+    if (vi.state === 'ready') sendHost('vstPanic')
+  }
   if (link.busy || e.target.matches('input,textarea,select,[contenteditable]') || S.tab === 'samples') return
   if (e.ctrlKey && !e.altKey && ['z', 'y', 's'].includes(e.key.toLowerCase())) {
     e.preventDefault()

@@ -41,6 +41,7 @@ function openArrangement() {
       '</div></aside></div><div class="arrange-footer row">' +
       btn('arrangeUndo', ico('undo') + t('Undo', 'Rückgängig')) +
       btn('arrangeReset', ico('reload', 15) + t('Reset positions', 'Positionen zurücksetzen'), '', 'plain') +
+      layoutButton() +
       '<div class="space"></div>' +
       btn('arrangeCancel', t('Cancel', 'Abbrechen')) +
       btn('arrangeSave', ico('check') + t('Apply layout', 'Aufbau übernehmen'), '', 'primary') +
@@ -117,7 +118,7 @@ function handleArrange(a, j) {
       break
     case 'arrangeSave': {
       const previous = selectedBase()
-      if (!saveLayout(d)) return
+      if (!saveLayout(d, true)) return
       lastMove = null
       const keep = new Set(layoutChannels().map((ch) => ch.z))
       for (const set of [S.mute, S.solo]) for (const key of set) if (!keep.has(key)) set.delete(key)
@@ -231,6 +232,7 @@ for (const name of ['pointercancel', 'lostpointercapture']) {
 }
 window.addEventListener('blur', stopPadDrag)
 document.addEventListener('keydown', (e) => {
+  if ($('#layoutLibrary').open) return
   if (padDrag && e.key === 'Escape') {
     e.preventDefault()
     stopPadDrag()

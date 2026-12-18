@@ -63,6 +63,12 @@ function renderNav() {
       .join('') +
     '</nav><div class="space"></div>' +
     btn(
+      'vst',
+      ico('keys', 17) + 'VSTi',
+      '',
+      'plug vstLaunch ' + (vi.state === 'ready' ? 'online' : vi.state),
+    ) +
+    btn(
       'connect',
       '<i class="led ' +
         (S.live ? 'green' : '') +
@@ -122,9 +128,9 @@ function renderBar() {
 function renderStatus() {
   $('#status').innerHTML =
     '<i class="led ' +
-    (S.live ? 'green' : '') +
+    (S.live || vi.state === 'ready' ? 'green' : '') +
     '"></i><strong>' +
-    (S.live ? 'TD-27  ·  ID ' + (link.dev + 1) : 'OFFLINE') +
+    (S.live ? 'TD-27  ·  ID ' + (link.dev + 1) : vi.state === 'ready' ? 'VSTi LIVE' : 'OFFLINE') +
     '</strong><span class="split"></span><span class="desc">' +
     (S.live
       ? t('Active kit ', 'Aktives Kit ') +
@@ -135,7 +141,10 @@ function renderStatus() {
           : t('Write protection on', 'Schreibschutz aktiv'))
       : (S.source === 'demo' ? t('Demo settings', 'Demowerte') : t('Local project', 'Lokales Projekt')) +
         ' · ' +
-        t('Synthesized preview', 'Synthetische Vorschau')) +
+        (vi.state === 'ready'
+          ? t('Pad preview', 'Pad-Vorschau')
+          : t('Synthesized preview', 'Synthetische Vorschau'))) +
+    (vi.state === 'ready' ? ' · <b class="instOn">VSTi · ' + esc(vi.name) + '</b>' : '') +
     '</span>' +
     '<div class="space"></div><span class="meter"><i id="level"></i></span><span id="vel">' +
     esc(nameZ(S.z)) +
@@ -143,7 +152,7 @@ function renderStatus() {
     S.vel +
     '</span><span class="split"></span>' +
     btn('monitor', 'MIDI  ↓ ' + link.inCount + '   ↑ ' + link.outCount, '', 'plain') +
-    '<span class="split"></span>v0.9.1'
+    '<span class="split"></span>v0.10.0'
   let busyEl = $('#busy')
   if (link.busy && !busyEl) {
     busyEl = document.createElement('div')
@@ -242,6 +251,8 @@ function kitView() {
     '</aside>' +
     '<section class="canvas"><div class="tools">' +
     btn('auto', ico('pin') + t('Select by hit', 'Anschlagwahl') + toggle(S.auto), '', 'plain') +
+    '<div class="space"></div>' +
+    layoutButton(true) +
     '<div class="space"></div>' +
     ico('sound') +
     t('Velocity', 'Anschlag') +

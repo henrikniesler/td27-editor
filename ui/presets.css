@@ -1,0 +1,154 @@
+.layoutButton {
+  color: #d8e2eb;
+  background: #222a32;
+  font-size: 13px;
+  gap: 7px;
+  min-width: 0;
+}
+.layoutButton .ico:first-child {
+  color: var(--hot);
+}
+.layoutButton strong {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 130px;
+  padding-left: 9px;
+  border-left: 1px solid #48525d;
+  color: var(--hot);
+}
+.tools .layoutButton {
+  max-width: 32%;
+  padding: 6px 10px;
+}
+.tools #velocity {
+  min-width: 38px;
+}
+@media (max-width: 1300px) {
+  .tools .layoutButton strong {
+    display: none;
+  }
+}
+#layoutLibrary {
+  width: min(1010px, 94vw);
+  max-height: 96vh;
+  overflow: auto;
+}
+#layoutLibrary .dhead {
+  padding: 11px 20px;
+}
+.saveLayoutRow,
+.presetFooter {
+  padding: 14px 20px;
+  gap: 10px;
+}
+.saveLayoutRow {
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.saveLayoutRow label {
+  font-weight: 600;
+}
+#presetName {
+  width: min(28vw, 310px);
+}
+#presetStatus {
+  font-size: 12px;
+  color: #7be3b6;
+  padding-left: 5px;
+}
+#presetStatus.error {
+  color: var(--hot);
+}
+.presetBody {
+  height: min(540px, calc(93vh - 190px));
+  min-height: 320px;
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr);
+}
+#layoutChoices {
+  background: #171c22;
+  border-right: 1px solid var(--line);
+  overflow: auto;
+  padding: 0 10px 15px;
+}
+#layoutChoices h4 {
+  font-size: 11px;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: #9daebd;
+  margin: 19px 10px 9px;
+}
+#layoutChoices p {
+  padding: 2px 10px 5px;
+}
+#layoutChoices button {
+  width: 100%;
+  background: transparent;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 12px 10px;
+  border: 1px solid transparent;
+  text-align: left;
+  font-size: 14px;
+  margin-bottom: 3px;
+}
+#layoutChoices button[aria-pressed='true'],
+#layoutChoices button.lit {
+  background: #422c25;
+  color: var(--hot);
+  border-color: #834933;
+}
+#layoutChoices button[aria-pressed='true'] small {
+  color: var(--hot);
+}
+#layoutChoices button:hover {
+  border-color: #586574;
+}
+#layoutChoices button span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#layoutChoices button[data-lib='previous'] {
+  font-size: 12px;
+  margin-top: 8px;
+}
+.presetHeading {
+  padding: 14px 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.presetHeading h3 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#layoutPreview {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.presetDetails {
+  text-align: center;
+  color: #b8c5d1;
+  white-space: pre;
+  font-size: 12px;
+  padding: 14px 10px;
+}
+.presetFooter {
+  border-top: 1px solid var(--line);
+}
+.presetFooter button {
+  font-size: 13px;
+}
+.presetFooter [data-lib='remove']:enabled {
+  color: #fda98b;
+}
+@media (max-height: 740px) {
+  .presetHeading,
+  .presetDetails {
+    padding-block: 8px;
+  }
+}

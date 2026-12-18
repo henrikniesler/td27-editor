@@ -1,0 +1,86 @@
+using System.Runtime.InteropServices;
+
+// A real instrument is optional. This test never opens MIDI ports or a playback device.
+internal static class Program
+{
+    static void Check(bool ok)
+    {
+        if (!ok) throw new InvalidOperationException("VST3 event or audio assertion failed.");
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        Check(Marshal.SizeOf<InstrumentEvent>() == 48);
+        var events = new InstrumentEvents();
+        events.Send(0, 9, 36, 112);
+        events.Send(3, 9, 36, 127);
+        events.AllNotesOff();
+        events.BeginBlock();
+        Check(events.GetEventCount() == 3);
+        Check(events.GetEvent(0, out var a) == 0 && a.Channel == 9 && a.Type == 0 && a.Pitch == 36 &&
+            a.OnVelocity == 112 / 127f && a.OnNoteId == -1);
+        Check(events.GetEvent(1, out var b) == 0 && b.Type == 3 && b.PressureOrOffVelocity == 1);
+        Check(events.GetEvent(2, out var c) == 0 && c.Type == 1 && c.Pitch == 36 && c.OffOrPressureNoteId == -1);
+        Check(events.GetEvent(-1, out _) != 0 && events.GetEvent(3, out _) != 0);
+        events.BeginBlock();
+        Check(events.GetEventCount() == 0);
+        Console.WriteLine("PASS | VST3 events, pressure and panic");
+        if (args.Length != 1) return 0;
+
+        ApplicationConfiguration.Initialize();
+        using var ctx = new ApplicationContext();
+        using var dispatcher = new Control();
+        _ = dispatcher.Handle;
+        dispatcher.BeginInvoke(async () =>
+        {
+            try
+            {
+                using var renderer = new InstrumentEngine.Renderer(Path.GetFullPath(args[0]), 48000, 50);
+                await Task.Run(() => CheckDrumAudio(renderer));
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+            finally { ctx.ExitThread(); }
+        });
+        Application.Run(ctx);
+        return Environment.ExitCode;
+    }
+
+    static void CheckDrumAudio(InstrumentEngine.Renderer renderer)
+    {
+        var buffer = new float[512];
+        float peak = 0;
+        for (int i = 0; i < 1800; i++)
+        {
+            if (i % 96 == 12)
+            {
+                renderer.Send([0xB9, 4, 0]);
+                renderer.Send([0x99, 36, 112]);
+                renderer.Send([0x99, 38, 108]);
+            }
+            if (i % 96 == 36)
+            {
+                renderer.Send([0xA9, 38, 100]);
+                renderer.Send([0x89, 36, 0]);
+                renderer.Send([0x99, 38, 0]);
+            }
+            Check(renderer.Read(buffer) == buffer.Length);
+            foreach (var sample in buffer)
+            {
+                Check(float.IsFinite(sample));
+                peak = Math.Max(peak, Math.Abs(sample));
+            }
+            if (i % 96 == 80 && peak > 0.001f) break;
+            Thread.Sleep(5);
+        }
+        Check(peak > 0.001f);
+        renderer.Panic();
+        renderer.Read(buffer);
+        Check(buffer.All(s => s == 0));
+        renderer.SetVolume(0);
+        renderer.Send([0x99, 36, 110]);
+        renderer.Read(buffer);
+        Check(buffer.All(s => s == 0));
+        Console.WriteLine($"PASS | offline stereo rendering | peak {peak:F4}, panic and mute");
+    }
+}

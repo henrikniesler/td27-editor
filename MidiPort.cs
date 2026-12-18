@@ -46,8 +46,16 @@ public sealed class MidiPort : IDisposable
 
     public void Open(int input, int output)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(input);
         ArgumentOutOfRangeException.ThrowIfNegative(output);
+        StartSession(input, output);
+    }
+
+    // A performance input needs neither a MIDI output nor a SysEx exchange.
+    public void OpenInput(int input) => StartSession(input, -1);
+
+    private void StartSession(int input, int output)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(input);
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -145,6 +153,7 @@ public sealed class MidiPort : IDisposable
 
         public void Submit(byte[] packet)
         {
+            if (output < 0) throw new InvalidOperationException("Input-only MIDI port.");
             if (stopping) throw new InvalidOperationException("MIDI connection closed.");
             if (outgoing.Count >= 512) throw new InvalidOperationException("MIDI output queue full.");
             outgoing.Enqueue(packet);
@@ -172,9 +181,9 @@ public sealed class MidiPort : IDisposable
             try
             {
                 string inName = Name(true, input) ?? throw new InvalidOperationException("MIDI input unavailable.");
-                string outName = Name(false, output) ?? throw new InvalidOperationException("MIDI output unavailable.");
+                string? outName = output < 0 ? null : Name(false, output) ?? throw new InvalidOperationException("MIDI output unavailable.");
                 Check(midiInOpen(out hIn, (uint)input, callback, id, FunctionCallback), "Opening MIDI input");
-                Check(midiOutOpen(out hOut, (uint)output, callback, id, FunctionCallback), "Opening MIDI output");
+                if (output >= 0) Check(midiOutOpen(out hOut, (uint)output, callback, id, FunctionCallback), "Opening MIDI output");
                 for (int i = 0; i < 16; i++)
                 {
                     var b = new Buffer(4096);
@@ -197,7 +206,7 @@ public sealed class MidiPort : IDisposable
                         // WinMM does not consistently report unplug events. Never
                         // silently reconnect to another device at the same index.
                         if ((Name(true, input) != inName && Array.IndexOf(Inputs(), inName) < 0)
-                            || (Name(false, output) != outName && Array.IndexOf(Outputs(), outName) < 0))
+                            || (outName != null && Name(false, output) != outName && Array.IndexOf(Outputs(), outName) < 0))
                             throw new InvalidOperationException("MIDI device disconnected.");
                         nextProbe = now + 2000;
                     }

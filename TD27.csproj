@@ -10,7 +10,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <RootNamespace>TD27</RootNamespace>
     <AssemblyName>TD-27 Editor</AssemblyName>
-    <Version>0.9.1</Version>
+    <Version>0.10.0</Version>
     <Product>TD-27 Editor</Product>
     <Description>Independent bilingual USB MIDI editor for TD-27</Description>
     <ApplicationIcon>app.ico</ApplicationIcon>
@@ -24,6 +24,11 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <!-- InstrumentEvents depends on the event interface of this exact build. -->
+    <PackageReference Include="NAudio.Vst3" Version="[3.4.0]" />
+    <PackageReference Include="NAudio.Wasapi" Version="3.4.0" />
+    <PackageReference Include="NAudio.Asio" Version="3.4.0" />
+    <Compile Remove="tests\**\*.cs" />
     <EmbeddedResource Include="ui\*.*" LogicalName="ui.%(Filename)%(Extension)" />
     <EmbeddedResource Include="third-party\*.txt" LogicalName="notices.%(Filename)%(Extension)" />
   </ItemGroup>

@@ -156,6 +156,7 @@ function layoutRows() {
     '<div class="row">' +
     btn('stock', '3 + 3') +
     btn('large', '5 + 5') +
+    layoutButton() +
     '<div class="space"></div>' +
     btn('layoutSave', t('Apply layout', 'Aufbau übernehmen'), '', 'primary') +
     '</div>'
@@ -170,6 +171,7 @@ function remap(i, z) {
   layoutRows()
 }
 function learnPad(z) {
+  if ($('#layoutLibrary')?.open) return false
   if (!$('#dialog').open || !$('#layoutPanel') || learning < 0) return false
   if (availableZones.includes(z)) remap(learning, z)
   return true
@@ -191,7 +193,7 @@ function editLayout(a, i) {
       return
     }
     const previous = selectedBase()
-    if (!saveLayout(draft)) return
+    if (!saveLayout(draft, true)) return
     if (!layoutChannels().some((row) => row.z === previous)) choosePad(1)
     learning = -1
     dlg.close()
@@ -397,8 +399,12 @@ function appendPad(d, tom) {
   }
   return z
 }
-function saveLayout(d) {
-  if (!validLayout(d) || !savePref('layout', d)) {
+function saveLayout(d, keepPrevious = false) {
+  if (
+    !validLayout(d) ||
+      (keepPrevious && !sameLayout(layout, d) && !savePref('previousLayout', positionedLayout(layout))) ||
+    !savePref('layout', d)
+  ) {
     alert(
       t(
         'Could not save your kit layout on this PC.',

@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.9.1) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.10.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -17,9 +17,30 @@ An independent desktop editor for the Roland TD-27 running firmware 2.x. English
 
 Factory titles and instrument IDs are lookup data. Offline demo kits use illustrative settings. The built-in synthesizer approximates sounds for auditioning. It does not contain Roland audio or reproduce the module's effects. Original TD-27 voices play on the connected module.
 
+## Play a live VST3 instrument
+
+1. Click **VSTi** at the top. Select an installed Windows x64 VST3 instrument or use **Browse**. The list shows module files and bundles. Some contain only effects and cannot be played. Loading runs native code in a separate process with your Windows account's permissions. Only load trusted plug-ins.
+2. To play without hardware, keep the default input and click pads on screen. For an electronic kit, choose its **MIDI input** here. This input opens without an output or a TD-27 handshake. If you already use **Connect MIDI**, the instrument shares that port, including in read-only mode. Connecting through the editor replaces a separate performance input.
+3. Choose a stereo output. Start with **WASAPI · Windows default** at low volume. You can also select an installed ASIO driver. The ASIO driver controls its buffer. The WASAPI buffer target is a request, not a latency measurement.
+4. Click **Load instrument**, then **Test snare**. Use **Open plug-in** to pick sounds and set the drum map in the instrument's own window. Close the setup dialog to play the drum graphic. Closing the plug-in window leaves audio running. Choose **Panic** to silence playback until the next host note. **Unload** releases the instrument so you can change devices.
+
+Hardware notes, velocity, controller input including CC4, pitch bend and pressure reach the host without a round trip through the web view. Controller response and cymbal chokes depend on plug-in support and mapping. Screen hits use the current kit's MIDI notes and channels. While an instrument is active they trigger it exclusively. The plug-in has its own sound controls and sample library. The TD-27 inspector and mixer still edit TD-27 kit data. Store custom instrument settings in the plug-in before unloading. Live hosting supports one instrument at a time and uses the first stereo pair. VST2 DLLs are unsupported.
+
+![Setting up a live instrument](docs/live.png)
+
+## Save and recall layouts
+
+Open **Layouts** above the drum graphic, type a name such as **Rehearsal** and click **Save**. Move or remove a few pads, then save a second copy called **Live**. Highlight a layout to preview it. **Load layout** activates it. **Previous layout** lets you return to your last setup. **Original** has three toms and three cymbals. **Extended** has five of each. Both include a separate hi-hat, kick and snare.
+
+Copies include pad counts, names, positions, sizes, mirror setting, cymbal finish and input zones. Edits affect your working copy. You can rename, overwrite or delete your own snapshots. The built-in presets are protected. When opened from **Arrange** or **Kit layout**, loading replaces the draft until you choose **Apply layout**. A named copy saved there stays in the library even if you cancel the draft.
+
+Layouts are local to this PC and shared across kits. They are separate from kit files, plug-in states and module data.
+
+![Preview of a saved rehearsal layout](docs/layouts.png)
+
 ## Match the pads to your kit
 
-Drag any pad directly on **Drum Kit**. The editor saves its position when you release it. Press **Esc** during a drag to cancel. A short click still plays a preview. This PC remembers one layout across all kits, separately from kit files.
+Drag any pad directly on **Drum Kit**. The editor saves its position when you release it. Press **Esc** during a drag to cancel. A short click still plays a preview.
 
 Open **Arrange** under the drum graphic for a larger view from the drummer's seat.
 
@@ -79,7 +100,13 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.9.1) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, den Aufbau und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.10.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+
+**VST-Instrument spielen.** Klicke oben auf **VSTi** und wähle ein installiertes VST3-Instrument für Windows x64. Lade nur vertrauenswürdige Plug-ins. Ohne Modul kannst du die Bildschirm-Pads nutzen. Zum Spielen mit Hardware wählst du den MIDI-Eingang des Moduls oder verwendest die bestehende Verbindung im Lesemodus. Stelle einen Audioausgang und eine niedrige Lautstärke ein. Wähle **Instrument laden → Snare testen**. Über **Plug-in öffnen** erreichst du die Klänge und die Notenzuordnung. Schließe den Einstellungsdialog und klicke auf die Pads. **Panik** schaltet die Wiedergabe bis zur nächsten Note stumm. Mit **Entladen** gibst du das Audiogerät frei.
+
+Der Editor unterstützt jeweils ein Instrument und das erste Stereo-Ausgangspaar. Neben WASAPI stehen installierte ASIO-Treiber zur Auswahl. Das Pufferziel ist keine Messung der tatsächlichen Verzögerung. Hi-Hat-Steuerung und Beckenstopps hängen von Plug-in und MIDI-Zuordnung ab. Speichere eigene Klänge im Plug-in. Die Regler im TD-27-Editor bearbeiten weiterhin die Daten des Moduls.
+
+**Aufbauten speichern.** Öffne über der Grafik **Aufbauten**, gib „Proberaum“ ein und klicke auf **Speichern**. Ändere das Set und speichere eine weitere Kopie als „Live“. Wähle einen Eintrag zur Vorschau und klicke auf **Aufbau laden**. Unter **Original** findest du 3 + 3, unter **Erweitert** 5 + 5. Die Hi-Hat zählt jeweils separat. Gespeichert werden auch Größen, Namen, Positionen, Eingänge, Zonen, Spiegelung und Beckenfarbe. Eigene Kopien kannst du umbenennen, überschreiben und löschen. Die Vorlagen bleiben erhalten.
 
 **Pads verschieben.** Ziehe ein Pad direkt in der Drumkit-Ansicht. Beim Loslassen speichert der Editor die Position für alle Kits auf diesem PC. Mit Esc brichst du das Ziehen ab. Ein kurzer Klick spielt den Klang ab.
 
@@ -106,6 +133,8 @@ dotnet build TD27.csproj
 node tests/protocol.cjs
 node tests/transfer.cjs
 node tests/layout.cjs
+node tests/presets.cjs
+dotnet run --project tests/Audio/Audio.csproj
 dotnet publish TD27.csproj -c Release -r win-x64 --self-contained true
 ```
 
@@ -113,4 +142,6 @@ dotnet publish TD27.csproj -c Release -r win-x64 --self-contained true
 
 The editor uses WinMM and a local WebView2 interface. It runs without a server or cloud account. The tests exercise MIDI addressing, checksums, block handling, write protection, transfer failure recovery and kit layouts. See the [Roland MIDI specification](https://static.roland.com/assets/media/pdf/TD-27_MIDI_Imple_eng04_W.pdf), [Data List](https://static.roland.com/assets/media/pdf/TD-27_Data_List_eng04_W.pdf) and [Reference Manual](https://static.roland.com/assets/media/pdf/TD-27_Reference_eng02_W.pdf). Third-party notices are in [third-party](third-party/).
 
-Independent project. Roland and V-Drums are trademarks of their respective owner. No affiliation or endorsement by Roland.
+The audio test checks the event buffer without a plug-in. Pass a trusted local drum instrument path after `--` to test rendering, panic and mute without playing audio through a device. This optional test expects an instrument that plays notes 36 or 38 on channel 10 by default. Audio hosting uses [NAudio.Vst3](https://www.nuget.org/packages/NAudio.Vst3/3.4.0), WASAPI and ASIO. The x64 VST3 event adapter depends on the pinned version of NAudio. Repeat the native instrument tests before changing it.
+
+Independent project. Roland and V-Drums are trademarks of their respective owner. VST is a registered trademark of Steinberg Media Technologies GmbH. No affiliation or endorsement.

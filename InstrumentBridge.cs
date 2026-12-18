@@ -1,0 +1,407 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text.Json;
+using System.Threading.Channels;
+using Microsoft.Win32.SafeHandles;
+
+// Every plug-in lives in a separate process. This protects the editor's
+// message loop and audio/MIDI workers, but is not a sandbox for untrusted DLLs.
+internal sealed class InstrumentBridge : IDisposable
+{
+    const string ChildFlag = "--td27-instrument";
+    const string NonceVariable = "TD27_PRIVATE_INSTRUMENT_SESSION";
+    const string PipePrefix = "TD27-Instrument-";
+    const int MaxFrame = 65536;
+    const byte Silence = 1, OpenUI = 2, Volume = 3, Ping = 4;
+    sealed record Settings(string Path, string Output, int Latency, int Volume);
+    sealed record Report(string State, string Name = "", string Format = "", string Error = "");
+
+    [DllImport("kernel32.dll")]
+    static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint pid);
+    [DllImport("kernel32.dll")]
+    static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint pid);
+    [DllImport("kernel32.dll")]
+    static extern uint SetErrorMode(uint mode);
+    [DllImport("kernel32.dll")]
+    static extern int WerSetFlags(uint flags);
+
+    static bool Valid(Settings options)
+    {
+        return Path.IsPathFullyQualified(options.Path) &&
+            options.Path.EndsWith(".vst3", StringComparison.OrdinalIgnoreCase) &&
+            !options.Path.Contains('\0') && options.Latency is >= 1 and <= 500 &&
+            options.Volume is >= 0 and <= 100 &&
+            options.Output is { Length: > 0 and <= 4096 } && !options.Output.Contains('\0') &&
+            (options.Output == "wasapi" ||
+             (options.Output.StartsWith("wasapi:", StringComparison.Ordinal) && options.Output.Length > 7) ||
+             (options.Output.StartsWith("asio:", StringComparison.Ordinal) && options.Output.Length > 5));
+    }
+
+    sealed class Session(Settings settings)
+    {
+        public readonly Settings Options = settings;
+        public readonly CancellationTokenSource Exit = new();
+        public readonly Channel<uint> Commands = Channel.CreateBounded<uint>(new BoundedChannelOptions(512)
+        {
+            SingleReader = true, SingleWriter = false, AllowSynchronousContinuations = false
+        });
+        public volatile bool Ready;
+        public int Gain = settings.Volume;
+        public string? Failure;
+        public void Stop(string? message = null)
+        {
+            if (message != null && !Exit.IsCancellationRequested)
+                Interlocked.CompareExchange(ref Failure, message, null);
+            Ready = false;
+            _ = Exit.CancelAsync();
+            Commands.Writer.TryComplete();
+        }
+        public void Post(uint command)
+        {
+            // Never block a MIDI callback. A sustained overload must not
+            // discard note-offs while continuing to play indefinitely.
+            if (Ready && !Commands.Writer.TryWrite(command) && Ready)
+                Stop("VST MIDI queue overflow. Instrument stopped.");
+        }
+    }
+
+    readonly object gate = new();
+    readonly Action<object> notify;
+    volatile Session? current;
+    bool disposed;
+    Task tail = Task.CompletedTask;
+
+    public InstrumentBridge(Action<object> notify) => this.notify = notify;
+
+    public void Start(string path, string output, int latencyMs, int volume)
+    {
+        lock (gate)
+        {
+            if (disposed) return;
+            current?.Stop();
+            var session = new Session(new(Path.TrimEndingDirectorySeparator(path), output, latencyMs, Math.Clamp(volume, 0, 100)));
+            current = session;
+            Task previous = tail;
+            tail = Task.Run(async () =>
+            {
+                Publish(session, "loading");
+                // Let the previous process release the audio device first.
+                await previous.ConfigureAwait(false);
+                await RunParent(session).ConfigureAwait(false);
+            });
+        }
+    }
+
+    public void Stop() => current?.Stop();
+    public void Panic() => current?.Post(Silence);
+    public void ShowEditor() => current?.Post(OpenUI);
+    public void SetVolume(int volume)
+    {
+        var s = current;
+        if (s == null) return;
+        int v = Math.Clamp(volume, 0, 100);
+        Volatile.Write(ref s.Gain, v);
+        s.Post((uint)(Volume | (v << 8)));
+    }
+    public void Send(byte[] packet)
+    {
+        var s = current;
+        if (s == null || !s.Ready || packet is not { Length: 2 or 3 }) return;
+        int status = packet[0];
+        if (status is < 0x80 or > 0xEF || packet[1] > 127) return;
+        int length = status is >= 0xC0 and < 0xE0 ? 2 : 3;
+        if (packet.Length != length || (length == 3 && packet[2] > 127)) return;
+        // A copy in one integer, safe even when the caller reuses the buffer.
+        s.Post((uint)(status | packet[1] << 8 | (length == 3 ? packet[2] << 16 : 0)));
+    }
+
+    public void Dispose()
+    {
+        Task end;
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+            current?.Stop();
+            current = null;
+            end = tail;
+        }
+        // Give normal teardown a chance before the process exits. A stuck
+        // native plug-in is also covered by the child's parent-death watcher.
+        try { end.Wait(1600); } catch (AggregateException) { }
+    }
+
+    void Publish(Session s, string state, string name = "", string format = "", string error = "")
+    {
+        lock (gate)
+        {
+            if (disposed || current != s) return;
+            if (state is "stopped" or "error") current = null;
+            else if (s.Exit.IsCancellationRequested) return;
+            try { notify(new { type = "vst", state, name, format, error }); }
+            catch (Exception) { /* Editor is closing. */ }
+        }
+    }
+
+    static byte[] Frame<T>(T message)
+    {
+        byte[] json = JsonSerializer.SerializeToUtf8Bytes(message);
+        if (json.Length > MaxFrame) throw new InvalidDataException("VST message too large.");
+        byte[] frame = new byte[4 + json.Length];
+        BinaryPrimitives.WriteInt32LittleEndian(frame, json.Length);
+        json.CopyTo(frame, 4);
+        return frame;
+    }
+    static async Task<T> ReadFrame<T>(Stream stream, CancellationToken token) where T : class
+    {
+        byte[] header = new byte[4];
+        await stream.ReadExactlyAsync(header, token).ConfigureAwait(false);
+        int n = BinaryPrimitives.ReadInt32LittleEndian(header);
+        if (n is < 2 or > MaxFrame) throw new InvalidDataException("Invalid VST frame size.");
+        byte[] json = new byte[n];
+        await stream.ReadExactlyAsync(json, token).ConfigureAwait(false);
+        return JsonSerializer.Deserialize<T>(json) ?? throw new InvalidDataException("Empty VST frame.");
+    }
+
+    static async Task WriteCommands(Session s, Stream stream, CancellationToken token)
+    {
+        byte[] bytes = new byte[64 * 4];
+        try
+        {
+            var queue = s.Commands.Reader;
+            while (await queue.WaitToReadAsync(token).ConfigureAwait(false))
+            {
+                token.ThrowIfCancellationRequested();
+                int size = 0;
+                while (size < bytes.Length && queue.TryRead(out uint packet))
+                {
+                    BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(size), packet);
+                    size += 4;
+                }
+                if (size != 0) await stream.WriteAsync(bytes.AsMemory(0,size),token).ConfigureAwait(false);
+            }
+        }
+        catch (Exception) when (token.IsCancellationRequested) { }
+        catch (Exception) { s.Stop("VST host connection lost."); }
+    }
+
+    async Task RunParent(Session s)
+    {
+        string name = "", format = "";
+        Process? child = null;
+        var token = s.Exit.Token;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (!Valid(s.Options)) throw new InvalidDataException("Invalid VST path or audio settings.");
+            string nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            using var pipe = new NamedPipeServerStream(PipePrefix + nonce, PipeDirection.InOut, 1,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | PipeOptions.FirstPipeInstance);
+            var info = new ProcessStartInfo(Environment.ProcessPath!)
+            {
+                UseShellExecute = false, CreateNoWindow = true, ErrorDialog = false
+            };
+            info.ArgumentList.Add(ChildFlag);
+            info.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            info.Environment[NonceVariable] = nonce;
+            child = Process.Start(info) ?? throw new IOException("VST host could not start.");
+            using (var handshake = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                handshake.CancelAfter(TimeSpan.FromSeconds(15));
+                void OnExit(object? sender, EventArgs e)
+                {
+                    try { _ = handshake.CancelAsync(); } catch (ObjectDisposedException) { }
+                }
+                child.Exited += OnExit;
+                try
+                {
+                    child.EnableRaisingEvents = true;
+                    await pipe.WaitForConnectionAsync(handshake.Token).ConfigureAwait(false);
+                    if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint pid) || pid != child.Id)
+                        throw new IOException("VST host identity check failed.");
+                    // Only the authenticated child receives the path and settings.
+                    await pipe.WriteAsync(Frame(s.Options),handshake.Token).ConfigureAwait(false);
+                }
+                finally { child.Exited -= OnExit; }
+            }
+            using var io = CancellationTokenSource.CreateLinkedTokenSource(token);
+            Task sender = Task.CompletedTask;
+            try
+            {
+                io.CancelAfter(TimeSpan.FromSeconds(60));
+                var report = await ReadFrame<Report>(pipe,io.Token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (report.State != "ready") throw new InvalidOperationException(report.Error);
+                name = report.Name ?? ""; format = report.Format ?? "";
+                s.Ready = true;
+                if (Volatile.Read(ref s.Gain) != s.Options.Volume)
+                    s.Post((uint)(Volume | (Volatile.Read(ref s.Gain) << 8)));
+                sender = WriteCommands(s,pipe,io.Token);
+                Publish(s,"ready",name,format);
+                // The acknowledgement round trip crosses the MIDI worker and
+                // the STA. A stuck editor or hung audio command is contained.
+                using var beat = new System.Threading.Timer(_=>s.Post(Ping), null, 1000, 1000);
+                while (true)
+                {
+                    io.CancelAfter(TimeSpan.FromSeconds(12));
+                    report = await ReadFrame<Report>(pipe,io.Token).ConfigureAwait(false);
+                    if (report.State != "alive") throw new InvalidOperationException(report.Error);
+                }
+            }
+            finally
+            {
+                s.Ready = false;
+                await io.CancelAsync().ConfigureAwait(false);
+                try { await sender.WaitAsync(TimeSpan.FromMilliseconds(300)).ConfigureAwait(false); }
+                catch (TimeoutException) { }
+            }
+        }
+        catch (Exception) when (token.IsCancellationRequested) { }
+        catch (OperationCanceledException) { s.Stop("VST host did not respond in time."); }
+        catch (IOException e) when (e is EndOfStreamException || (child != null && child.HasExited))
+        { s.Stop("VST host exited unexpectedly. Check the plug-in and audio output."); }
+        catch (Exception e) { s.Stop(string.IsNullOrWhiteSpace(e.Message) ? "VST host failed." : e.Message); }
+        finally
+        {
+            s.Stop();
+            if (child != null)
+            {
+                try
+                {
+                    // The pipe was closed on leaving the try block. Give the
+                    // engine time to dispose on its STA, then enforce the limit.
+                    if (!child.WaitForExit(1000)) { child.Kill(); child.WaitForExit(250); }
+                }
+                catch (Exception) { }
+                child.Dispose();
+            }
+            Publish(s,s.Failure == null ? "stopped" : "error",name,format,s.Failure ?? "");
+        }
+    }
+
+    public static bool RunChild(string[] args)
+    {
+        if (args.Length == 0 || args[0] != ChildFlag) return false;
+        // Consume malformed helper invocations silently, before the editor mutex.
+        try
+        {
+            // Child only: no critical-error, GP-fault or missing-file dialogs.
+            SetErrorMode(0x0001 | 0x0002 | 0x8000);
+            try { _ = WerSetFlags(0x20); } catch (EntryPointNotFoundException) { } // WER_FAULT_REPORTING_NO_UI
+            var nonce = Environment.GetEnvironmentVariable(NonceVariable);
+            Environment.SetEnvironmentVariable(NonceVariable,null);
+            if (args.Length != 2 || nonce is not { Length:64 } || !nonce.All(Uri.IsHexDigit) ||
+                !int.TryParse(args[1],out int pid) || pid <= 0 || pid == Environment.ProcessId) return true;
+            var parent = Process.GetProcessById(pid);
+            if (!string.Equals(parent.MainModule?.FileName,Environment.ProcessPath,StringComparison.OrdinalIgnoreCase) ||
+                parent.StartTime > Process.GetCurrentProcess().StartTime) return true;
+            using var pipe = new NamedPipeClientStream(".",PipePrefix+nonce,PipeDirection.InOut,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly,TokenImpersonationLevel.Identification);
+            pipe.Connect(8000);
+            if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle,out uint actual) || actual != pid || parent.HasExited)
+                return true;
+            // Keep a handle to the verified process, not just its recyclable PID.
+            // Independent of the pipe, the UI loop and the thread pool.
+            new Thread(() =>
+            {
+                try { parent.WaitForExit(); } catch (Exception) { }
+                Process.GetCurrentProcess().Kill();
+            }) { Name="VST parent watcher", IsBackground=true }.Start();
+            using var start = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var settings = ReadFrame<Settings>(pipe,start.Token).GetAwaiter().GetResult();
+            if (!Valid(settings))
+                throw new InvalidDataException("Invalid VST settings.");
+            RunEngine(pipe,settings);
+        }
+        catch (Exception) { /* A closed pipe reports startup failure to the parent. */ }
+        return true;
+    }
+
+    static void RunEngine(NamedPipeClientStream pipe, Settings settings)
+    {
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        using var dispatcher = new Control();
+        _ = dispatcher.Handle;
+        using var lifetime = new ApplicationContext();
+        using var closing = new CancellationTokenSource();
+        InstrumentEngine? engine = null;
+        Task? work = null;
+        int ended = 0;
+        var outputLock = new object();
+        void ReportToParent(Report report)
+        {
+            lock(outputLock) pipe.Write(Frame(report));
+        }
+        void Finish(string? error = null)
+        {
+            if (Interlocked.Exchange(ref ended,1) != 0) return;
+            _ = closing.CancelAsync();
+            if (!string.IsNullOrEmpty(error))
+            {
+                try { ReportToParent(new("error",Error:error[..Math.Min(error.Length,2048)])); }
+                catch (Exception) { }
+            }
+            try { dispatcher.BeginInvoke((Action)lifetime.ExitThread); }
+            catch (InvalidOperationException) { }
+        }
+        void OnFailure(string error) => Finish(string.IsNullOrWhiteSpace(error) ? "VST engine failure." : error);
+        void UiError(object sender, ThreadExceptionEventArgs args) => OnFailure(args.Exception.Message);
+
+        async Task Receive()
+        {
+            byte[] frame = new byte[4];
+            try
+            {
+                while (!closing.IsCancellationRequested)
+                {
+                    await pipe.ReadExactlyAsync(frame,closing.Token).ConfigureAwait(false);
+                    if (closing.IsCancellationRequested) break;
+                    switch (frame[0])
+                    {
+                        case Silence: engine!.Panic(); break;
+                        case Volume: engine!.SetVolume(Math.Clamp((int)frame[1],0,100)); break;
+                        case OpenUI: dispatcher.BeginInvoke(() => { if (!closing.IsCancellationRequested) engine!.ShowEditor(); }); break;
+                        case Ping: dispatcher.BeginInvoke(() => { if (!closing.IsCancellationRequested) ReportToParent(new("alive")); }); break;
+                        case >= 0x80 and < 0xF0:
+                            int n = frame[0] is >= 0xC0 and < 0xE0 ? 2 : 3;
+                            if (frame[1] <= 127 && (n==2 || frame[2] <= 127)) engine!.Send(frame[..n]);
+                            break;
+                        default: throw new InvalidDataException("Invalid VST command.");
+                    }
+                }
+            }
+            catch (Exception) when (closing.IsCancellationRequested) { }
+            catch (IOException) { Finish(); }
+            catch (Exception e) { OnFailure(e.Message); }
+        }
+
+        Application.ThreadException += UiError;
+        try
+        {
+            dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    engine = new InstrumentEngine(settings.Path,settings.Output,settings.Latency,settings.Volume,OnFailure);
+                    if (closing.IsCancellationRequested) return;
+                    ReportToParent(new("ready",engine.Name,engine.Format));
+                    work = Task.Run(Receive);
+                }
+                catch (Exception e) { OnFailure(e.Message); }
+            });
+            Application.Run(lifetime);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref ended,1);
+            closing.Cancel();
+            Application.ThreadException -= UiError;
+            // Avoid racing teardown with an in-flight call into native code.
+            if (work == null || work.Wait(500)) engine?.Dispose();
+        }
+    }
+}
