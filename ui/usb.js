@@ -171,6 +171,15 @@ const openUsbAudio = (() => {
         : why[plan.reasons?.[z]] || t('Missing', 'Fehlend')
       return `<li><div><b>${esc(zoneLabel(z))}</b><small>${esc(reason)}</small></div><strong>× ${n}</strong></li>`
     })
+    const borrowed = plan.sources.filter((row) => row.slot !== S.kit)
+    const donors = new Map(state.catalog.map((item) => [item.key, item]))
+    let shared = 0
+    const origins = borrowed.map(({ key, slot, zone, mask }) => {
+      const n = kitVelocities.filter((_, bit) => mask & (1 << bit)).length
+      shared += n
+      const donor = donors.get(key)
+      return `<li><div><b>${esc(zoneLabel(zone))}</b><small title="${esc(label(donor))}">← ${padNum(slot + 1)} · ${esc(donor.title)}</small></div><strong>× ${n}</strong></li>`
+    })
     return `<h3>${heading}</h3>
       ${previous ? `<div class="usbPrior">${esc(label(previous))}</div>` : ''}
       ${
@@ -179,10 +188,24 @@ const openUsbAudio = (() => {
           : `<p>${t('No new hits needed for this selection.', 'Für diese Auswahl sind keine neuen Anschläge nötig.')}</p>`
       }
       ${plan.reused ? `<div class="usbKept">${ico('check', 15)} ${plan.reused} ${t('takes to reuse', 'Aufnahmen übernehmen')}</div>` : ''}
-      <p>${t(
-        'Use MASTER 1/2. Keep the module idle and turn off click and music. Read-only MIDI is enough.',
-        'MASTER 1/2 wählen. Kit nicht spielen, Click und Musik ausschalten. Der MIDI-Lesemodus genügt.',
-      )}</p>`
+      ${
+        shared
+          ? `<details class="usbShared" ${!rows.length || origins.length === 1 ? 'open' : ''}>
+        <summary>${t('From other kits', 'Aus anderen Kits')} · ${shared}</summary>
+        <ul class="usbQueue">${origins.join('')}</ul></details>`
+          : ''
+      }
+      <p>${
+        plan.reuseOnly
+          ? t(
+              'No audio input needed. The module kit will be verified over MIDI.',
+              'Kein Audioeingang nötig. Der Editor prüft das Modul-Kit per MIDI.',
+            )
+          : t(
+              'Use MASTER 1/2. Keep the module idle and turn off click and music. Read-only MIDI is enough.',
+              'MASTER 1/2 wählen. Kit nicht spielen, Click und Musik ausschalten. Der MIDI-Lesemodus genügt.',
+            )
+      }</p>`
   }
   state.refreshCapture = () => {
     if (panel.open && tab === 'capture' && !lock() && displayedSnapshot !== kitSnapshot()) paint()
@@ -220,7 +243,7 @@ const openUsbAudio = (() => {
               .join('')}</select>`
           : ''
       }
-      <div class="usbStats"><b>${plan.takes.length} ${t('takes', 'Aufnahmen')}</b><span>≈ ${time(plan.seconds)}</span></div>
+      <div class="usbStats"><b>${plan.takes.length} ${t('new takes', 'neue Aufnahmen')}</b><span>≈ ${time(plan.seconds)}</span></div>
       <div class="usbStats"><span>${t('At 48 kHz', 'Bei 48 kHz')} ≈ ${size(plan.seconds)}</span>
       <span>${(state.free / 1e9).toFixed(1)} GB ${t('free', 'frei')}</span></div>
       ${button(

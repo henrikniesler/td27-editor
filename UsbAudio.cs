@@ -142,7 +142,8 @@ internal sealed class UsbAudio : IDisposable
                     if (sources.GetArrayLength() is < 1 or > 192) throw new ArgumentException("Invalid sources");
                     var rows = sources.EnumerateArray().Select(row => new PreviewStore.Source(
                         row.GetProperty("key").GetString() ?? "", row.GetProperty("zone").GetInt32(),
-                        row.GetProperty("mask").GetInt32())).ToArray();
+                        row.GetProperty("mask").GetInt32(),
+                        row.TryGetProperty("slot", out var fromSlot) ? fromSlot.GetInt32() : null)).ToArray();
                     result = await Task.Run(() =>
                     {
                         var target = store.Register(snapshot);

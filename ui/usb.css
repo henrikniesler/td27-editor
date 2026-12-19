@@ -208,9 +208,23 @@
   color: var(--hot);
   white-space: nowrap;
 }
-.usbKept {
+.usbKept,
+.usbShared {
   color: #82e7b5;
   margin-top: 9px;
+}
+.usbShared summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.usbShared .usbQueue {
+  margin: 6px 0;
+  max-height: 126px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.usbShared strong {
+  color: #82e7b5;
 }
 #usbLayers {
   grid-template-columns: repeat(8, 1fr);

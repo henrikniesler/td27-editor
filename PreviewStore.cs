@@ -12,7 +12,7 @@ internal sealed class PreviewStore(string root)
     [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, ExactSpelling = true)]
     static extern bool CreateHardLink(string link, string existing, nint security);
     static readonly Lock commit = new();
-    public sealed record Source(string key, int zone, int mask);
+    public sealed record Source(string key, int zone, int mask, int? slot = null);
     sealed record Entry(string key, string snapshot, int[] masks, long updated);
     public string Folder => root;
     public long Free => new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace;
@@ -173,8 +173,8 @@ internal sealed class PreviewStore(string root)
 
     static bool Unavailable(Exception ex) => ex is IOException or UnauthorizedAccessException or InvalidDataException;
 
-    // The editor compares kit parameters. Native code accepts only disjoint
-    // selections of the same zone and velocity from a revision of this slot.
+    // The editor compares sounds. A take always stays on its zone and velocity.
+    // Legacy selections without an explicit source slot are local to the target slot.
     public int[] Reuse(string targetKey, IReadOnlyList<Source> sources)
     {
         ArgumentNullException.ThrowIfNull(sources);
@@ -185,7 +185,7 @@ internal sealed class PreviewStore(string root)
         foreach (var row in requests)
         {
             if (row == null || !ValidKey(row.key) || row.key == targetKey || row.zone is < 0 or >= Zones ||
-                row.mask is < 1 or > 255 || (requested[row.zone] & row.mask) != 0)
+                row.slot is < 0 or > 99 || row.mask is < 1 or > 255 || (requested[row.zone] & row.mask) != 0)
                 throw new ArgumentException("Invalid or overlapping preview selections.", nameof(sources));
             requested[row.zone] |= row.mask;
         }
@@ -199,8 +199,12 @@ internal sealed class PreviewStore(string root)
             int priorSlot;
             try { _ = LoadSnapshot(dir, group.Key, out priorSlot); }
             catch (Exception ex) when (Unavailable(ex)) { continue; } // Revision vanished or was damaged.
-            if (priorSlot != slot) throw new ArgumentException("Preview belongs to another kit slot.", nameof(sources));
-            foreach (var row in group) transfers.Add((dir, row));
+            foreach (var row in group)
+            {
+                if (priorSlot != (row.slot ?? slot))
+                    throw new ArgumentException("Preview does not match the selected source slot.", nameof(sources));
+                transfers.Add((dir, row));
+            }
         }
 
         // Validate the entire plan before the first write. A missing take can

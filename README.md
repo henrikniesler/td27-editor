@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.18.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.19.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -32,15 +32,23 @@ Monitoring uses a shared Windows capture endpoint, a stereo buffer and sample-ra
 - The editor reads the active kit again and triggers its assigned notes at velocities 16, 32, 48, 64, 80, 96, 112 and 127. Up to 24 primary zones include separate split rims. Disabled, ambiguous and muted assignments or intentionally silent layers are skipped. Alternate articulations such as closed hi-hat and cross-stick are outside the primary zone set. Each take contains the stereo mix with both layers and active processing. Recording sends no parameter writes or kit changes.
 - Leave the kit idle. A kit change, an incoming strike, clipping or a failed read interrupts the run. Silent takes are retried once. **Stop after take** keeps completed files. A new run can fill gaps. Use the explicit re-record options when replacing takes, for example after changing USB gain or the audio in a user sample slot.
 - **Offline library** plays individual velocities through the Windows default output. Disconnect MIDI and use **Open kit offline** to load the recorded settings in their original local slot. Confirm before replacing an existing offline kit. Pad hits use the nearest recorded velocity with matching zone settings. Editing a zone leaves compatible recordings available on the other pads.
-- Stereo 16-bit WAVs and kit settings live in `%LOCALAPPDATA%\TD27-KitStudio\KitPreviews\v1`. File exports and the 500 user-sample slots are separate. The match includes slot and kit parameters, but cannot detect changes to external routing or user sample audio. Long tails can be cut at the 3.7 or 7.8 second capture window. These are isolated hits, without real-time modelling of interacting pads.
+- Stereo 16-bit WAVs and kit settings live in `%LOCALAPPDATA%\TD27-KitStudio\KitPreviews\v1`. File exports and the 500 user-sample slots are separate. The editor compares stored kit settings. It cannot detect changes to external routing or the audio inside a user sample slot. Long tails can be cut at the 3.7 or 7.8 second capture window. These are isolated hits, without real-time modelling of interacting pads.
 
 ### Update only the changed sounds
 
 **USB Audio → Auto capture** starts in automatic mode. With no previous version, start or resume the current kit. After an edit, **Automatic · changes only** compares the active kit against earlier recordings from the same slot. Check the listed zones, reasons, number of strikes and estimated duration. Click **Record changes** and confirm. The editor will not trigger notes while you turn a knob.
 
-- A new snare head voice or tuning normally takes eight hits. A change to the shared pad compressor includes the rim. Split inputs keep independent voice settings. Changes to a shared master EQ, compressor, room or overhead setting put all playable zones back in the queue.
+- A new snare head voice or tuning normally takes eight hits. A change to the shared pad compressor includes the rim. Split inputs keep independent voice settings. A shared master EQ, compressor, room or overhead change can affect all playable zones.
 - Names, subtitles, kit colour and edits to a disabled sub layer do not require new strikes. **Reuse recordings** can save a matching version silently. Equivalent takes from older versions, including 0.17.0, are matched by zone and velocity. On supported drives the editor uses hard links. Re-recording in the editor replaces a file atomically and leaves older versions intact. Avoid editing cached WAVs in place.
 - **Whole kit · fill missing takes** includes unrelated gaps in partial kits. **One zone · record again** and **Whole kit · record again** force a fresh capture. Use these after external routing or gain changes, or after replacing a sample in the same slot. The comparison covers settings visible in kit data and cannot hear a changed audio source.
+
+### Reuse recordings across kits
+
+If five kits use the same snare head with the same sound settings, record its eight velocities once. The rim is checked separately. For each velocity, **Auto capture** prefers the current recording, then earlier versions of this slot, then the newest compatible recording from another kit. A partial set of hits can come from several sources.
+
+- Expand **From other kits** to see each zone, source kit and number of hits. If all requested hits are available, **Reuse recordings** verifies the active kit over MIDI and saves the selection without starting an audio recording. Offline pad playback can already use these hits before saving.
+- The same zone must resolve unambiguously in both kits. The comparison covers the internal instrument, active layers, tuning, mix, pad settings and effects including the master chain. Different kit names, unrelated pads and inactive controls such as a bypassed pad EQ can differ.
+- The editor skips cross-kit reuse for user-sample voices and for tempo-synced effects without a matching fixed kit tempo. Keep the module and recording path consistent. Choose **Record again** if the input level, routing or module has changed.
 
 ## Play a live VST3 instrument
 
@@ -170,7 +178,7 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.18.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.19.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
 **Hosts vergleichen.** NAudio bleibt Standard. Der optionale **Universal Host (C++)** ist separat im privaten Test verfügbar. Falls vorhanden, `VST3-Host.exe` neben die Editor-EXE legen. Unter **VSTi** die Liste aktualisieren, Host und Instrument wählen und spielen. Warte, bis die Schlagzahl aktualisiert ist. Wähle **Entladen**, wechsle den Host und lade dasselbe Preset. Vergleiche bei gleicher Abtastrate, Blockgröße und denselben Geräten. Mittelwert und Maximum erfassen die Zeit von der MIDI-Brücke bis zum geplanten Sample im Audioblock. Die hörbare Verzögerung am Kopfhörer hängt zusätzlich von Modul, USB, Plug-in und Audiogerät ab. Mit den VSTi-Einstellungen speicherst du auch den Host im Aufbau. Aufbauten ohne Host-Angabe verwenden NAudio. Aufbauten mit dem früheren Lab Player öffnen ihr vorhandenes Preset im Universal Host.
 
@@ -180,7 +188,11 @@ Choose a digital pad model manually according to its registration order. Check t
 
 **Nur Änderungen aufnehmen.** Unter **USB Audio → Serienaufnahme** ist die Automatik voreingestellt. Ab der zweiten Version zeigt **Automatisch · nur Änderungen** die betroffenen Zonen, die Gründe und die Zahl der nötigen Anschläge. Nach einer Änderung am Snare-Fell genügen normalerweise acht Anschläge. Der gemeinsame Pad-Kompressor betrifft auch den Rim. Master-EQ, Master-Kompressor, Raum und Overhead können das ganze Kit betreffen. Erst **Änderungen aufnehmen** und die Bestätigung starten die Wiedergabe. Bei reinen Namens- und Farbänderungen kannst du die Aufnahmen ohne Anschläge übernehmen.
 
-**Offline hören.** In **USB Audio → Offline-Bibliothek** kannst du jede Aufnahme über den Windows-Standardausgang anhören. Nach dem Trennen der MIDI-Verbindung öffnest du den passenden Stand mit **Kit offline öffnen**. Vor dem Ersetzen eines vorhandenen lokalen Kits erscheint eine Rückfrage. Aufnahmen liegen unter `%LOCALAPPDATA%\TD27-KitStudio\KitPreviews\v1`. Der Editor verwendet passende Aufnahmen früherer Versionen desselben Kitplatzes weiter. Das funktioniert auch mit Aufnahmen aus 0.17.0. Nur für geänderte Zonen ohne passende Aufnahme hörst du die normale Vorschau. Die WAVs können über Hardlinks verbunden sein. Neuaufnahmen im Editor erhalten ältere Versionen. WAVs im Aufnahmeordner bitte nicht direkt bearbeiten. Externe Pegeländerungen und ausgetauschte WAVs im gleichen User-Sample-Slot erfordern eine manuelle Neuaufnahme.
+**Aufnahmen aus anderen Kits nutzen.** Fünf Kits mit derselben Snare und denselben Klangeinstellungen benötigen zusammen nur acht Anschläge fürs Fell. Den Rim prüft der Editor separat. Unter **USB Audio → Serienaufnahme → Aus anderen Kits** siehst du die Herkunft und Anzahl der Treffer. Fehlen einzelne Anschlagstärken, ergänzt der Editor nur diese. Ist die Auswahl vollständig, speichert **Aufnahmen übernehmen** sie nach einer MIDI-Prüfung ohne neue Anschläge. Beim Offline-Spielen sind passende Treffer schon vor dem Speichern hörbar.
+
+Die Zuordnung berücksichtigt Instrument, aktive Layer, Stimmung, Pegel, Pad-Einstellungen und Effekte bis zum Master. Für Zonen mit User-Samples und für temposynchrone Effekte ohne übereinstimmendes festes Kit-Tempo bleibt die Übernahme aus anderen Kits aus. Nach einem Wechsel des Moduls oder des Aufnahmewegs bitte **Neu aufnehmen** wählen.
+
+**Offline hören.** In **USB Audio → Offline-Bibliothek** kannst du jede Aufnahme über den Windows-Standardausgang anhören. Nach dem Trennen der MIDI-Verbindung öffnest du den passenden Stand mit **Kit offline öffnen**. Vor dem Ersetzen eines vorhandenen lokalen Kits erscheint eine Rückfrage. Aufnahmen liegen unter `%LOCALAPPDATA%\TD27-KitStudio\KitPreviews\v1`. Der Editor sucht passende Aufnahmen zuerst im aktuellen Kit und seinen früheren Versionen, dann in den übrigen Kits. Das funktioniert auch mit Aufnahmen aus 0.17.0. Nur für geänderte Zonen ohne passende Aufnahme hörst du die normale Vorschau. Die WAVs können über Hardlinks verbunden sein. Neuaufnahmen im Editor erhalten ältere Versionen. WAVs im Aufnahmeordner bitte nicht direkt bearbeiten. Externe Pegeländerungen und ausgetauschte WAVs im gleichen User-Sample-Slot erfordern eine manuelle Neuaufnahme.
 
 **VST-Instrument spielen.** Klicke oben auf **VSTi** und wähle ein installiertes VST3-Instrument für Windows x64. Lade nur vertrauenswürdige Plug-ins. Ohne Modul kannst du die Bildschirm-Pads nutzen. Zum Spielen mit Hardware wählst du den MIDI-Eingang des Moduls oder verwendest die bestehende Verbindung im Lesemodus. Stelle einen Audioausgang und eine niedrige Lautstärke ein. Wähle **Instrument laden → Snare testen**. Über **Plug-in öffnen** erreichst du die Klänge und die Notenzuordnung. Schließe den Einstellungsdialog und klicke auf die Pads. **Panik** schaltet die Wiedergabe bis zur nächsten Note stumm. Mit **Entladen** gibst du das Audiogerät frei.
 

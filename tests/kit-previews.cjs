@@ -5,8 +5,8 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs'),
   path = require('node:path')
 const source = fs.readFileSync(path.join(__dirname, '../ui/kit-previews.js'), 'utf8')
-function setup(mode = 'ok') {
-  const f = fixture()
+function setup(mode = 'ok', slot = 99) {
+  const f = fixture({ slot })
   const original = structuredClone(f.device)
   const messages = [],
     copied = [],
@@ -230,7 +230,153 @@ async function revisions() {
     'PASS | metadata-only silent reuse, partial history, resume, multi-version selection, MFX, missing-file guard',
   )
 }
+// Relocate an actual snapshot to another kit's SysEx address range.
+function donor(f, slot, mask = 255, edit = () => {}) {
+  const blocks = f.run(`relocate(db,S.kit,${slot})`)
+  const k = f.kits[slot]
+  blocks[k.c][1] = 65 + slot
+  edit(blocks, k)
+  const masks = Array(24).fill(0)
+  masks[1] = mask
+  return {
+    key: 'slot' + slot,
+    slot,
+    masks,
+    snapshot: JSON.stringify({ format: 'TD27-Studio/1', slot, source: 'module', blocks }),
+  }
+}
+async function crossKit() {
+  const first = setup('ok', 0)
+  await first.u.record({}, first.u.planCapture('one', 1), () => {})
+  const recorded = first.u.matchingKit()
+  assert.equal(first.shots.length, 8)
+  for (const slot of [1, 2, 3, 4]) {
+    const { f, u, shots, messages, copied } = setup('ok', slot)
+    const kit = f.run(`relocate(${recorded.snapshot}.blocks,0,S.kit)`)
+    Object.assign(f.device, kit)
+    f.device[f.k.c][0] = 65 + slot
+    f.device[f.k.v[0][3]][2] ^= 1 // a different tom
+    f.sync()
+    u.state.catalog = [{ ...recorded, key: 'original' }]
+    const full = u.planCapture()
+    assert(!full.baseline)
+    assert.equal(full.takes.length, 184)
+    assert(full.takes.every((t) => t.zone !== 1))
+    assert.equal(u.planCapture('redo', 1).takes.length, 8)
+    assert.equal(u.planCapture('redo', 1).sources.length, 0)
+    assert.equal(u.planCapture('replace').takes.length, 192)
+    assert.equal(u.planCapture('one', 2).sources.length, 0)
+    const one = u.planCapture('one', 1)
+    assert(one.reuseOnly && one.reused === 8)
+    assert.deepEqual(Array.from(u.previewKit().origins[1]), Array(8).fill('original'))
+    await u.record({}, one, () => {})
+    assert.deepEqual(copied, [{ key: 'original', zone: 1, mask: 255, slot: 0 }])
+    assert(!messages.includes('session') && !shots.length && !f.events.length)
+    assert.equal(u.matchingKit().masks[1], 255)
+    assert(!u.planCapture('one', 1).reuseOnly)
+  }
+  console.log('PASS | five kits, one snare, eight strikes total, no extra audio session or MIDI notes')
+
+  const { f, u } = setup()
+  const check = (edit, expected) => {
+    u.state.catalog = [donor(f, 0, 255, edit)]
+    assert.equal(u.planCapture('one', 1).reused, expected, String(edit))
+    assert.equal(u.planCapture('one', 1).takes.length, 8 - expected)
+  }
+  check((b, k) => {
+    b[k.inst[1][1]][18] ^= 1 // inactive sub
+    b[k.inst[0][1]][10] ^= 1 // inactive transient
+    b[k.v[0][1]][29] ^= 1 // outside snare V-Edit fields
+    b[k.eq][2] ^= 1 // disabled master EQ
+    b[k.comp][1] ^= 1 // disabled master compressor
+    b[k.pad[1]][2] ^= 1 // disabled pad compressor
+    b[k.common[1]][14] ^= 1 // disabled pad EQ
+    b[k.common[1]][28] = 3 // no MFX send
+    b[k.c][43] ^= 1
+    b[k.c][49] ^= 1 // no tempo sync
+    b[k.m][117] ^= 1
+    f.put(b[k.m], 4, f.pack(4, 119)) // still unambiguous
+    b[k.v[0][2]][1] ^= 1 // rim
+  }, 8)
+  check((b, k) => f.put(b[k.m], 4, f.pack(4, 128)), 0)
+  check((b, k) => f.put(b[k.m], 4, b[k.m].slice(8, 12)), 0)
+  for (const test of [
+    (b, k) => (b[k.inst[0][1]][3] ^= 1),
+    (b, k) => (b[k.v[0][1]][2] ^= 1),
+    (b, k) => (b[k.v[0][1]][6] ^= 1), // snare tuning
+    (b, k) => (b[k.inst[0][1]][7] ^= 1), // level
+    (b, k) => (b[k.common[1]][1] ^= 1), // pan
+    (b, k) => (b[k.common[1]][7] ^= 1),
+    (b, k) => (b[k.common[1]][2] ^= 1),
+    (b, k) => (b[k.pad[1]][1] ^= 1),
+    (b, k) => (b[k.c][31] ^= 1),
+    (b, k) => (b[k.eq][0] ^= 1),
+    (b, k) => (b[k.comp][0] ^= 1),
+    (b, k) => (b[k.room][0] ^= 1),
+    (b, k) => (b[k.oh][0] ^= 1),
+  ])
+    check(test, 0)
+
+  const all = donor(f, 9)
+  all.masks.fill(255)
+  u.state.catalog = [all]
+  assert(u.planCapture().reuseOnly)
+  assert.equal(u.planCapture().reused, 192)
+  assert.equal(u.planCapture('one', 23).reused, 8)
+  const before = previous(f)
+  f.device[f.k.v[0][1]][6] ^= 1
+  f.sync()
+  u.state.catalog = [donor(f, 5), before]
+  const changed = u.planCapture()
+  assert(changed.reuseOnly && changed.reused === 192)
+  assert.equal(changed.sources.find((s) => s.zone === 1).slot, 5)
+  f.device[f.k.v[0][1]][6] ^= 1
+  f.sync()
+  const local = previous(f, 'local', Array(24).fill(0))
+  local.masks[1] = 3
+  f.device[f.k.c][0] ^= 1
+  f.sync()
+  const exact = previous(f, 'current', Array(24).fill(0))
+  exact.masks[1] = 1
+  const older = donor(f, 1)
+  const newer = donor(f, 2, 15)
+  u.state.catalog = [newer, older, local, exact]
+  const p = u.planCapture('one', 1)
+  assert(p.reuseOnly && p.reused === 7)
+  assert.equal(p.baseline.key, 'local')
+  assert.deepEqual(Array.from(u.previewKit().origins[1]), [
+    undefined,
+    'local',
+    'slot2',
+    'slot2',
+    ...Array(4).fill('slot1'),
+  ])
+  u.state.catalog = [newer]
+  assert.deepEqual(
+    Array.from(u.planCapture('one', 1).takes, (t) => t.velocity),
+    [127, 112, 96, 80],
+  )
+  f.device[f.k.common[1]][28] = 1
+  f.put(f.device[f.k.common[1]], 24, f.pack(4, -100))
+  const fx = f.device[f.k.fx[0]]
+  fx[0] = 0
+  fx[1] = 1
+  f.put(fx, 6, f.pack(4, 1)) // delay synced to tempo
+  f.device[f.k.c][45] = 0
+  f.sync()
+  check(() => {}, 0)
+  f.device[f.k.c][45] = 1
+  f.sync()
+  check(() => {}, 8)
+  check((b, k) => (b[k.c][49] ^= 1), 0)
+  check((b, k) => (b[k.fx[0]][1] ^= 1), 0)
+  f.device[f.k.inst[0][1]][8] = 1
+  f.sync()
+  check(() => {}, 0)
+  console.log('PASS | cross-kit sound, MIDI, tempo and sample guards, source priority and partial velocities')
+}
 async function run() {
+  await crossKit()
   await selective()
   await revisions()
   const { u, masks, plan, nearest, f, original } = setup()

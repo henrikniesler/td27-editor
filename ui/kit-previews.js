@@ -12,57 +12,128 @@ function kitSnapshot() {
   if (!K().all.every((a) => db[a])) return ''
   return JSON.stringify(archive(subset(db, K().all), S.kit, 'module'))
 }
-// Compare the signal path of an isolated MIDI note. Physical inputs share
-// compressor/routing settings, but head, rim and bell have separate voices.
-function zoneDifferences(previous, current, k) {
-  const block = (a) => !eq(previous[a], current[a])
-  const part = (a, start, end) => !eq(previous[a].slice(start, end), current[a].slice(start, end))
-  // Title, subtitle and kit colour are visual metadata. The overhead template,
-  // kit tempo (synced effects) and kit level can affect every recording.
-  const global = block(k.eq)
-    ? 'masterEq'
-    : block(k.comp)
-      ? 'masterComp'
-      : block(k.room)
-        ? 'room'
-        : block(k.oh) || part(k.c, 44, 45)
-          ? 'overhead'
-          : part(k.c, 28, 32)
-            ? 'volume'
-            : part(k.c, 45, 50)
-              ? 'tempo'
-              : ''
+// Catalog snapshots are immutable. Parse and validate each one only once,
+// even when dragging a control causes many comparisons against the library.
+const previewHistory = new WeakMap()
+function recordedVersion(item) {
+  if (!item.snapshot) return
+  let source = previewHistory.get(item)
+  if (!source || source.snapshot !== item.snapshot || source.k !== kits[item.slot]) {
+    try {
+      const { slot, format, blocks } = JSON.parse(item.snapshot)
+      const k = kits[slot]
+      if (
+        !Number.isInteger(slot) ||
+        (item.slot !== undefined && slot !== item.slot) ||
+        format !== 'TD27-Studio/1' ||
+        !k?.all.every((a) => full(a, blocks[a]))
+      )
+        return
+      item.slot = slot
+      item.title = textAt(blocks[k.c])
+      source = { snapshot: item.snapshot, k, blocks }
+      previewHistory.set(item, source)
+    } catch {
+      return
+    }
+  }
+  return source
+}
+
+// Compare the signal path of an isolated MIDI note. All kit blocks have
+// the same offsets from kit common, but absolute addresses vary by slot.
+function zoneDifferences(source, current, k) {
+  const delta = source.k.c - k.c
+  const foreign = delta !== 0
+  const old = (a) => source.blocks[a + delta]
+  const block = (a) => !eq(old(a), current[a])
+  const part = (a, start, end) => !eq(old(a).slice(start, end), current[a].slice(start, end))
+  // For cross-kit matching ignore dormant settings only if both switches
+  // are OFF. Keep the existing stricter change tracking for local revisions.
+  const off = (a, offset = 0) => foreign && old(a)[offset] === 0 && current[a][offset] === 0
+  const room = !off(k.room),
+    overhead = !off(k.oh)
+  // Title, subtitle and kit colour are visual metadata.
+  const global =
+    !off(k.eq) && block(k.eq)
+      ? 'masterEq'
+      : !off(k.comp) && block(k.comp)
+        ? 'masterComp'
+        : room && block(k.room)
+          ? 'room'
+          : overhead && (block(k.oh) || part(k.c, 44, 45))
+            ? 'overhead'
+            : part(k.c, 28, 32)
+              ? 'volume'
+              : !foreign && part(k.c, 45, 50)
+                ? 'tempo'
+                : ''
   if (global) return Array(24).fill(global)
 
-  const before = captureKitZones(previous, k)
+  if (!source.zones || source.channel !== link.ch) {
+    source.zones = captureKitZones(source.blocks, source.k)
+    source.channel = link.ch
+  }
+  const before = source.zones
   return count(24, (z) => {
     const p = phys(z),
       common = k.common[z],
       c = current[common]
     if (p === 5 && (part(k.c, 32, 36) || part(k.c, 50, 52))) return 'hat'
-    if (p === 1 && part(k.c, 36, 42)) return 'stick'
+    if (p === 1 && (!foreign || z === 2) && part(k.c, 36, 42)) return 'stick'
     if (p >= 1 && p <= 4 && part(k.c, 42, 43)) return 'brush'
+    // Each kit must resolve to one playable zone. Different note numbers,
+    // transmit gate times and MIDI channels are fine across kits.
     if (
       before[z].reason ||
-      part(k.m, noteAt[z], noteAt[z] + 4) ||
-      part(k.m, 116 + z, 117 + z) ||
-      part(k.m, 140 + z, 141 + z)
+      (!foreign &&
+        (part(k.m, noteAt[z], noteAt[z] + 4) || part(k.m, 116 + z, 117 + z) || part(k.m, 140 + z, 141 + z)))
     )
       return 'midi'
-    if (block(k.pad[p])) return 'pad'
-    if (part(common, 0, 8) || part(common, 13, 42) || (c[7] && (part(common, 8, 13) || part(common, 42, 46))))
+    const pad = k.pad[p]
+    if (off(pad, 1) ? part(pad, 0, 2) : block(pad)) return 'pad'
+    const send = val(c, 24, 4, true) !== -601
+    if (
+      part(common, 0, 8) ||
+      (c[7] && (part(common, 8, 13) || part(common, 42, 46))) ||
+      (!off(common, 13) && part(common, 13, 24)) || // pad EQ
+      part(common, 24, foreign && !send ? 28 : 29) || // MFX send and assignment
+      part(common, 29, off(common, 31) ? 32 : 33) || // pedal bend and position
+      (room && part(common, 33, 37)) ||
+      (overhead && part(common, 37, 42))
+    )
       return 'mix'
     for (let layer = 0; layer <= Number(c[7] === 1); ++layer) {
-      if (block(k.inst[layer][z]) || block(k.v[layer][z])) return layer ? 'sub' : 'main'
+      // A user sample number alone cannot verify the underlying WAV.
+      const inst = k.inst[layer][z],
+        v = k.v[layer][z]
+      if (foreign && current[inst][8] !== 0) return 'sample'
+      const changed = off(inst, 9) ? part(inst, 0, 10) || part(inst, 17, 25) : block(inst)
+      if (changed) return layer ? 'sub' : 'main'
+      // The same V-Edit bytes serve different purposes for each instrument.
+      const params = foreign && VEDIT_PARAMS[groupOf(current[inst])]
+      if (params ? params.some((f) => part(v, f.o, f.o + f.n)) : block(v)) return layer ? 'sub' : 'main'
     }
     const route = k.fx[c[28] - 1]
-    if ((route ? block(route) : k.fx.some(block)) && val(c, 24, 4, true) !== -601) return 'mfx'
+    if (send) {
+      if (route ? !off(route, 1) && block(route) : foreign || k.fx.some(block)) return 'mfx'
+      // The module's global tempo isn't in the snapshot. A synced effect
+      // is only portable when both kits specify the same fixed tempo.
+      const fx = current[route]
+      if (
+        foreign &&
+        fx[1] &&
+        (!current[k.c][45] || part(k.c, 45, 50)) &&
+        MFX_PARAMS[fx[0]]?.some((f) => f.name.startsWith('Tempo Sync') && readField(fx, f) === 1)
+      )
+        return 'tempo'
+    }
     return ''
   })
 }
 
-// The current revision wins. For missing velocities use the newest compatible
-// recordings in this slot, even if they come from different partial runs.
+// Prefer the exact recording, then this slot's history, then other kits.
+// Only the current slot can serve as the baseline for "changes only".
 function resolveKitTakes(catalog, snapshot) {
   const exact = catalog.find((item) => item.snapshot === snapshot)
   const masks = exact ? exact.masks.slice() : Array(24).fill(0)
@@ -72,12 +143,19 @@ function resolveKitTakes(catalog, snapshot) {
   if (snapshot && catalog.length) {
     const k = K(),
       zones = captureKitZones()
-    for (const candidate of catalog) {
-      if (candidate === exact || candidate.slot !== S.kit || !candidate.masks.some(Boolean)) continue
-      if (baseline && zones.every(({ zone, reason }) => reason || masks[zone] === 255)) break
-      const previous = JSON.parse(candidate.snapshot).blocks
-      const differences = zoneDifferences(previous, db, k)
-      if (!baseline) {
+    const local = catalog.filter((item) => item.slot === S.kit)
+    const others = catalog.filter((item) => item.slot !== S.kit)
+    for (const candidate of [...local, ...others]) {
+      const foreign = candidate.slot !== S.kit
+      if (candidate === exact || !candidate.masks.some(Boolean)) continue
+      if (baseline || foreign) {
+        if (zones.every(({ zone, reason }) => reason || masks[zone] === 255)) break
+        if (!zones.some(({ zone, reason }) => !reason && candidate.masks[zone] & ~masks[zone])) continue
+      }
+      const source = recordedVersion(candidate)
+      if (!source) continue
+      const differences = zoneDifferences(source, db, k)
+      if (!foreign && !baseline) {
         baseline = candidate
         reasons = differences
       }
@@ -86,13 +164,13 @@ function resolveKitTakes(catalog, snapshot) {
         if (differences[zone]) {
           // A partial intermediate revision can already contain the new
           // settings without having captured that change yet.
-          if (!reasons[zone] && candidate.masks[zone] & ~masks[zone]) reasons[zone] = 'pending'
+          if (!foreign && !reasons[zone] && candidate.masks[zone] & ~masks[zone]) reasons[zone] = 'pending'
           continue
         }
         const mask = candidate.masks[zone] & ~masks[zone] & 255
         if (!mask) continue
         masks[zone] |= mask
-        sources.push({ key: candidate.key, zone, mask })
+        sources.push({ key: candidate.key, slot: candidate.slot, zone, mask })
         for (let bit = 0; bit < 8; bit++) if (mask & (1 << bit)) origins[zone][bit] = candidate.key
       }
     }
@@ -190,17 +268,7 @@ const usbStudio = (() => {
 
   async function index() {
     const info = await rpc('index')
-    info.catalog = info.catalog.filter((item) => {
-      try {
-        const { slot, blocks } = JSON.parse(item.snapshot)
-        item.slot = slot
-        if (!kits[slot]?.all.every((a) => full(a, blocks[a]))) return false
-        item.title = textAt(blocks[kits[slot].c])
-        return true
-      } catch {
-        return false
-      }
-    })
+    info.catalog = info.catalog.filter(recordedVersion)
     Object.assign(state, info, { indexReady: true })
   }
   function matchingKit() {
@@ -230,14 +298,17 @@ const usbStudio = (() => {
     // there is a baseline, leave unrelated gaps in partial kits alone.
     const changes = scope === 'auto' ? match?.reasons : undefined
     const plan = kitTakePlan(match?.masks, single ? zone : -1, force, changes)
-    plan.sources = (match?.sources || []).filter((row) => !force || (single && row.zone !== zone))
+    plan.sources = (match?.sources || []).filter((row) => {
+      if (single && row.zone !== zone) return row.slot === S.kit
+      return !force
+    })
     plan.baseline = match?.baseline
     plan.reasons = match?.reasons
     plan.reused = plan.sources.reduce(
       (n, row) => n + kitVelocities.filter((_, bit) => row.mask & (1 << bit)).length,
       0,
     )
-    plan.reuseOnly = !plan.takes.length && plan.reused > 0 && !single
+    plan.reuseOnly = !plan.takes.length && plan.sources.some((row) => !single || row.zone === zone)
     return plan
   }
   function forget(key) {

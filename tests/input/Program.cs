@@ -272,6 +272,45 @@ try
     Check(store.Read(target, 0, 16).SequenceEqual(layers[7]) && store.Read(target, 0, 112).SequenceEqual(layers[4]));
     Throws<InvalidDataException>(() => store.Reuse(revision, [new(key, 0, 1)]));
     Console.WriteLine("PASS | v0.17 files, disjoint sources, missing recordings and damaged revisions");
+
+    // Share one snare head across four slots. Every row must identify the
+    // donor's actual slot, including later rows grouped under the same key.
+    const int snare = 1;
+    string donor = store.Register(Kit(99, 2));
+    var destinations = Enumerable.Range(4, 4).Select(slot => store.Register(Kit(slot, 1))).ToArray();
+    for (int bit = 0; bit < 4; bit++)
+        store.Save(donor, snare, velocities[bit], layers[bit]);
+    File.WriteAllBytes(store.FileFor(donor, snare, velocities[4]), corrupt);
+    foreach (var bad in new PreviewStore.Source[] {
+        new(donor, snare, 2), new(donor, snare, 2, 4), new(donor, snare, 2, 98),
+        new(key, snare, 2, 99), new(key, snare, 1, 0), new(destinations[0], snare, 2, 4),
+        new(new string('f', 64), snare, 2, -1), new(new string('f', 64), snare, 2, 100) })
+        Throws<ArgumentException>(() => store.Reuse(destinations[0], [new(donor, snare, 1, 99), bad]));
+    Check(store.Reuse(destinations[0], []).Sum() == 0);
+
+    PreviewStore.Source[] snareLayers = [new(donor, snare, 15, 99), new(donor, snare, 240, 99)];
+    var partial = store.Reuse(destinations[0], snareLayers);
+    Check(partial[snare] == 15 && partial.Sum() == 15);
+    for (int bit = 4; bit < 8; bit++)
+        store.Save(donor, snare, velocities[bit], layers[bit]);
+    foreach (string destination in destinations)
+    {
+        var masks = store.Reuse(destination, snareLayers);
+        Check(masks[snare] == 255 && masks.Sum() == 255);
+        for (int bit = 0; bit < 8; bit++)
+            Check(store.Read(destination, snare, velocities[bit]).SequenceEqual(layers[bit]));
+    }
+
+    store.Save(donor, snare, 16, layers[6]);
+    store.Save(destinations[0], snare, 32, layers[7]);
+    foreach (string destination in destinations)
+    {
+        Check(store.Reuse(destination, snareLayers)[snare] == 255);
+        Check(store.Read(destination, snare, 16).SequenceEqual(layers[0]));
+        Check(store.Read(destination, snare, 32).SequenceEqual(layers[destination == destinations[0] ? 7 : 1]));
+    }
+    Check(store.Read(donor, snare, 16).SequenceEqual(layers[6]) && store.Read(donor, snare, 32).SequenceEqual(layers[1]));
+    Console.WriteLine("PASS | eight snare layers across four other kits, partial resume, source slot checks and independent edits");
 }
 finally
 {
