@@ -42,7 +42,7 @@ sealed class EditorForm : Form
     public EditorForm()
     {
         instrument = new LiveInstrument(this, Reply);
-        audio = new UsbAudio(Reply, test);
+        audio = new UsbAudio(Reply, test, this);
         Text = "TD-27 Editor    ·    Kit Studio"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(16, 19, 23); StartPosition = FormStartPosition.CenterScreen;
         var s = Screen.PrimaryScreen!.WorkingArea;
@@ -53,7 +53,9 @@ sealed class EditorForm : Form
         Controls.Add(web);
         FormClosing += (_, e) =>
         {
-            if (e.CloseReason != CloseReason.UserClosing || !audio.Capturing) return;
+            if (e.CloseReason != CloseReason.UserClosing) return;
+            if (audio.ChangingFolder) { e.Cancel = true; return; }
+            if (!audio.Capturing) return;
             e.Cancel = true;
             Reply(new { type = "usbClose" });
         };

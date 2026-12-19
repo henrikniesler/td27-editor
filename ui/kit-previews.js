@@ -214,6 +214,7 @@ const usbStudio = (() => {
     voices = new Set()
   let serial = 0,
     memory = 0,
+    scanId = 0,
     epoch = 0
   const state = {
     online: false,
@@ -224,6 +225,8 @@ const usbStudio = (() => {
     done: 0,
     current: null,
     folder: '',
+    isDefault: true,
+    folderError: '',
     catalog: [],
     missing: [],
     free: 0,
@@ -235,20 +238,24 @@ const usbStudio = (() => {
       if (!window.chrome?.webview?.postMessage)
         return reject(Error(t('Open the Windows app.', 'Windows-App öffnen.')))
       const request = ++serial
-      const timer = setTimeout(
-        () => {
-          pending.delete(request)
-          reject(Error(t('Audio timeout', 'Audio-Zeitüberschreitung') + ' · ' + op))
-        },
-        op === 'index' || op === 'reuse' ? 120000 : 20000,
-      )
+      // The Windows picker and a multi-GB transfer are user-paced operations.
+      const timer =
+        op === 'pickFolder' || op === 'changeFolder'
+          ? null
+          : setTimeout(
+              () => {
+                pending.delete(request)
+                reject(Error(t('Audio timeout', 'Audio-Zeitüberschreitung') + ' · ' + op))
+              },
+              op === 'index' || op === 'reuse' ? 120000 : 20000,
+            )
       pending.set(request, (m) => {
         clearTimeout(timer)
         pending.delete(request)
         if (m.error) reject(Error(m.error))
         else resolve(m.result)
       })
-      sendHost('usbAudio', { request, op, ...data })
+      sendHost('usbAudio', { request, op, lang: S.lang, ...data })
     })
   }
   window.chrome?.webview?.addEventListener('message', ({ data: m }) => {
@@ -272,10 +279,34 @@ const usbStudio = (() => {
     }
   })
 
-  async function index() {
-    const info = await rpc('index')
+  function applyIndex(info) {
     info.catalog = info.catalog.filter(recordedVersion)
-    Object.assign(state, info, { indexReady: true })
+    // Two libraries can use the same kit key for entirely different recordings.
+    // Refresh also replaces takes synced while the editor was open.
+    stop()
+    decoded.clear()
+    loading.clear()
+    memory = 0
+    lastMatch = null
+    Object.assign(state, { folderError: '' }, info, { indexReady: true })
+  }
+  async function index() {
+    const ticket = ++scanId
+    const info = await rpc('index')
+    if (ticket === scanId) applyIndex(info)
+  }
+  function pickFolder(useDefault = false) {
+    return rpc('pickFolder', { useDefault })
+  }
+  async function changeFolder(token, copy = false) {
+    ++scanId
+    const info = await rpc('changeFolder', { token, copy })
+    ++scanId
+    applyIndex(info)
+    return { copied: info.copied }
+  }
+  function requireLibrary() {
+    if (state.folderError) throw Error(state.folderError)
   }
   function matchingKit() {
     if (!state.catalog.length) return
@@ -338,6 +369,7 @@ const usbStudio = (() => {
           ? Uint8Array.fromBase64(encoded)
           : Uint8Array.from(atob(encoded), (ch) => ch.charCodeAt(0))
       const audio = await ctx.decodeAudioData(bytes.buffer)
+      if (loading.get(key) !== load) return audio
       decoded.set(key, audio)
       memory += audio.length * audio.numberOfChannels * 4
       while (memory > 48 * 1024 * 1024 && decoded.size) forget(decoded.keys().next().value)
@@ -347,7 +379,7 @@ const usbStudio = (() => {
     try {
       return await load
     } finally {
-      loading.delete(key)
+      if (loading.get(key) === load) loading.delete(key)
     }
   }
   function stop() {
@@ -360,6 +392,7 @@ const usbStudio = (() => {
     if (!velocity || !p.velocity || state.running) return
     const stamp = epoch
     if (ctx.state === 'suspended') await ctx.resume()
+    if (stamp !== epoch) return
     const sourceKey = p.kit.origins?.[p.zone][kitVelocities.indexOf(velocity)] || p.kit.key
     const audio = await buffer(ctx, { key: sourceKey }, p.zone, velocity)
     if (stamp !== epoch) return
@@ -388,6 +421,7 @@ const usbStudio = (() => {
     return recordKit(settings, plan, update)
   }
   async function recordKit(settings, plan, update, midi, clock) {
+    requireLibrary()
     const err = captureMidiReady(midi)
     if (err) throw Error(err)
     if (viActive()) throw Error(t('Unload VSTi first.', 'Zuerst VSTi entladen.'))
@@ -555,6 +589,7 @@ const usbStudio = (() => {
   }
 
   function selectedSlots(selection) {
+    requireLibrary()
     if (state.running) throw Error(t('Recording in progress.', 'Aufnahme läuft bereits.'))
     if (
       !Array.isArray(selection) ||
@@ -693,6 +728,7 @@ const usbStudio = (() => {
       check()
       const indexStart = performance.now()
       await index()
+      requireLibrary()
       metadata.indexMs = performance.now() - indexStart
       check()
       const info = await rpc('estimateInfo', { input: input || '', inputPair: pair ?? 0 })
@@ -971,6 +1007,7 @@ const usbStudio = (() => {
       await rpc('batchBegin')
       midi = await beginBatchMidi()
       await index()
+      requireLibrary()
       if (forecast) {
         const info = await rpc('estimateInfo', {
           input: routes.input || '',
@@ -993,6 +1030,7 @@ const usbStudio = (() => {
         if (batch.results.at(-1).status !== 'skipped') {
           clock?.refresh()
           await index()
+          requireLibrary()
         }
       }
       check()
@@ -1034,6 +1072,8 @@ const usbStudio = (() => {
     state,
     rpc,
     index,
+    pickFolder,
+    changeFolder,
     matchingKit,
     previewKit,
     planCapture,

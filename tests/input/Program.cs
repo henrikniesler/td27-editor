@@ -190,6 +190,7 @@ try
 
     Check(Masks(revision).All(mask => mask == 0) && Masks(other).All(mask => mask == 0));
     store.Save(revision, 0, 16, layers[3]);
+    LibraryTests.Run(snapshot, layers[3]);
     store.Save(key, 0, 16, layers[7]);
     Throws<InvalidDataException>(() => store.Save(key, 0, 16, layers[0][..^4]));
     Check(store.Read(key, 0, 16).SequenceEqual(layers[7]) && store.Read(revision, 0, 16).SequenceEqual(layers[3]));
@@ -331,13 +332,94 @@ try
     }
     Check(store.Read(donor, snare, 16).SequenceEqual(layers[6]) && store.Read(donor, snare, 32).SequenceEqual(layers[1]));
     Console.WriteLine("PASS | eight snare layers across four other kits, partial resume, source slot checks and independent edits");
+
+    const FileAttributes cloud = FileAttributes.ReparsePoint;
+    for (uint variant = 0; variant < 16; ++variant)
+        PreviewStore.ValidateAttributes(cloud, 0x9000001Au | (variant << 12));
+    PreviewStore.ValidateAttributes(cloud | FileAttributes.Offline | FileAttributes.Directory, 0x9000001A);
+    foreach (uint redirect in new uint[] { 0xA000000C, 0xA0000003, 0x9000001C, 0xFFFFFFFF })
+        Throws<InvalidDataException>(() => PreviewStore.ValidateAttributes(cloud, redirect));
+    PreviewStore.ValidateAttributes(cloud | (FileAttributes)0x040000, 0x9000101A); // Extended attributes.
+    foreach (var offline in new[] { FileAttributes.Offline, (FileAttributes)0x400000 })
+        Throws<CloudPreviewException>(() => PreviewStore.ValidateAttributes(cloud | offline, 0x9000101A));
+    Throws<ArgumentException>(() => new PreviewStore("relative"));
+    Console.WriteLine("PASS | local Cloud Files tags, online-only warnings and redirect rejection");
+
+    var oldDir = Directory.CreateTempSubdirectory("TD27-Local-");
+    var newDir = Directory.CreateTempSubdirectory("TD27-Portable-");
+    try
+    {
+        var old = new PreviewStore(oldDir.FullName);
+        var portable = new PreviewStore(newDir.FullName, allowHardLinks: false);
+        newDir.Delete();
+        Throws<DirectoryNotFoundException>(() => portable.Catalog());
+        Throws<DirectoryNotFoundException>(() => portable.Register(snapshot));
+        Throws<DirectoryNotFoundException>(() => portable.EnsureFolder());
+        Check(!Directory.Exists(portable.Folder));
+        portable.EnsureFolder(create: true);
+        Check(!portable.HardLinks && portable.Free > 0);
+
+        old.Register(snapshot);
+        old.Register(Kit(0, 2)); // Empty snapshot.
+        old.Register(Kit(99, 1));
+        old.Save(other, 23, 127, layers[7]);
+        var when = new DateTime(2024, 6, 8, 12, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(Path.Combine(oldDir.FullName, other, "kit.json"), when);
+        File.SetLastWriteTimeUtc(old.FileFor(other, 23, 127), when.AddMinutes(1));
+        old.Save(key, 0, 16, layers[0]);
+        old.Save(key, 0, 32, layers[1]);
+        old.Save(key, 0, 48, layers[2]);
+        File.WriteAllBytes(old.FileFor(key, 0, 64), corrupt);
+        File.WriteAllBytes(Path.Combine(oldDir.FullName, key, "personal.wav"), layers[3]);
+        File.WriteAllBytes(Path.Combine(oldDir.FullName, "personal.wav"), layers[3]);
+        portable.Register(snapshot);
+        portable.Save(key, 0, 16, layers[7]);
+        File.WriteAllBytes(portable.FileFor(key, 0, 32), corrupt);
+        var originalTime = File.GetLastWriteTimeUtc(portable.FileFor(key, 0, 16));
+        Check(portable.CopyMissingFrom(old) == 2);
+        Check(portable.CopyMissingFrom(old) == 0 && portable.CopyMissingFrom(portable) == 0);
+        Check(portable.Catalog().Length == 2 && !Directory.Exists(Path.Combine(newDir.FullName, revision)));
+        Check(!File.Exists(Path.Combine(newDir.FullName, "personal.wav")) &&
+              !File.Exists(Path.Combine(newDir.FullName, key, "personal.wav")));
+        Check(portable.Read(key, 0, 16).SequenceEqual(layers[7]) && old.Read(key, 0, 16).SequenceEqual(layers[0]));
+        Check(File.GetLastWriteTimeUtc(portable.FileFor(key, 0, 16)) == originalTime);
+        Check(File.ReadAllBytes(portable.FileFor(key, 0, 32)).SequenceEqual(corrupt));
+        Check(!File.Exists(portable.FileFor(key, 0, 64)));
+        Check(File.GetLastWriteTimeUtc(Path.Combine(newDir.FullName, other, "kit.json")) == when);
+        Check(File.GetLastWriteTimeUtc(portable.FileFor(other, 23, 127)) == when.AddMinutes(1));
+        using (File.Open(old.FileFor(key, 0, 48), FileMode.Open, FileAccess.Read, FileShare.None))
+            Check(portable.Read(key, 0, 48).SequenceEqual(layers[2]));
+
+        portable.Register(Kit(0, 2));
+        Check(portable.Reuse(revision, [new(key, 0, 4)])[0] == 4);
+        using (File.Open(portable.FileFor(key, 0, 48), FileMode.Open, FileAccess.Read, FileShare.None))
+            Check(portable.Read(revision, 0, 48).SequenceEqual(layers[2]));
+        old.Save(key, 0, 80, layers[4]);
+        using (File.Open(old.FileFor(key, 0, 80), FileMode.Open, FileAccess.Read, FileShare.None))
+            Throws<IOException>(() => portable.CopyMissingFrom(old));
+        Check(portable.CopyMissingFrom(old) == 1 && portable.Read(key, 0, 80).SequenceEqual(layers[4]));
+        Check(!newDir.EnumerateFiles("*.part", SearchOption.AllDirectories).Any());
+        Console.WriteLine("PASS | portable migration, preserved times, conflict safety, resume and independent copies");
+    }
+    finally
+    {
+        DeleteTestFolder(oldDir);
+        DeleteTestFolder(newDir);
+    }
 }
 finally
 {
+    DeleteTestFolder(temp);
+}
+
+static void DeleteTestFolder(DirectoryInfo temp)
+{
+    if (!Directory.Exists(temp.FullName)) return;
     foreach (var dir in temp.EnumerateDirectories())
     {
         foreach (var file in dir.EnumerateFiles()) file.Delete();
         dir.Delete();
     }
+    foreach (var file in temp.EnumerateFiles()) file.Delete();
     temp.Delete();
 }

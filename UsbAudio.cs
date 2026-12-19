@@ -8,7 +8,10 @@ internal sealed class UsbAudio : IDisposable
     [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
     readonly Action<object> reply;
     readonly bool test;
-    readonly PreviewStore store;
+    readonly IWin32Window owner;
+    readonly PreviewLibrary library;
+    PreviewStore store => library.Store;
+    int writes;
     readonly System.Windows.Forms.Timer poll = new() { Interval = 90 };
     AudioInput? input;
     MonitorOutput? output;
@@ -24,14 +27,17 @@ internal sealed class UsbAudio : IDisposable
     // Keep the window and power guards active between per-kit audio sessions,
     // including the initial MIDI checks and the return to the original kit.
     public bool Capturing => Recording || batch;
-    public bool Active => Capturing || output != null;
+    public bool ChangingFolder { get; private set; }
+    public bool Active => Capturing || ChangingFolder || output != null;
 
-    public UsbAudio(Action<object> reply, bool test)
+    public UsbAudio(Action<object> reply, bool test, IWin32Window owner)
     {
         this.reply = reply;
         this.test = test;
-        store = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "TD27-KitStudio", test ? "TestKitPreviews" : "KitPreviews", "v1"));
+        this.owner = owner;
+        var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TD27-KitStudio");
+        library = new(Path.Combine(local, test ? "TestKitPreviews" : "KitPreviews", "v1"),
+            test ? null : Path.Combine(local, "preview-folder.json"));
         poll.Tick += (_, _) => Meter();
     }
 
@@ -97,7 +103,7 @@ internal sealed class UsbAudio : IDisposable
             }
             else
             {
-                Directory.CreateDirectory(store.Folder);
+                store.EnsureFolder();
                 if (store.Free < data.GetProperty("seconds").GetInt32() * (long)source.Rate * 4 + 128L * 1024 * 1024)
                     throw new IOException("Disk full");
                 kitKey = store.Register(data.GetProperty("snapshot").GetString() ?? "");
@@ -118,10 +124,20 @@ internal sealed class UsbAudio : IDisposable
     public async void Command(JsonElement data, bool vst)
     {
         long request = 0;
+        bool de = false, writing = false, switching = false;
         try
         {
             request = data.GetProperty("request").GetInt64();
             var op = data.GetProperty("op").GetString();
+            de = data.TryGetProperty("lang", out var lang) && lang.ValueEquals("de");
+            if (ChangingFolder && op is not ("gain" or "off" or "list" or "wait"))
+                throw new InvalidOperationException(de ? "Ordnerwechsel läuft." : "Changing recording folder.");
+            if (op is "pickFolder" or "changeFolder")
+            {
+                if (Capturing || writes != 0) throw new InvalidOperationException(de ? "Aufnahme läuft." : "Recording in progress.");
+                ChangingFolder = switching = true;
+            }
+            if (op is "save" or "reuse") { writes++; writing = true; }
             object? result = null;
             int Zone() => data.GetProperty("zone").GetInt32();
             int Velocity() => data.GetProperty("velocity").GetInt32();
@@ -144,9 +160,38 @@ internal sealed class UsbAudio : IDisposable
                     result = new { rate, hardLinks = store.HardLinks, free = store.Free };
                     break;
                 }
+                case "pickFolder":
+                {
+                    bool useDefault = data.GetProperty("useDefault").GetBoolean();
+                    string? selected = null;
+                    if (!useDefault && !test)
+                    {
+                        // Leave the WebView message callback before opening a modal dialog.
+                        string initial = library.Folder;
+                        await Task.Yield();
+                        if (!await Task.Run(() => Directory.Exists(initial))) initial = "";
+                        if (disposed) return;
+                        using var dialog = new FolderBrowserDialog
+                        {
+                            Description = de ? "Ordner für Offline-Aufnahmen wählen" : "Choose the offline recording folder",
+                            UseDescriptionForTitle = true,
+                            InitialDirectory = initial,
+                            ShowNewFolderButton = true,
+                        };
+                        if (dialog.ShowDialog(owner) == DialogResult.OK) selected = dialog.SelectedPath;
+                    }
+                    result = library.Propose(selected, useDefault);
+                    break;
+                }
+                case "changeFolder":
+                {
+                    string token = data.GetProperty("token").GetString() ?? "";
+                    bool copy = data.GetProperty("copy").GetBoolean();
+                    result = await Task.Run(() => library.Change(token, copy));
+                    break;
+                }
                 case "index":
-                    var catalog = await Task.Run(store.Catalog);
-                    result = new { catalog, free = store.Free, folder = store.Folder };
+                    result = await Task.Run(() => library.Index(de));
                     break;
                 case "reuse":
                 {
@@ -169,7 +214,8 @@ internal sealed class UsbAudio : IDisposable
                     var key = data.GetProperty("key").GetString() ?? "";
                     var zone = Zone();
                     var v = Velocity();
-                    result = await Task.Run(() => store.Read(key, zone, v));
+                    var source = store;
+                    result = await Task.Run(() => source.Read(key, zone, v));
                     break;
                 case "batchBegin":
                     if (vst || Capturing) throw new InvalidOperationException("Audio busy");
@@ -224,7 +270,12 @@ internal sealed class UsbAudio : IDisposable
         }
         catch (Exception ex)
         {
-            if (!disposed) reply(new { type = "usbReply", request, error = ex.Message });
+            if (!disposed) reply(new { type = "usbReply", request, error = PreviewLibrary.Explain(ex, de) });
+        }
+        finally
+        {
+            if (switching) ChangingFolder = false;
+            if (writing) writes--;
         }
     }
 

@@ -73,7 +73,7 @@ function setup(mode = 'ok', slot = 99) {
     kitNearest: nearest,
   } = f.run(source + '\n;({usbStudio,kitTakePlan,kitNearest})')
   const masks = Array(24).fill(0)
-  return { f, original, messages, u, masks, plan, nearest, copied, shots }
+  return { f, original, messages, u, masks, plan, nearest, copied, shots, receive }
 }
 function previous(f, key = 'previous', masks = Array(24).fill(255)) {
   return { key, snapshot: f.run('kitSnapshot()'), slot: f.S.kit, masks }
@@ -375,7 +375,86 @@ async function crossKit() {
   check(() => {}, 0)
   console.log('PASS | cross-kit sound, MIDI, tempo and sample guards, source priority and partial velocities')
 }
+async function librarySwitch() {
+  const { f, u, receive } = setup()
+  const requests = []
+  f.context.chrome.webview.postMessage = (message) => requests.push(message)
+  f.context.atob = atob
+  const reply = (m, result) => receive({ data: { type: 'usbReply', request: m.request, result } })
+  const entry = previous(f, 'same-kit')
+  const folder = (name) => ({ folder: name, catalog: [structuredClone(entry)], free: 1e9 })
+  const initial = u.index()
+  reply(requests.shift(), folder('Laptop'))
+  await initial
+  const heard = []
+  const ctx = {
+    currentTime: 0,
+    decodeAudioData: async (bytes) => ({
+      id: new Uint8Array(bytes)[0],
+      duration: 1,
+      length: 1,
+      numberOfChannels: 2,
+    }),
+    createBufferSource: () => ({
+      start() {
+        heard.push(this.buffer.id)
+      },
+      stop() {},
+      connect: () => ({ connect() {} }),
+    }),
+    createGain: () => ({ gain: { setValueAtTime() {}, linearRampToValueAtTime() {} } }),
+  }
+  const hit = () => u.play(ctx, {}, { kit: u.matchingKit(), zone: 1, velocity: 80 })
+  const oldHit = hit()
+  const oldRead = requests.shift()
+  const slowScan = u.index()
+  const outdated = requests.shift()
+  const pick = u.pickFolder(false)
+  const picker = requests.shift()
+  assert.equal(picker.op, 'pickFolder')
+  reply(picker, { folder: 'Shared', token: 'native' })
+  const changed = u.changeFolder((await pick).token, true)
+  const change = requests.shift()
+  assert.equal(change.op, 'changeFolder')
+  assert.equal(change.token, 'native')
+  assert.equal(change.copy, true)
+  assert.equal(change.folder, undefined)
+  reply(change, { ...folder('Shared'), copied: 8 })
+  assert.equal((await changed).copied, 8)
+  reply(outdated, folder('Laptop'))
+  await slowScan
+  assert.equal(u.state.folder, 'Shared')
+  const newHit = hit()
+  reply(oldRead, 'AQ==')
+  await oldHit
+  reply(requests.shift(), 'Ag==')
+  await newHit
+  await hit()
+  assert.deepEqual(heard, [2, 2])
+  const refresh = u.index()
+  reply(requests.shift(), folder('Shared'))
+  await refresh
+  const synced = hit()
+  reply(requests.shift(), 'Aw==')
+  await synced
+  assert.deepEqual(heard, [2, 2, 3])
+  const lost = u.index()
+  reply(requests.shift(), { catalog: [], free: 0, folder: 'Shared', folderError: 'Offline drive' })
+  await lost
+  await assert.rejects(u.estimateBatch({}, [1]), /Offline drive/)
+  await assert.rejects(u.recordBatch({}, [1]), /Offline drive/)
+  await assert.rejects(
+    u.record({}, u.planCapture(), () => {}),
+    /Offline drive/,
+  )
+  assert.equal(requests.length, 0)
+  assert.equal(f.events.length, 0)
+  console.log(
+    'PASS | library switch ignores stale reads and scans, refresh reloads WAVs and offline drives block capture',
+  )
+}
 async function run() {
+  await librarySwitch()
   await crossKit()
   await selective()
   await revisions()

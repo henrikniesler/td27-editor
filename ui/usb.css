@@ -155,9 +155,60 @@
   margin-top: 14px;
   overflow-wrap: anywhere;
 }
+.usbFolder + section {
+  margin-top: 12px;
+}
+.usbFolder h3,
+.usbFolderActions,
+.usbFolder label.usbCopy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.usbFolder h3 .ico {
+  color: var(--hot);
+}
+.usbFolderActions button {
+  font-size: 13px;
+  padding: 5px 9px;
+}
+.usbFolder label.usbCopy {
+  align-items: start;
+  margin-top: 14px;
+  cursor: pointer;
+  color: var(--text);
+}
+#usbCopyMissing {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
 .usbPath {
   user-select: text;
   font-family: Consolas, monospace;
+  color: var(--text);
+  white-space: pre-wrap;
+  background: var(--field);
+  padding: 8px 10px;
+  max-height: 76px;
+  overflow: auto;
+  border-radius: 5px;
+  margin-top: 8px;
+}
+.usbSync,
+#usbFolderError {
+  margin-top: 9px;
+  color: #b4c1ce;
+  font-size: 13px;
+  line-height: 1.45;
+}
+#usbFolderError {
+  color: #ff9979;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 #usbMessage:not(:empty) {
   color: #82e7b5;

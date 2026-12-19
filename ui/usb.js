@@ -13,7 +13,7 @@ const openUsbAudio = (() => {
     danger = false,
     scope = 'auto',
     sessionInfo = ''
-  let scanning
+  let scanning, folderChoice
   const scan = () =>
     (scanning ??= index().finally(() => {
       scanning = null
@@ -35,6 +35,13 @@ const openUsbAudio = (() => {
     seconds < 520 ? Math.ceil(seconds * 0.192) + ' MB' : ((seconds * 192000) / 1e9).toFixed(2) + ' GB'
   const ready = () => S.live && link.verified && S.kit === liveKit && !viActive() && !link.busy
   const lock = () => state.running || busy
+  const folderBlock = () =>
+    state.folderError
+      ? t(
+          'Recording folder unavailable. Choose a folder in Offline library.',
+          'Aufnahmeordner nicht verfügbar. Ordner in der Offline-Bibliothek wählen.',
+        )
+      : ''
   const enabled = (condition) => (condition ? '' : 'disabled')
   const button = (key, name, cls = '', allow = true) =>
     `<button type="button" class="${cls}" data-usb="${key}" ${enabled(allow)}>${name}</button>`
@@ -222,7 +229,8 @@ const openUsbAudio = (() => {
   function capturePage() {
     if (state.running)
       return `<section>${meter()}${state.online ? gainControl() : ''}<div id="usbProgress">${progress()}</div></section>`
-    const block = captureMidiReady() || (viActive() ? t('Unload VSTi.', 'VSTi entladen.') : '')
+    const block =
+      folderBlock() || captureMidiReady() || (viActive() ? t('Unload VSTi.', 'VSTi entladen.') : '')
     const plan = planFor(),
       unavailable = plan.zones.filter((z) => z.reason)
     const single = ['one', 'redo'].includes(scope)
@@ -312,6 +320,7 @@ const openUsbAudio = (() => {
     return ranges.join(', ')
   }
   const estimateBlock = () =>
+    folderBlock() ||
     batchMidiReady() ||
     (viActive() ? t('Unload VSTi.', 'VSTi entladen.') : '') ||
     (!state.indexReady ? t('Refresh the library.', 'Bibliothek aktualisieren.') : '')
@@ -646,7 +655,111 @@ const openUsbAudio = (() => {
       paint()
     }
   }
+  function folderPanel() {
+    const path = state.folder || (scanning ? t('Reading folder…', 'Ordner wird gelesen…') : '—')
+    return `<aside class="usbFolder">
+      <div class="usbStats"><h3>${ico('folder', 17)}${t('Recording folder', 'Aufnahmeordner')}</h3>
+        ${
+          folderChoice
+            ? ''
+            : `<div class="usbFolderActions">
+          ${button('chooseFolder', t('Choose folder…', 'Ordner wählen…'), '', !lock())}
+          ${button('defaultFolder', t('Use default', 'Standard verwenden'), 'plain', !lock() && !state.isDefault)}
+        </div>`
+        }</div>
+      <div class="usbPath" id="usbCurrentFolder" tabindex="0">${esc(path)}</div>
+      ${state.folderError ? `<div id="usbFolderError" role="alert">${esc(state.folderError)}</div>` : ''}
+      <div class="usbSync"><b>OneDrive</b> · ${t(
+        'Select the same synced folder on both PCs and choose “Always keep on this device”. Record on one PC at a time. Wait for sync, then refresh the library at the top right.',
+        'Auf beiden PCs denselben synchronisierten Ordner wählen und „Immer auf diesem Gerät behalten“ aktivieren. Immer nur auf einem PC aufnehmen. Synchronisierung abwarten, dann oben rechts die Bibliothek aktualisieren.',
+      )}</div>
+    </aside>`
+  }
+  function confirmFolder() {
+    const canCopy = state.indexReady && !state.folderError && recordedKits().length > 0
+    return `<section class="usbFolder">
+      <h3>${t('New recording folder', 'Neuer Aufnahmeordner')}</h3>
+      <div class="usbPath" id="usbFolderTarget" tabindex="0">${esc(folderChoice.folder)}</div>
+      <p>${t(
+        'The editor will load recordings from this folder and save new takes here. The original folder stays intact.',
+        'Der Editor lädt die Aufnahmen aus diesem Ordner und speichert neue Aufnahmen dort. Der bisherige Ordner bleibt erhalten.',
+      )}</p>
+      ${
+        canCopy
+          ? `<label class="usbCopy"><input type="checkbox" id="usbCopyMissing" ${folderChoice.copy ? 'checked' : ''} ${enabled(!lock())}>
+        ${t('Copy missing recordings from the current folder. Keep existing files.', 'Fehlende Aufnahmen aus dem bisherigen Ordner kopieren. Vorhandene Dateien bleiben erhalten.')}</label>`
+          : ''
+      }
+      <div class="usbActions">
+        ${button('useFolder', t('Use folder', 'Ordner verwenden'), 'primary', !lock())}
+        ${button('cancelFolder', t('Cancel', 'Abbrechen'), '', !lock())}
+      </div>
+    </section>`
+  }
   function libraryPage() {
+    return folderPanel() + (folderChoice ? confirmFolder() : state.folderError ? '' : libraryPlayer())
+  }
+  async function chooseFolder(useDefault) {
+    busy = true
+    stop()
+    paint()
+    try {
+      // An earlier startup scan must settle before a new catalog can be installed.
+      if (scanning) await scanning.catch(() => {})
+      const target = await usbStudio.pickFolder(useDefault)
+      if (!target) return
+      if (target.same) {
+        estimate = null
+        await scan()
+        if (!state.folderError)
+          notify(
+            t(
+              'Folder already selected. Library refreshed.',
+              'Ordner bereits aktiv. Bibliothek aktualisiert.',
+            ),
+          )
+      } else folderChoice = { ...target, copy: false }
+    } finally {
+      busy = false
+      paint()
+      if (folderChoice) panel.querySelector('#usbCopyMissing, [data-usb=useFolder]')?.focus()
+    }
+  }
+  async function useFolder() {
+    if (!folderChoice) return
+    busy = true
+    estimate = null
+    selectedKey = ''
+    stop()
+    const { token, copy } = folderChoice
+    notify(
+      copy
+        ? t('Copying missing recordings…', 'Fehlende Aufnahmen werden kopiert…')
+        : t('Opening folder…', 'Ordner wird geöffnet…'),
+    )
+    paint()
+    try {
+      const { copied } = await usbStudio.changeFolder(token, copy)
+      if (!state.folderError)
+        notify(
+          t('Recording folder changed', 'Aufnahmeordner geändert') +
+            (copy
+              ? ' · ' +
+                copied +
+                (copied === 1
+                  ? t(' WAV file copied', ' WAV-Datei kopiert')
+                  : t(' WAV files copied', ' WAV-Dateien kopiert'))
+              : ''),
+        )
+      else notify()
+    } finally {
+      busy = false
+      folderChoice = null
+      paint()
+      renderStatus()
+    }
+  }
+  function libraryPlayer() {
     const kit = selectedKit()
     if (!kit)
       return `<section><h3>${t('No kit recordings yet', 'Noch keine Kit-Aufnahmen')}</h3>
@@ -658,23 +771,22 @@ const openUsbAudio = (() => {
     const zones = kit.masks.filter(Boolean).length,
       total = kit.masks.reduce((n, _, z) => n + slots(kit, z), 0)
     return `<section>
-      <div class="usbStats"><b>${zones} ${t('zones', 'Zonen')} · ${total} WAV</b>
+      <div class="usbStats"><b>${zones} ${zones === 1 ? t('zone', 'Zone') : t('zones', 'Zonen')} · ${total} WAV</b>
         ${button('load', t('Open kit offline', 'Kit offline öffnen'), '', !S.live && !lock())}</div>
-      <div class="usbFind"><select id="usbKit" aria-label="Kit">
+      <div class="usbFind"><select id="usbKit" aria-label="Kit" ${enabled(!lock())}>
         ${recordedKits()
           .map((k) => opt(k.key, label(k), kit.key === k.key))
           .join('')}</select>
-        <select id="usbZone" aria-label="Zone">
+        <select id="usbZone" aria-label="Zone" ${enabled(!lock())}>
         ${kit.masks.map((mask, z) => (mask ? opt(z, zoneLabel(z) + ' · ' + slots(kit, z) + '/8', z === zone) : '')).join('')}</select>
       </div>
       <div class="usbStats"><b>${t('Play a velocity', 'Anschlagstärke vorhören')}</b>
-        ${button('hush', t('Stop', 'Stopp'), 'plain')}</div>
-      <div id="usbLayers">${kitVelocities.map((v, i) => button('v' + v, v, '', kit.masks[zone] & (1 << i))).join('')}</div>
+        ${button('hush', t('Stop', 'Stopp'), 'plain', !lock())}</div>
+      <div id="usbLayers">${kitVelocities.map((v, i) => button('v' + v, v, '', !lock() && kit.masks[zone] & (1 << i))).join('')}</div>
       <p>${t(
         'Preview here through the Windows default output. Disconnect MIDI to open a kit offline. Pads use the closest take for matching settings. Only changed zones fall back to the normal preview until you update the recordings.',
         'Vorschau über den Windows-Standardausgang. Zum Offline-Öffnen MIDI trennen. Bei passenden Einstellungen spielt jedes Pad die nächste Aufnahme. Nur geänderte Zonen wechseln bis zur Aktualisierung zur normalen Vorschau.',
       )}</p>
-      <div class="usbPath">${esc(state.folder)}</div>
     </section>`
   }
   function loadOffline() {
@@ -716,18 +828,18 @@ const openUsbAudio = (() => {
     }
     panel.innerHTML = `<div class="dhead"><h2 id="usbTitle">${ico('wave')} USB Audio</h2>
       <div class="seg">${Object.entries(tabs)
-        .map(([k, title]) => button(k, title, tab === k ? 'active' : '', !lock()))
+        .map(([k, title]) => button(k, title, tab === k ? 'active' : '', !lock() && !folderChoice))
         .join('')}</div>
-      <div>${button('refresh', ico('reload'), 'square', !lock() && !state.online)}
+      <div>${button('refresh', ico('reload'), 'square', !lock() && !folderChoice && (!state.online || tab === 'library'))}
       ${button('close', ico('close'), 'square', !lock())}</div></div>
       <div class="usbBody">${{ monitor: monitorPage, capture: capturePage, batch: batchPage, library: libraryPage }[tab]()}
         <div role="status" id="usbMessage"></div>
       </div>`
     if ($('#usbBatchList')) showBatchList()
-    panel.querySelector('[data-usb=refresh]').title = t(
-      'Refresh devices & library',
-      'Geräte und Bibliothek aktualisieren',
-    )
+    panel.querySelector('[data-usb=refresh]').title =
+      tab === 'library'
+        ? t('Refresh library', 'Bibliothek aktualisieren')
+        : t('Refresh devices & library', 'Geräte und Bibliothek aktualisieren')
     panel.querySelector('[data-usb=close]').title = t('Close', 'Schließen')
     notify(message, danger)
   }
@@ -773,8 +885,18 @@ const openUsbAudio = (() => {
     if (lock()) return
     if (key === 'close') {
       stop()
+      folderChoice = null
       return panel.close()
     }
+    if (key === 'cancelFolder') {
+      folderChoice = null
+      notify()
+      paint()
+      panel.querySelector('[data-usb=chooseFolder]')?.focus()
+      return
+    }
+    if (key === 'useFolder') return useFolder()
+    if (folderChoice) return
     if (key === 'load') return loadOffline()
     if (key === 'hush') return stop()
     if (/^v\d+$/.test(key)) {
@@ -783,6 +905,7 @@ const openUsbAudio = (() => {
     }
     if (key === 'hit') return audition()
     notify()
+    if (key === 'chooseFolder' || key === 'defaultFolder') return chooseFolder(key === 'defaultFolder')
     if (['refresh', 'batchNames', 'start', 'toggle'].includes(key)) estimate = null
     if (['monitor', 'capture', 'batch', 'library'].includes(key)) {
       tab = key
@@ -813,9 +936,13 @@ const openUsbAudio = (() => {
     if (key === 'batchStart') return runBatch()
     if (key === 'refresh') {
       busy = true
+      stop()
       paint()
       try {
-        await Promise.all([devicesList(), scan()])
+        if (tab === 'library') {
+          await scan()
+          if (!state.folderError) notify(t('Library refreshed.', 'Bibliothek aktualisiert.'))
+        } else await Promise.all([devicesList(), scan()])
       } finally {
         busy = false
         paint()
@@ -846,7 +973,7 @@ const openUsbAudio = (() => {
     }
     if (key === 'start') {
       const plan = planFor()
-      if (displayedSnapshot !== plan.snapshot || captureMidiReady()) {
+      if (displayedSnapshot !== plan.snapshot || folderBlock() || captureMidiReady()) {
         paint()
         return notify(
           t('Check the current kit and recording queue.', 'Aktuelles Kit und Aufnahmeplan prüfen.'),
@@ -915,7 +1042,10 @@ const openUsbAudio = (() => {
   }
   panel.addEventListener('cancel', (e) => {
     if (lock()) e.preventDefault()
-    else stop()
+    else if (folderChoice) {
+      e.preventDefault()
+      action('cancelFolder')
+    } else stop()
   })
   panel.addEventListener('click', (e) => {
     const target = e.target.closest('[data-usb]')
@@ -923,6 +1053,10 @@ const openUsbAudio = (() => {
   })
   panel.addEventListener('change', ({ target: el }) => {
     if (lock()) return
+    if (el.id === 'usbCopyMissing' && folderChoice) {
+      folderChoice.copy = el.checked
+      return
+    }
     if (el.matches('#usbBatchList input[data-slot]')) {
       const i = +el.dataset.slot
       if (el.checked) chosen.add(i)
@@ -966,13 +1100,17 @@ const openUsbAudio = (() => {
         renderStatus()
         paint()
       })
-      .catch((e) => notify(e.message, true))
+      .catch((e) => {
+        paint()
+        notify(e.message, true)
+      })
   }
   return async () => {
     tab = 'monitor'
     scope = 'auto'
     batchQuery = ''
     estimate = null
+    folderChoice = null
     zone = S.z
     selectedKey = usbStudio.matchingKit()?.key || ''
     notify()
@@ -982,6 +1120,7 @@ const openUsbAudio = (() => {
       await Promise.all([devicesList(), state.indexReady ? null : scan()])
       paint()
     } catch (e) {
+      paint()
       notify(e.message, true)
     }
   }
