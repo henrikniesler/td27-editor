@@ -8,9 +8,10 @@ function kitNearest(mask, v) {
   })
   return nearest
 }
-function kitSnapshot() {
-  if (!K().all.every((a) => db[a])) return ''
-  return JSON.stringify(archive(subset(db, K().all), S.kit, 'module'))
+function kitSnapshot(data = db, slot = S.kit) {
+  const addresses = kits[slot].all
+  if (!addresses.every((a) => data[a])) return ''
+  return JSON.stringify(archive(subset(data, addresses), slot, 'module'))
 }
 // Catalog snapshots are immutable. Parse and validate each one only once,
 // even when dragging a control causes many comparisons against the library.
@@ -134,19 +135,19 @@ function zoneDifferences(source, current, k) {
 
 // Prefer the exact recording, then this slot's history, then other kits.
 // Only the current slot can serve as the baseline for "changes only".
-function resolveKitTakes(catalog, snapshot) {
+function resolveKitTakes(catalog, snapshot, data = db, slot = S.kit) {
   const exact = catalog.find((item) => item.snapshot === snapshot)
   const masks = exact ? exact.masks.slice() : Array(24).fill(0)
   const sources = [],
     origins = count(24, () => Array(8))
   let baseline, reasons
   if (snapshot && catalog.length) {
-    const k = K(),
-      zones = captureKitZones()
-    const local = catalog.filter((item) => item.slot === S.kit)
-    const others = catalog.filter((item) => item.slot !== S.kit)
+    const k = kits[slot],
+      zones = captureKitZones(data, k)
+    const local = catalog.filter((item) => item.slot === slot)
+    const others = catalog.filter((item) => item.slot !== slot)
     for (const candidate of [...local, ...others]) {
-      const foreign = candidate.slot !== S.kit
+      const foreign = candidate.slot !== slot
       if (candidate === exact || !candidate.masks.some(Boolean)) continue
       if (baseline || foreign) {
         if (zones.every(({ zone, reason }) => reason || masks[zone] === 255)) break
@@ -154,7 +155,7 @@ function resolveKitTakes(catalog, snapshot) {
       }
       const source = recordedVersion(candidate)
       if (!source) continue
-      const differences = zoneDifferences(source, db, k)
+      const differences = zoneDifferences(source, data, k)
       if (!foreign && !baseline) {
         baseline = candidate
         reasons = differences
@@ -178,23 +179,27 @@ function resolveKitTakes(catalog, snapshot) {
   return { snapshot, key: exact?.key, masks, sources, origins, baseline, reasons }
 }
 
-function kitTakePlan(masks, only = -1, replace = false, changes) {
-  const snapshot = kitSnapshot(),
+function takeWindow(data, k, zone) {
+  const groups = [0, 1]
+    .filter((l) => !l || data[k.common[zone]][7] === 1)
+    .map((l) => groupOf(data[k.inst[l][zone]]))
+    .join(' ')
+  return /RIDE|CRASH|CHINA|SPLASH|CYMBAL|GONG|SOUND FX|USER SAMPLE/.test(groups) ? 7800 : 3700
+}
+
+function kitTakePlan(masks, only = -1, replace = false, changes, data = db, slot = S.kit) {
+  const snapshot = kitSnapshot(data, slot),
     takes = []
   let seconds = 0
   if (!snapshot) return { snapshot, takes, seconds, zones: [] }
-  const zones = captureKitZones()
-  const k = K()
+  const k = kits[slot]
+  const zones = captureKitZones(data, k)
   for (const { zone, reason } of zones) {
     if (reason || (only >= 0 && zone !== only) || (changes && !changes[zone])) continue
-    const groups = [0, 1]
-      .filter((l) => !l || db[k.common[zone]][7] === 1)
-      .map((l) => groupOf(db[k.inst[l][zone]]))
-      .join(' ')
-    const ms = /RIDE|CRASH|CHINA|SPLASH|CYMBAL|GONG|SOUND FX|USER SAMPLE/.test(groups) ? 7800 : 3700
+    const ms = takeWindow(data, k, zone)
     for (let bit = kitVelocities.length - 1; bit >= 0; --bit) {
       const velocity = kitVelocities[bit]
-      if ((!replace && masks?.[zone] & (1 << bit)) || !captureZoneAudible(db, k, zone, velocity)) continue
+      if ((!replace && masks?.[zone] & (1 << bit)) || !captureZoneAudible(data, k, zone, velocity)) continue
       takes.push({ zone, velocity, bit, ms })
       seconds += ms / 1000 + 0.3
     }
@@ -213,6 +218,7 @@ const usbStudio = (() => {
   const state = {
     online: false,
     running: false,
+    estimating: false,
     stopping: false,
     total: 0,
     done: 0,
@@ -545,9 +551,7 @@ const usbStudio = (() => {
     if (failure) throw failure
   }
 
-  // Plan only after reading the selected module kit. Each completed kit
-  // immediately becomes a source of takes for every remaining selection.
-  async function recordBatch(settings, selection, update = () => {}) {
+  function selectedSlots(selection) {
     if (state.running) throw Error(t('Recording in progress.', 'Aufnahme läuft bereits.'))
     if (
       !Array.isArray(selection) ||
@@ -559,8 +563,223 @@ const usbStudio = (() => {
     const reason = batchMidiReady()
     if (reason) throw Error(reason)
     if (viActive()) throw Error(t('Unload VSTi first.', 'Zuerst VSTi entladen.'))
-    const slots = [...new Set(selection)],
+    return [...new Set(selection)]
+  }
+
+  // Simulate the real queue using a private catalog. Each successful virtual
+  // take may be inherited later, but never appears in the offline library.
+  const forecasts = new WeakMap()
+  const reserve = 128 * 1024 * 1024
+  const wavBytes = (ms, rate) => 44 + 4 * Math.ceil((ms * rate) / 1000)
+  function estimateValid(estimate, routes, selection) {
+    const saved = forecasts.get(estimate)
+    return (
+      !!saved &&
+      saved.guard === guard &&
+      saved.device === link.dev &&
+      saved.channel === link.ch &&
+      saved.input === routes.input &&
+      saved.pair === routes.inputPair &&
+      saved.db === db &&
+      saved.catalog === state.catalog &&
+      saved.current === kitSnapshot() &&
+      S.live &&
+      link.opened &&
+      link.verified &&
+      link.revision === 2 &&
+      S.kit === liveKit &&
+      eq(saved.ports, link.capturePorts || []) &&
+      eq(estimate.slots, selection)
+    )
+  }
+  function simulateKit(catalog, data, slot, previous, readMs, info, metadata) {
+    const k = kits[slot]
+    const snapshot = kitSnapshot(data, slot)
+    const match = resolveKitTakes(catalog, snapshot, data, slot)
+    const plan = kitTakePlan(match.masks, -1, false, undefined, data, slot)
+    const planned = Array(24).fill(0)
+    metadata.plans.push({ snapshot, planned })
+    const existing = catalog.find((item) => item.snapshot === snapshot)
+    const masks = match.masks.slice()
+    const sizes = count(24, (z) => existing?.sizes?.[z]?.slice() || Array(8).fill(0))
+    let copyBytes = 0,
+      reused = 0,
+      bytes = 0
+    // Size of a linked WAV on disk is already accounted for at its source.
+    for (const source of match.sources) {
+      const donor = catalog.find((item) => item.key === source.key)
+      const z = source.zone
+      for (let bit = 0; bit < 8; bit++) {
+        if (!(source.mask & (1 << bit))) continue
+        const n = donor.sizes?.[z]?.[bit] || wavBytes(takeWindow(data, k, z), info.rate)
+        sizes[z][bit] = n
+        copyBytes += n
+        reused++
+      }
+    }
+    const takes = plan.takes.length
+    const work = takes || reused
+    // All keys and block values in kit.json are numeric or ASCII.
+    const overhead = (work && !existing ? snapshot.length : 0) + (info.hardLinks ? 0 : copyBytes)
+    for (const { zone, bit, ms } of plan.takes) {
+      masks[zone] |= 1 << bit
+      planned[zone] |= 1 << bit
+      sizes[zone][bit] = wavBytes(ms, info.rate)
+      bytes += sizes[zone][bit]
+    }
+    if (work) {
+      if (existing) catalog.splice(catalog.indexOf(existing), 1)
+      catalog.unshift({ slot, key: 'planned-' + slot, snapshot, masks, sizes })
+    }
+    // Count the selection read and the recording preflight separately.
+    // Each strike verifies part of the kit. Use measured read times on slow
+    // links, with the same minimum allowance as the live capture scheduler.
+    const switchMs = previous === slot ? 0 : 150
+    const hitMs = Math.max(300, (readMs * 20) / k.all.length)
+    const ms =
+      switchMs +
+      readMs * (work ? 2 : 1) +
+      (work ? metadata.indexMs : 0) +
+      (takes ? 350 : 0) +
+      plan.takes.reduce((sum, t) => sum + t.ms + hitMs, 0)
+    return {
+      slot,
+      title: textAt(data[k.c]),
+      sounds: new Set(plan.takes.map((t) => t.zone)).size,
+      takes,
+      reused,
+      unavailable: plan.zones.filter((z) => z.reason).length,
+      seconds: ms / 1000,
+      bytes: bytes + overhead,
+      copyBytes,
+      // Mirror the recorder's check at the start of each individual session.
+      required: overhead + (takes ? Math.max(bytes, plan.seconds * info.rate * 4) : 0),
+    }
+  }
+
+  async function estimateBatch(routes, selection, progress = () => {}) {
+    const slots = selectedSlots(selection)
+    const input = routes.input,
+      pair = routes.inputPair
+    const metadata = {
+      guard,
+      device: link.dev,
+      channel: link.ch,
+      ports: (link.capturePorts || []).slice(),
+      db,
+      current: kitSnapshot(),
+      input,
+      pair,
+      plans: [],
+    }
+    const cancelled = Symbol()
+    let midi, result
+    Object.assign(state, { running: true, estimating: true, stopping: false, fault: '' })
+    try {
+      // Hold the normal close/sleep and MIDI guards. Read each slot at its
+      // address, without calling select(), opening a recorder or sending notes.
+      progress(0, slots.length, slots[0])
+      await rpc('batchBegin')
+      midi = await beginBatchMidi()
+      S.busy = t('Estimating batch', 'Aufwand berechnen')
+      const check = () => {
+        if (state.stopping) throw cancelled
+        if (state.fault) throw Error(state.fault)
+        midi.check()
+      }
+      check()
+      const indexStart = performance.now()
+      await index()
+      metadata.indexMs = performance.now() - indexStart
+      check()
+      const info = await rpc('estimateInfo', { input: input || '', inputPair: pair ?? 0 })
+      const known = Number.isInteger(info.rate) && info.rate >= 8000 && info.rate <= 384000
+      const catalog = state.catalog.slice()
+      metadata.catalog = state.catalog
+      result = {
+        slots,
+        rows: [],
+        sounds: 0,
+        takes: 0,
+        reused: 0,
+        seconds: 0,
+        bytes: 0,
+        copyBytes: 0,
+        required: 0,
+        rate: known ? info.rate : 48000,
+        assumedRate: !known,
+        free: info.free,
+        hardLinks: !!info.hardLinks,
+      }
+      let previous = midi.original,
+        totalRead = 0
+      for (const [i, slot] of slots.entries()) {
+        check()
+        const k = kits[slot]
+        const start = performance.now()
+        const data = await link.fetch(k.all, check)
+        check()
+        if (!k.all.every((a) => full(a, data[a]))) throw Error(t('Incomplete kit', 'Kit unvollständig'))
+        const readMs = Math.max(7 * (k.all.length - 1), performance.now() - start)
+        const row = simulateKit(catalog, data, slot, previous, readMs, result, metadata)
+        result.required = Math.max(result.required, result.bytes + row.required)
+        for (const field of ['sounds', 'takes', 'reused', 'bytes', 'copyBytes']) result[field] += row[field]
+        result.rows.push(row)
+        totalRead += readMs
+        previous = slot
+        progress(i + 1, slots.length, slots[i + 1] ?? slot)
+      }
+      check()
+      if (result.takes || result.reused) {
+        // Include the initial disk scan and the final return. Round cumulative
+        // times so the displayed rows add up even for long selections.
+        result.rows[0].seconds += metadata.indexMs / 1000
+        if (previous !== midi.original) result.rows.at(-1).seconds += 0.15 + totalRead / slots.length / 1000
+        let elapsed = 0
+        for (const row of result.rows) {
+          elapsed += row.seconds
+          row.seconds = Math.ceil(elapsed) - result.seconds
+          result.seconds += row.seconds
+        }
+        result.required += reserve
+      } else {
+        result.seconds = 0
+        for (const row of result.rows) row.seconds = 0
+      }
+      result.insufficient = result.free < result.required
+    } catch (e) {
+      if (e !== cancelled) throw e
+      return null
+    } finally {
+      try {
+        if (midi && !(await midi.restore()) && !state.stopping)
+          throw Error(t('Kit or connection changed.', 'Kit oder Verbindung geändert.'))
+      } finally {
+        try {
+          await rpc('batchEnd')
+        } finally {
+          state.estimating = false
+          state.running = false
+          renderStatus()
+        }
+      }
+    }
+    if (state.stopping) return null
+    forecasts.set(result, metadata)
+    return result
+  }
+
+  // Plan only after reading the selected module kit. Each completed kit
+  // immediately becomes a source of takes for every remaining selection.
+  async function recordBatch(settings, selection, update = () => {}, estimate) {
+    const slots = selectedSlots(selection),
       routes = { ...settings }
+    const stale = t(
+      'The selection, kit or library changed. Calculate again.',
+      'Auswahl, Kit oder Bibliothek geändert. Bitte erneut berechnen.',
+    )
+    if (estimate && (!estimateValid(estimate, routes, slots) || estimate.insufficient)) throw Error(stale)
+    const forecast = forecasts.get(estimate)
     const batch = {
       slots,
       index: 0,
@@ -627,6 +846,14 @@ const usbStudio = (() => {
         const plan = planCapture('all')
         if (!plan.snapshot || slot !== S.kit)
           throw Error(t('Kit read failed.', 'Kit konnte nicht gelesen werden.'))
+        // Never start additional hits based on a stale preflight.
+        const approved = forecast?.plans[batch.index]
+        if (
+          approved &&
+          (approved.snapshot !== plan.snapshot ||
+            plan.takes.some(({ zone, bit }) => !(approved.planned[zone] & (1 << bit))))
+        )
+          throw Error(stale)
         row.unavailable = plan.zones.filter((z) => z.reason).length
         if (!plan.takes.length && !plan.reuseOnly) {
           row.status = 'skipped'
@@ -656,6 +883,18 @@ const usbStudio = (() => {
       await rpc('batchBegin')
       midi = await beginBatchMidi()
       await index()
+      if (forecast) {
+        const info = await rpc('estimateInfo', {
+          input: routes.input || '',
+          inputPair: routes.inputPair ?? 0,
+        })
+        if (
+          info.free < estimate.required ||
+          (info.rate || 48000) !== estimate.rate ||
+          !!info.hardLinks !== estimate.hardLinks
+        )
+          throw Error(stale)
+      }
       for (const [i, slot] of slots.entries()) {
         check()
         if (state.stopping) break
@@ -710,6 +949,8 @@ const usbStudio = (() => {
     play,
     record,
     batchNames,
+    estimateBatch,
+    estimateValid,
     recordBatch,
   }
 })()

@@ -7,6 +7,7 @@ const path = require('node:path')
 const source = fs.readFileSync(path.join(__dirname, '../ui/kit-previews.js'), 'utf8')
 const velocities = [16, 32, 48, 64, 80, 96, 112, 127]
 const original = 37
+const routes = { input: 'test', inputPair: 0 }
 
 function studio(opts = {}) {
   const f = fixture({ slot: original })
@@ -20,6 +21,7 @@ function studio(opts = {}) {
     session,
     armed,
     receive,
+    scanning,
     insideBatch = false
   const sendNote = f.link.send
 
@@ -51,11 +53,20 @@ function studio(opts = {}) {
   f.link.request = async (addr, n) => {
     assert(f.link.busy && !f.link.arm)
     if (addr === 0) return [slot]
-    assert(f.kits[slot].all.includes(addr))
+    // Estimation may query other slots by address. Actual recording must
+    // still read the physically selected slot.
+    const sourceSlot = scanning ? scanning.slots.get(addr) : slot
+    assert(f.kits[sourceSlot]?.all.includes(addr))
     assert.equal(f.lookup(addr).len, n)
-    return device(slot)[addr].slice()
+    if (scanning) {
+      assert(insideBatch && f.S.kit === original)
+      scanning.unread.delete(addr)
+      if (opts.failReadAt === sourceSlot && addr === f.kits[sourceSlot].m) throw Error('Read failed')
+    }
+    return device(sourceSlot)[addr].slice()
   }
   f.link.send = (bytes) => {
+    assert(!scanning, 'estimate must not send Program Change, notes or parameter writes')
     assert(f.link.busy && !f.link.arm && insideBatch)
     if ((bytes[0] & 240) === 192) {
       assert(!session && !armed)
@@ -79,7 +90,11 @@ function studio(opts = {}) {
     switch (m.op) {
       case 'index':
         // A fresh object graph represents exactly what made it to disk.
-        return { catalog: structuredClone([...disk.values()].reverse()), free: 1e11 }
+        return { catalog: structuredClone([...disk.values()].reverse()), free: opts.free ?? 1e11 }
+      case 'estimateInfo':
+        assert.equal(m.input, 'test')
+        assert.equal(m.inputPair, 0)
+        return { rate: opts.rate ?? 48000, hardLinks: opts.hardLinks ?? true, free: opts.free ?? 1e11 }
       case 'batchBegin':
         assert(!insideBatch)
         insideBatch = true
@@ -158,9 +173,50 @@ function studio(opts = {}) {
     },
   })
   const u = f.run(source + '\n;usbStudio')
-  async function run(slots, update = () => {}) {
+  async function estimate(slots, update = () => {}) {
+    const before = f.run('kitSnapshot()'),
+      stored = structuredClone(disk),
+      start = calls.length
+    const addresses = new Map(slots.flatMap((i) => f.kits[i].all.map((addr) => [addr, i])))
+    scanning = { slots: addresses, unread: new Set(addresses.keys()) }
     try {
-      await u.recordBatch({ input: 'test', inputPair: 0 }, slots, update)
+      const prediction = await u.estimateBatch(routes, slots, update)
+      if (prediction) {
+        assert.equal(scanning.unread.size, 0, 'all selected kit blocks must be read')
+        assert.deepEqual(Array.from(prediction.slots), slots)
+        assert.deepEqual(
+          Array.from(prediction.rows, (r) => r.slot),
+          slots,
+        )
+        for (const count of ['sounds', 'takes', 'reused', 'seconds', 'bytes']) {
+          assert.equal(
+            prediction[count],
+            prediction.rows.reduce((sum, row) => sum + row[count], 0),
+          )
+        }
+      }
+      return prediction
+    } finally {
+      scanning = undefined
+      assert(!insideBatch && !u.state.estimating && !u.state.running && !f.link.busy && !f.link.arm)
+      assert.equal(slot, original)
+      assert.equal(f.S.kit, original)
+      assert.equal(f.run('liveKit'), original)
+      assert.equal(f.run('kitSnapshot()'), before)
+      assert.deepEqual(disk, stored)
+      for (const item of u.state.catalog) {
+        assert.equal(item.snapshot, disk.get(item.key)?.snapshot, 'no simulated recording in live catalog')
+        assert.deepEqual(Array.from(item.masks), disk.get(item.key).masks)
+      }
+      const ops = calls.slice(start)
+      assert(ops.every((op) => ['index', 'estimateInfo', 'batchBegin', 'batchEnd'].includes(op)))
+      assert.equal(ops.filter((op) => op === 'batchBegin').length, 1)
+      assert.equal(ops.filter((op) => op === 'batchEnd').length, 1)
+    }
+  }
+  async function run(slots, update = () => {}, prediction) {
+    try {
+      await u.recordBatch(routes, slots, update, prediction)
       assert.equal(slot, original)
       assert.equal(f.S.kit, original)
       return u.state.batch
@@ -173,10 +229,131 @@ function studio(opts = {}) {
       )
     }
   }
-  return { f, u, run, shots, programs, sessions, disk, device, seed: (i) => register(snapshot(i)) }
+  return { f, u, run, estimate, shots, programs, sessions, disk, device, seed: (i) => register(snapshot(i)) }
+}
+
+async function estimates() {
+  {
+    const regular = await studio().estimate([0, 2])
+    const higher = await studio({ rate: 96000 }).estimate([0, 2])
+    const fallback = await studio({ rate: 0 }).estimate([0, 2])
+    const low = await studio({ free: 1024 }).estimate([0, 2])
+    assert(!regular.insufficient && !regular.assumedRate && regular.hardLinks)
+    assert(regular.bytes > 0 && regular.seconds > 0)
+    assert(regular.copyBytes > 0)
+    assert.equal(higher.rate, 96000)
+    assert(higher.bytes > regular.bytes)
+    assert.equal(fallback.rate, 48000)
+    assert(fallback.assumedRate)
+    assert.equal(fallback.bytes, regular.bytes)
+    assert.equal(low.free, 1024)
+    assert(low.insufficient)
+    const copied = await studio({ hardLinks: false }).estimate([0, 2])
+    assert(!copied.hardLinks)
+    assert.equal(copied.bytes, regular.bytes + regular.copyBytes)
+    const cymbals = studio()
+    for (const i of [0, 2]) {
+      const { f } = cymbals
+      const main = f.kits[i].inst[0]
+      f.put(cymbals.device(i)[main[1]], 0, f.pack(4, 0))
+      f.put(cymbals.device(i)[main[11]], 0, f.pack(4, 367)) // crash has a longer recording window
+    }
+    const long = await cymbals.estimate([0, 2])
+    assert.equal(long.takes, regular.takes)
+    assert(long.seconds > regular.seconds && long.bytes > regular.bytes)
+    console.log('PASS | estimate rate, 48 kHz fallback, hard links, copy overhead and low disk space')
+  }
+  {
+    const t = studio({ hardLinks: false })
+    const existing = t.seed(9)
+    existing.masks[1] = 255
+    existing.sizes = Array.from({ length: 24 }, () => Array(8).fill(0))
+    existing.sizes[1] = velocities.map((v) => 44 + v * 4000)
+    const estimate = await t.estimate([3])
+    assert.equal(estimate.takes, 0)
+    assert.equal(estimate.sounds, 0)
+    assert.equal(estimate.reused, 8)
+    assert.equal(
+      estimate.copyBytes,
+      existing.sizes[1].reduce((a, b) => a + b, 0),
+    )
+    console.log('PASS | copies of existing takes use measured WAV sizes')
+  }
+  {
+    const t = studio()
+    const stopped = await t.estimate([0, 3, 7], (i, n, slot) => {
+      if (slot === 3) t.u.state.stopping = true
+    })
+    assert.equal(stopped, null)
+    assert.equal((await t.estimate([0, 3])).takes, 8)
+    const failed = studio({ failReadAt: 3 })
+    await assert.rejects(failed.estimate([0, 3, 7]), /Read failed/)
+    assert.equal((await failed.estimate([0, 7])).takes, 8)
+    console.log('PASS | cancelled or failed scan leaves no phantom hits and can be retried')
+  }
+  {
+    const t = studio(),
+      slots = [0, 2]
+    const prediction = await t.estimate(slots)
+    assert(t.u.estimateValid(prediction, routes, slots))
+    assert(!t.u.estimateValid(prediction, { ...routes, input: 'other' }, slots))
+    assert(!t.u.estimateValid(prediction, { ...routes, inputPair: 1 }, slots))
+    assert(!t.u.estimateValid(prediction, routes, [0, 3]))
+    assert(!t.u.estimateValid(prediction, routes, [2, 0]))
+    t.device(0)[t.f.kits[0].v[0][1]][6] ^= 1
+    await assert.rejects(t.run(slots, undefined, prediction), /Calculate again/)
+    assert(!t.shots.length && !t.sessions.length && !t.disk.size)
+    assert.deepEqual(t.programs, [0, original])
+    assert(!t.u.estimateValid(prediction, routes, slots))
+    console.log('PASS | changed routing, kit selection, order or snare tuning invalidates the plan')
+  }
+  {
+    const t = studio()
+    t.seed(8).masks[1] = 255
+    const prediction = await t.estimate([3])
+    t.disk.clear()
+    await assert.rejects(t.run([3], undefined, prediction), /Calculate again/)
+    assert(!t.shots.length && !t.sessions.length && !t.disk.size)
+    console.log('PASS | missing donor prevents unexpected recording after estimation')
+  }
+  {
+    const t = studio()
+    // Same pad and MIDI note. Acoustic and electronic voices remain distinct.
+    for (const i of [1, 2]) t.f.put(t.device(i)[t.f.kits[i].inst[0][1]], 0, t.f.pack(4, 199))
+    const selected = [0, 1, 2]
+    const plan = await t.estimate(selected)
+    assert.equal(plan.sounds, 2)
+    assert.equal(plan.takes, 16)
+    assert.equal(plan.reused, 8)
+    const actual = await t.run(selected, undefined, plan)
+    assert.equal(plan.takes, actual.saved)
+    assert.equal(plan.reused, actual.reused)
+    console.log('PASS | acoustic and electronic snares on the same note require separate takes')
+  }
+  {
+    const t = studio()
+    const donor = t.seed(9)
+    donor.masks[1] = 15
+    const prediction = await t.estimate([3])
+    assert.equal(prediction.takes, 4)
+    donor.masks[1] = 240 // same number missing, different velocities
+    await assert.rejects(t.run([3], undefined, prediction), /Calculate again/)
+    assert(!t.shots.length && !t.sessions.length)
+    console.log('PASS | changed velocity set invalidates a same-count plan')
+  }
+  for (const change of [{ free: 1024 }, { rate: 96000 }, { hardLinks: false }]) {
+    const endpoint = {},
+      t = studio(endpoint)
+    const prediction = await t.estimate([3, 5])
+    Object.assign(endpoint, change)
+    await assert.rejects(t.run([3, 5], undefined, prediction), /Calculate again/)
+    assert(!t.programs.length && !t.shots.length && !t.sessions.length)
+  }
+  console.log('PASS | disk space, sample rate and link support rechecked before first Program Change')
 }
 
 async function main() {
+  await estimates()
   {
     const t = studio(),
       { f } = t
@@ -208,7 +385,16 @@ async function main() {
   {
     const t = studio()
     const slots = [0, 2, 7, 36, 99]
-    const first = await t.run(slots)
+    const prediction = await t.estimate(slots)
+    assert.equal(prediction.sounds, 1)
+    assert.equal(prediction.takes, 8)
+    assert.equal(prediction.reused, 32)
+    assert.deepEqual(
+      Array.from(prediction.rows, (r) => r.takes),
+      [8, 0, 0, 0, 0],
+    )
+    assert(prediction.rows.every((r) => r.title && r.unavailable === 23))
+    const first = await t.run(slots, undefined, prediction)
     assert.equal(first.phase, 'finished')
     assert.equal(first.restored, true)
     assert.deepEqual(t.programs, [...slots, original])
@@ -220,12 +406,18 @@ async function main() {
         .map((v) => [0, 1, v]),
     )
     assert.deepEqual(t.sessions, [0])
-    assert.equal(first.saved, 8)
-    assert.equal(first.reused, 32)
+    assert.equal(first.saved, prediction.takes)
+    assert.equal(first.reused, prediction.reused)
     assert.equal(first.completed, 5)
     assert.equal(first.missing, 0)
     assert.equal(t.disk.size, 5)
     for (const entry of t.disk.values()) assert.equal(entry.masks[1], 255)
+    const repeat = await t.estimate(slots)
+    assert.equal(repeat.sounds, 0)
+    assert.equal(repeat.takes, 0)
+    assert.equal(repeat.reused, 0)
+    assert.equal(repeat.bytes, 0)
+    assert.equal(repeat.seconds, 0)
     const second = await t.run(slots)
     assert.equal(second.skipped, 5)
     assert.equal(second.saved, 0)
@@ -242,6 +434,15 @@ async function main() {
     t.seed(1).masks[1] = 0xf0
     t.device(4)[t.f.kits[4].v[0][1]][6] ^= 1 // tuning changed
     t.f.put(t.device(5)[t.f.kits[5].inst[0][1]], 0, t.f.pack(4, 0)) // entirely silent
+    const plan = await t.estimate([1, 4, 5, 6])
+    assert.equal(plan.sounds, 2)
+    assert.equal(plan.takes, 12)
+    assert.equal(plan.reused, 8)
+    assert.deepEqual(
+      Array.from(plan.rows, (row) => row.takes),
+      [4, 8, 0, 0],
+    )
+    assert.equal(plan.rows[2].unavailable, 24)
     const result = await t.run([1, 4, 5, 6])
     assert.deepEqual(t.sessions, [1, 4])
     assert.deepEqual(

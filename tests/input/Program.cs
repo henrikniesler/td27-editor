@@ -17,6 +17,9 @@ static void Throws<T>(Action action) where T : Exception
 }
 
 const int rate = 48000;
+// Incomplete requests must not fall through to a default recording device.
+Check(AudioInput.EstimateRate(null, 0) == 0 && AudioInput.EstimateRate("   ", 0) == 0);
+Check(AudioInput.EstimateRate("unused", -1) == 0 && AudioInput.EstimateRate("unused", 32) == 0);
 var format = WaveFormat.CreateIeeeFloatWaveFormat(rate, 6);
 Throws<InvalidOperationException>(() => new StereoCapture(format, -1));
 Throws<InvalidOperationException>(() => new StereoCapture(format, 3));
@@ -128,6 +131,9 @@ var temp = Directory.CreateTempSubdirectory("TD27-PreviewStore-");
 try
 {
     var store = new PreviewStore(temp.FullName);
+    var drive = new DriveInfo(temp.Root.FullName);
+    Check(store.Free > 0 && store.Free <= drive.TotalSize);
+    if (drive.DriveType == DriveType.Fixed && drive.DriveFormat == "NTFS") Check(store.HardLinks);
     int[] velocities = [16, 32, 48, 64, 80, 96, 112, 127];
     Check(PreviewStore.Velocities.SequenceEqual(velocities));
     Check(store.Catalog().Length == 0);
@@ -147,19 +153,28 @@ try
         var entries = JsonSerializer.SerializeToElement(new PreviewStore(temp.FullName).Catalog());
         var entry = entries.EnumerateArray().Single(x => x.GetProperty("key").GetString() == id);
         Check(entry.GetProperty("snapshot").GetString() == (id == key ? snapshot : id == revision ? Kit(0, 2) : Kit(99, 1)));
-        return entry.GetProperty("masks").Deserialize<int[]>()!;
+        int[] masks = entry.GetProperty("masks").Deserialize<int[]>()!;
+        var sizes = entry.GetProperty("sizes").Deserialize<int[][]>()!;
+        Check(sizes.Length == 24 && sizes.All(row => row.Length == velocities.Length));
+        for (int zone = 0; zone < 24; zone++)
+            for (int bit = 0; bit < velocities.Length; bit++)
+                Check(((masks[zone] & (1 << bit)) != 0) ? sizes[zone][bit] >= 48 : sizes[zone][bit] == 0);
+        return masks;
     }
     var source = new StereoCapture(WaveFormat.CreateIeeeFloatWaveFormat(rate, 2));
+    long position = 0;
     var layers = new List<byte[]>();
     var expected = new int[24];
     for (int bit = 0; bit < velocities.Length; bit++)
     {
         int velocity = velocities[bit];
-        var stereo = new float[rate / 2];
+        // Distinct lengths let the catalog test catch swapped velocity indices.
+        var stereo = new float[rate / 2 + bit * 2];
         for (int i = 0; i < stereo.Length; i += 2)
             stereo[i] = stereo[i + 1] = MathF.Sin(i * 0.01f) * velocity / 256f;
         source.Begin();
-        source.Receive(MemoryMarshal.AsBytes(stereo.AsSpan()), 0, bit * (stereo.Length / 2), 0);
+        source.Receive(MemoryMarshal.AsBytes(stereo.AsSpan()), 0, position, 0);
+        position += stereo.Length / 2;
         var layer = source.Finish();
         layers.Add(layer);
         for (int zone = 0; zone < 24; ++zone)
@@ -249,6 +264,11 @@ try
     var listing = JsonSerializer.SerializeToElement(store.Catalog());
     Check(listing[0].GetProperty("key").GetString() == revision && listing[0].GetProperty("updated").GetInt64() == future.ToUnixTimeMilliseconds());
     Check(!listing.GetRawText().Contains(temp.Name));
+    var lengths = listing[0].GetProperty("sizes").Deserialize<int[][]>()!;
+    Check(lengths[0][0] == layers[3].Length && lengths[1][0] == layers[7].Length);
+    Check(lengths[0][6] == 0 && lengths[23][2] == 0);
+    Check(lengths[2].SequenceEqual(layers.Select(x => x.Length)));
+    Console.WriteLine("PASS | unknown input rate, storage estimates and exact WAV bytes by zone and velocity");
     string manifest = Path.Combine(temp.FullName, revision, "kit.json");
     File.WriteAllText(manifest, snapshot);
     Throws<InvalidDataException>(() => store.Register(Kit(0, 2)));

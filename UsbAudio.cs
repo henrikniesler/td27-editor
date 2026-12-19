@@ -134,6 +134,16 @@ internal sealed class UsbAudio : IDisposable
                 case "list":
                     result = new { inputs = AudioInput.Devices(), outputs = MonitorOutput.Devices() };
                     break;
+                case "estimateInfo":
+                {
+                    var selected = data.TryGetProperty("input", out var id) ? id.GetString() : null;
+                    int pair = data.TryGetProperty("inputPair", out var channels) ? channels.GetInt32() : 0;
+                    int rate = input != null && selected == inputKey && pair == inputPair
+                        ? input.Rate
+                        : test ? 0 : AudioInput.EstimateRate(selected, pair);
+                    result = new { rate, hardLinks = store.HardLinks, free = store.Free };
+                    break;
+                }
                 case "index":
                     var catalog = await Task.Run(store.Catalog);
                     result = new { catalog, free = store.Free, folder = store.Folder };

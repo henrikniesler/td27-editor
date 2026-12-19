@@ -209,7 +209,15 @@ const openUsbAudio = (() => {
   }
   state.refreshCapture = () => {
     if (panel.open && tab === 'capture' && !lock() && displayedSnapshot !== kitSnapshot()) paint()
-    if (panel.open && tab === 'batch' && !lock() && batchContext !== currentBatchContext()) paint()
+    if (
+      panel.open &&
+      tab === 'batch' &&
+      !lock() &&
+      (batchContext !== currentBatchContext() || (estimate && !validEstimate()))
+    ) {
+      estimate = null
+      paint()
+    }
   }
   function capturePage() {
     if (state.running)
@@ -279,9 +287,12 @@ const openUsbAudio = (() => {
   }
   const chosen = new Set()
   let batchQuery = '',
-    batchContext
+    batchContext,
+    estimate,
+    scanPoint
   const currentBatchContext = () => [S.live, S.kit, liveKit, batchMidiReady(), viActive()].join('/')
-  const batchTitle = (slot) => (S.live && kits[slot] ? textAt(db[kits[slot].c]) : '')
+  const batchTitle = (slot) =>
+    S.live && kits[slot] ? estimate?.rows.find((r) => r.slot === slot)?.title || textAt(db[kits[slot].c]) : ''
   const batchSlots = () => [...chosen].sort((a, b) => a - b)
   const visibleSlots = () => {
     const query = batchQuery.trim().toLowerCase()
@@ -300,11 +311,27 @@ const openUsbAudio = (() => {
     }
     return ranges.join(', ')
   }
-  const batchBlock = () =>
+  const estimateBlock = () =>
     batchMidiReady() ||
     (viActive() ? t('Unload VSTi.', 'VSTi entladen.') : '') ||
-    (!routes.input ? t('Select the TD-27 audio input.', 'TD-27-Audioeingang wählen.') : '') ||
     (!state.indexReady ? t('Refresh the library.', 'Bibliothek aktualisieren.') : '')
+  const validEstimate = () => estimate && usbStudio.estimateValid(estimate, routes, batchSlots())
+  const batchBlock = () =>
+    estimateBlock() ||
+    (estimate?.takes && !routes.input ? t('Select the TD-27 audio input.', 'TD-27-Audioeingang wählen.') : '')
+  const canRunBatch = () =>
+    validEstimate() && !batchBlock() && !estimate.insufficient && (estimate.takes > 0 || estimate.reused > 0)
+  function selectionChanged() {
+    if (estimate) {
+      estimate = null
+      const list = $('#usbBatchList'),
+        scroll = list.scrollTop,
+        focus = document.activeElement?.dataset.slot
+      paint()
+      $('#usbBatchList').scrollTop = scroll
+      if (focus) panel.querySelector(`[data-slot="${focus}"]`)?.focus({ preventScroll: true })
+    } else updateBatchSelection()
+  }
   function updateBatchSelection() {
     const list = $('#usbBatchList')
     if (!list) return
@@ -315,7 +342,8 @@ const openUsbAudio = (() => {
       : t('Select kits on the left.', 'Links Kits auswählen.')
     panel.querySelector('[data-usb=batchAll]').disabled = lock() || visible.every((i) => chosen.has(i))
     panel.querySelector('[data-usb=batchClear]').disabled = lock() || !chosen.size
-    panel.querySelector('[data-usb=batchStart]').disabled = lock() || !chosen.size || !!batchBlock()
+    panel.querySelector('[data-usb=batchEstimate]').disabled = lock() || !chosen.size || !!estimateBlock()
+    panel.querySelector('[data-usb=batchStart]').disabled = lock() || !canRunBatch()
     for (const el of list.querySelectorAll('input')) el.checked = chosen.has(+el.dataset.slot)
   }
   function showBatchList() {
@@ -413,10 +441,109 @@ const openUsbAudio = (() => {
           : t('Return not confirmed. Check the active kit.', 'Rückkehr unbestätigt. Aktives Kit prüfen.')
       }</small>`
   }
+  function duration(seconds) {
+    const total = Math.ceil(seconds)
+    const h = Math.floor(total / 3600),
+      m = Math.floor(total / 60) % 60
+    return (h ? h + ' h ' : '') + (h || m ? m + ' min ' : '') + (total % 60) + ' s'
+  }
+  const decimal = (n) => n.toLocaleString(S.lang === 'de' ? 'de-DE' : 'en-GB', { maximumFractionDigits: 2 })
+  const storage = (bytes) => {
+    if (bytes < 1000) return bytes + ' B'
+    if (bytes < 1e6) return decimal(bytes / 1000) + ' kB'
+    if (bytes < 1e9) return decimal(bytes / 1e6) + ' MB'
+    return decimal(bytes / 1e9) + ' GB'
+  }
+  function estimateSummary(e) {
+    const totals = [
+      [t('New sounds', 'Neue Sounds'), e.sounds],
+      [t('MIDI strikes', 'MIDI-Anschläge'), e.takes],
+      [t('Run time', 'Gesamtdauer'), '≈ ' + duration(e.seconds)],
+      [t('Extra space', 'Zusatzbedarf'), '≈ ' + storage(e.bytes)],
+    ]
+    const shortage = e.insufficient
+      ? `<div class="usbShortage" role="alert">
+      ${t('Short by ', 'Es fehlen ')}${storage(e.required - e.free)}. ${t('Allow ', 'Mit Reserve werden ')}${storage(e.required)} ${t('including reserve.', 'benötigt.')}</div>`
+      : ''
+    return `<div id="usbEstimateSummary" role="status">
+      <dl>${totals.map(([key, value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl>
+      ${shortage}
+      <div class="usbEstimateActions"><span>${
+        e.takes || e.reused
+          ? e.reused + t(' hits to reuse', ' übernommen')
+          : t('Nothing missing', 'Nichts fehlt')
+      }</span>
+      ${button('batchEstimate', ico('reload', 14) + t('Recalculate', 'Neu berechnen'), 'plain', false)}</div>
+    </div>`
+  }
+  function estimateDetails(e) {
+    const rate = decimal(e.rate / 1000) + ' kHz' + (e.assumedRate ? t(' assumed', ' angenommen') : '')
+    const copies = !e.copyBytes
+      ? ''
+      : e.hardLinks
+        ? t('If hard links fail, copies need up to ', 'Bei fehlenden Hardlinks brauchen Kopien bis zu ') +
+          storage(e.copyBytes) +
+          t(' more.', ' zusätzlich.')
+        : t('Includes ', 'Enthält ') + storage(e.copyBytes) + t(' for file copies.', ' für Dateikopien.')
+    return `<details id="usbEstimateKits" class="usbLine"><summary>${t('Estimate by kit', 'Schätzung je Kit')} · ${rate} · ${t('Includes kit switches and readback', 'Inklusive Kitwechsel und Auslesen')}</summary>
+      <div tabindex="0"><table><thead><tr><th>Kit</th><th>${t('New sounds', 'Neue Sounds')}</th>
+      <th>${t('Strikes', 'Anschläge')}</th><th>${t('Reused', 'Übernommen')}</th>
+      <th>${t('Unavailable zones', 'Nicht spielbar')}</th><th>${t('Time', 'Dauer')}</th>
+      <th>${t('Extra space', 'Zusatzbedarf')}</th></tr></thead>
+      <tbody>${e.rows
+        .map(
+          (r) => `<tr><th scope="row">${padNum(r.slot + 1)} · ${esc(r.title || '—')}</th>
+        <td>${r.sounds}</td><td>${r.takes}</td><td>${r.reused}</td><td>${r.unavailable}</td>
+        <td>${duration(r.seconds)}</td><td>${storage(r.bytes)}</td></tr>`,
+        )
+        .join('')}</tbody></table></div>
+      </details>${copies ? `<small class="usbRestore">${copies}</small>` : ''}`
+  }
+  function estimateProgressLabel() {
+    const slot = scanPoint.slot
+    return state.stopping
+      ? t('Cancelling…', 'Abbruch läuft…')
+      : t('Reading kit settings', 'Kit-Einstellungen lesen') +
+          (Number.isInteger(slot) ? ' · ' + padNum(slot + 1) : '…')
+  }
+  function estimateProgress() {
+    const { i, n } = scanPoint
+    return `<div class="usbStats" role="status"><b>${estimateProgressLabel()}</b><span>${i} / ${n} Kits</span></div>
+      <progress aria-label="Kits" value="${i}" max="${n}"></progress>
+      <div class="usbStats"><span>${t('No kit changes or MIDI strikes.', 'Keine Kitwechsel oder MIDI-Anschläge.')}</span>
+        ${button('cancelEstimate', t('Cancel', 'Abbrechen'), 'warn', !state.stopping)}</div>`
+  }
+  async function calculateBatch() {
+    const slots = batchSlots()
+    if (!slots.length || estimateBlock()) return paint()
+    estimate = null
+    scanPoint = { i: 0, n: slots.length }
+    busy = true
+    try {
+      const pending = usbStudio.estimateBatch(routes, slots, (i, n, slot) => {
+        scanPoint = { i, n, slot }
+        const el = $('#usbEstimateProgress')
+        if (el) {
+          el.querySelector('b').textContent = estimateProgressLabel()
+          el.querySelector('span').textContent = i + ' / ' + n + ' Kits'
+          el.querySelector('progress').value = i
+        }
+      })
+      paint()
+      estimate = await pending
+      if (!estimate) notify(t('Calculation cancelled.', 'Berechnung abgebrochen.'))
+    } finally {
+      busy = false
+      scanPoint = null
+      paint()
+    }
+  }
   function batchPage() {
+    if (scanPoint) return `<section id="usbEstimateProgress">${estimateProgress()}</section>`
     if (state.running)
       return `<section>${meter()}${state.online ? gainControl() : ''}<div id="usbProgress">${batchProgress()}</div></section>`
     batchContext = currentBatchContext()
+    if (!validEstimate()) estimate = null
     const search = t('Number or kit name', 'Nummer oder Kitname')
     return `<div class="usbCols usbBatch"><section>
       <div class="usbStats"><h3>${t('Module kits', 'Modul-Kits')}</h3>
@@ -429,34 +556,59 @@ const openUsbAudio = (() => {
     </section><aside>
       ${devices('input')}
       <div class="usbStats"><b id="usbBatchCount" role="status"></b>
-        <span>${(state.free / 1e9).toFixed(1)} GB ${t('free', 'frei')}</span></div>
+        <span>${storage(estimate?.free ?? state.free)} ${t('free', 'frei')}</span></div>
       <div id="usbBatchSelection" tabindex="0"></div>
-      <p>${t(
-        'Each kit uses matching hits from the library and earlier kits in this run. Existing recordings are kept.',
-        'Jedes Kit nutzt passende Aufnahmen aus der Bibliothek und aus diesem Durchlauf. Vorhandene Aufnahmen bleiben erhalten.',
-      )}</p>
-      ${button('batchStart', ico('wave') + t('Record missing hits', 'Fehlendes aufnehmen'), 'primary wide', false)}
+      ${
+        estimate
+          ? estimateSummary(estimate)
+          : `<p>${t(
+              'Read the selected kits to estimate time and space. Matching hits in the library and earlier kits count once. This can take several minutes.',
+              'Die Berechnung liest die gewählten Kits aus und berücksichtigt passende Aufnahmen aus Bibliothek und Durchlauf. Das kann einige Minuten dauern.',
+            )}</p>
+      ${button('batchEstimate', t('Calculate', 'Vorab berechnen'), 'primary wide', false)}`
+      }
+      ${button('batchStart', ico('wave') + (estimate?.reused && !estimate.takes ? t('Reuse recordings', 'Aufnahmen übernehmen') : t('Record missing hits', 'Fehlendes aufnehmen')), estimate ? 'primary wide' : 'wide', false)}
     </aside></div>
+    ${estimate ? estimateDetails(estimate) : ''}
     <div class="usbLine">${esc(
       batchBlock() ||
         t(
           'Enable Program Change RX in SYSTEM → MIDI → BASIC. Use MASTER 1/2 and turn off click and music.',
           'Unter SYSTEM → MIDI → BASIC Program Change RX einschalten. MASTER 1/2 wählen, Click und Musik ausschalten.',
         ),
-    )}</div>${batchResults()}`
+    )}</div>${estimate ? '' : batchResults()}`
   }
   async function runBatch() {
     const slots = batchSlots()
-    if (!slots.length || batchBlock()) return paint()
+    if (!canRunBatch()) return paint()
+    const plan = estimate
     if (
       !confirm(
-        t('Record missing hits for these kits?', 'Fehlende Anschläge für diese Kits aufnehmen?') +
+        (plan.takes
+          ? t('Record missing hits for these kits?', 'Fehlende Anschläge für diese Kits aufnehmen?')
+          : t('Reuse matching recordings for these kits?', 'Passende Aufnahmen für diese Kits übernehmen?')) +
           '\n' +
           slotRanges(slots) +
           '\n\n' +
+          t('New sounds', 'Neue Sounds') +
+          ' ' +
+          plan.sounds +
+          ' · ' +
+          t('MIDI strikes', 'MIDI-Anschläge') +
+          ' ' +
+          plan.takes +
+          ' · ' +
+          plan.reused +
+          t(' reused', ' übernommen') +
+          '\n≈ ' +
+          duration(plan.seconds) +
+          ' · ' +
+          storage(plan.bytes) +
+          t(' extra space', ' Zusatzbedarf') +
+          '\n\n' +
           t(
-            'The editor switches kits via MIDI Program Change (RX required) and plays notes at the module volume. It returns to the original kit when safe. Kit settings and existing recordings stay intact.',
-            'Der Editor wechselt die Kits per MIDI Program Change (RX erforderlich) und spielt mit der Modullautstärke. Er kehrt zum Ausgangskit zurück, wenn es sicher möglich ist. Kit-Einstellungen und Aufnahmen bleiben erhalten.',
+            'The editor switches kits via MIDI Program Change (RX required) and returns to the original kit when safe. Kit settings and existing recordings stay intact.',
+            'Der Editor wechselt die Kits per MIDI Program Change (RX erforderlich) und kehrt nach Möglichkeit zum Ausgangskit zurück. Kit-Einstellungen und Aufnahmen bleiben erhalten.',
           ) +
           '\n\n' +
           t(
@@ -467,8 +619,9 @@ const openUsbAudio = (() => {
     )
       return
     persist()
+    estimate = null
     try {
-      await usbStudio.recordBatch(routes, slots, update)
+      await usbStudio.recordBatch(routes, slots, update, plan)
     } finally {
       paint()
     }
@@ -587,6 +740,11 @@ const openUsbAudio = (() => {
     savePref('usbRoute', routes)
   }
   async function action(key) {
+    if (key === 'cancelEstimate' && scanPoint) {
+      state.stopping = true
+      $('#usbEstimateProgress').innerHTML = estimateProgress()
+      return
+    }
     if (key === 'pause') {
       state.stopping = true
       update()
@@ -605,6 +763,7 @@ const openUsbAudio = (() => {
     }
     if (key === 'hit') return audition()
     notify()
+    if (['refresh', 'batchNames', 'start', 'toggle'].includes(key)) estimate = null
     if (['monitor', 'capture', 'batch', 'library'].includes(key)) {
       tab = key
       stop()
@@ -614,7 +773,7 @@ const openUsbAudio = (() => {
     if (key === 'batchAll' || key === 'batchClear') {
       if (key === 'batchAll') visibleSlots().forEach((i) => chosen.add(i))
       else chosen.clear()
-      return updateBatchSelection()
+      return selectionChanged()
     }
     if (key === 'batchNames') {
       busy = true
@@ -630,6 +789,7 @@ const openUsbAudio = (() => {
       }
       return
     }
+    if (key === 'batchEstimate') return calculateBatch()
     if (key === 'batchStart') return runBatch()
     if (key === 'refresh') {
       busy = true
@@ -747,8 +907,9 @@ const openUsbAudio = (() => {
       const i = +el.dataset.slot
       if (el.checked) chosen.add(i)
       else chosen.delete(i)
-      return updateBatchSelection()
+      return selectionChanged()
     }
+    if (el.id === 'input' || el.id === 'inputPair') estimate = null
     if (el.id === 'usbScope') scope = el.value
     else if (el.id === 'usbZone') {
       stop()
@@ -791,6 +952,7 @@ const openUsbAudio = (() => {
     tab = 'monitor'
     scope = 'auto'
     batchQuery = ''
+    estimate = null
     zone = S.z
     selectedKey = usbStudio.matchingKit()?.key || ''
     notify()

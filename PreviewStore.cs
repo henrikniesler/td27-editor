@@ -13,9 +13,25 @@ internal sealed class PreviewStore(string root)
     static extern bool CreateHardLink(string link, string existing, nint security);
     static readonly Lock commit = new();
     public sealed record Source(string key, int zone, int mask, int? slot = null);
-    sealed record Entry(string key, string snapshot, int[] masks, long updated);
+    sealed record Entry(string key, string snapshot, int[] masks, long updated, int[][] sizes);
     public string Folder => root;
-    public long Free => new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace;
+    DriveInfo Volume => new(Path.GetPathRoot(root)!);
+    public long Free => Volume.AvailableFreeSpace;
+
+    // An estimate only. Carry still falls back to copying when a link fails.
+    public bool HardLinks
+    {
+        get
+        {
+            try
+            {
+                var drive = Volume;
+                return OperatingSystem.IsWindows() && drive.DriveType is DriveType.Fixed or DriveType.Removable &&
+                    drive.DriveFormat.Equals("NTFS", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex) when (Unavailable(ex) || ex is ArgumentException) { return false; }
+        }
+    }
 
     static string Key(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
     static bool ValidKey(string key) => key is { Length: 64 } && key.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
@@ -117,14 +133,18 @@ internal sealed class PreviewStore(string root)
     }
 
     // Only canonical stereo PCM files written by this editor are accepted.
-    static bool Complete(Stream s)
+    static bool Complete(Stream s) => Complete(s, out _);
+
+    static bool Complete(Stream s, out int size)
     {
+        size = 0;
+        long length = s.Length;
         Span<byte> h = stackalloc byte[44];
-        if (s.Length < 48 || s.Length > 16L * 384000 * 4 + 44 || s.Length % 4 != 0 ||
+        if (length < 48 || length > 16L * 384000 * 4 + 44 || length % 4 != 0 ||
             s.ReadAtLeast(h, h.Length, false) != h.Length) return false;
         int rate = BinaryPrimitives.ReadInt32LittleEndian(h[24..]);
-        return h[..4].SequenceEqual("RIFF"u8) && h[8..16].SequenceEqual("WAVEfmt "u8) &&
-            BinaryPrimitives.ReadInt32LittleEndian(h[4..]) == s.Length - 8 &&
+        bool valid = h[..4].SequenceEqual("RIFF"u8) && h[8..16].SequenceEqual("WAVEfmt "u8) &&
+            BinaryPrimitives.ReadInt32LittleEndian(h[4..]) == length - 8 &&
             BinaryPrimitives.ReadInt32LittleEndian(h[16..]) == 16 &&
             BinaryPrimitives.ReadInt16LittleEndian(h[20..]) == 1 &&
             BinaryPrimitives.ReadInt16LittleEndian(h[22..]) == 2 &&
@@ -133,15 +153,17 @@ internal sealed class PreviewStore(string root)
             BinaryPrimitives.ReadInt16LittleEndian(h[32..]) == 4 &&
             BinaryPrimitives.ReadInt16LittleEndian(h[34..]) == 16 &&
             h[36..40].SequenceEqual("data"u8) &&
-            BinaryPrimitives.ReadInt32LittleEndian(h[40..]) == s.Length - 44 &&
-            s.Length - 44 <= rate * 4 * 16;
+            BinaryPrimitives.ReadInt32LittleEndian(h[40..]) == length - 44 &&
+            length - 44 <= rate * 4 * 16;
+        if (valid) size = (int)length;
+        return valid;
     }
 
     public byte[] Read(string key, int zone, int velocity)
     {
         using var s = File.OpenRead(FileFor(key, zone, velocity));
-        if (!Complete(s)) throw new InvalidDataException("Incomplete preview WAV");
-        var data = new byte[s.Length];
+        if (!Complete(s, out int size)) throw new InvalidDataException("Incomplete preview WAV");
+        var data = new byte[size];
         s.Position = 0;
         s.ReadExactly(data);
         return data;
@@ -252,12 +274,15 @@ internal sealed class PreviewStore(string root)
         }
     }
 
-    static (int[] masks, long updated) Scan(string dir)
+    static (int[] masks, long updated, int[][] sizes) Scan(string dir)
     {
         var updated = File.GetLastWriteTimeUtc(Path.Combine(dir, "kit.json"));
         int[] masks = new int[Zones];
+        var sizes = new int[Zones][];
         var available = Directory.EnumerateFiles(dir, "*.wav").ToHashSet(StringComparer.OrdinalIgnoreCase);
         for (int zone = 0; zone < Zones; ++zone)
+        {
+            sizes[zone] = new int[Velocities.Length];
             for (int bit = 0; bit < Velocities.Length; ++bit)
             {
                 var file = WavePath(dir, zone, Velocities[bit]);
@@ -266,14 +291,16 @@ internal sealed class PreviewStore(string root)
                 {
                     CheckLocal(file);
                     using var s = File.OpenRead(file);
-                    if (!Complete(s)) continue;
+                    if (!Complete(s, out int bytes)) continue;
+                    sizes[zone][bit] = bytes;
                     masks[zone] |= 1 << bit;
                     var time = File.GetLastWriteTimeUtc(file);
                     if (time > updated) updated = time;
                 }
                 catch (Exception ex) when (Unavailable(ex)) { }
             }
-        return (masks, new DateTimeOffset(updated).ToUnixTimeMilliseconds());
+        }
+        return (masks, new DateTimeOffset(updated).ToUnixTimeMilliseconds(), sizes);
     }
 
     public object[] Catalog()
@@ -287,8 +314,8 @@ internal sealed class PreviewStore(string root)
             try
             {
                 string snapshot = Encoding.UTF8.GetString(LoadSnapshot(dir, key));
-                var (masks, updated) = Scan(dir);
-                items.Add(new(key, snapshot, masks, updated));
+                var (masks, updated, sizes) = Scan(dir);
+                items.Add(new(key, snapshot, masks, updated, sizes));
             }
             catch (Exception ex) when (Unavailable(ex)) { }
         }

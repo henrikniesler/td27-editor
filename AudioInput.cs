@@ -36,6 +36,27 @@ internal sealed class AudioInput : IDisposable
         return list.ToArray();
     }
 
+    // Query only the shared engine format. No stream initialization, recorder,
+    // default endpoint lookup or microphone access is needed for an estimate.
+    public static int EstimateRate(string? key, int pair)
+    {
+        if (string.IsNullOrWhiteSpace(key) || key.Contains('\0') || pair is < 0 or > 31) return 0;
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            using var device = enumerator.GetDevice(key);
+            if (device.DataFlow != DataFlow.Capture || device.State != DeviceState.Active) return 0;
+            using var client = device.CreateAudioClient();
+            // Apply the same format and pair checks as capture, entirely in memory.
+            return new StereoCapture(client.MixFormat, pair).Rate;
+        }
+        catch (Exception ex) when (ex is COMException or IOException or UnauthorizedAccessException or
+                                   ArgumentException or NotSupportedException or InvalidOperationException)
+        {
+            return 0; // Unplugged, unavailable or unsupported.
+        }
+    }
+
     public AudioInput(string key, int pair = 0)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
