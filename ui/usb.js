@@ -11,7 +11,7 @@ const openUsbAudio = (() => {
     busy = false
   let message = '',
     danger = false,
-    scope = 'all',
+    scope = 'auto',
     sessionInfo = ''
   let scanning
   const scan = () =>
@@ -140,12 +140,53 @@ const openUsbAudio = (() => {
       <div class="usbStats"><span>≈ ${time(state.remaining)} ${t('left', 'übrig')}</span><span>${t('Silent', 'Stumm')} · ${state.missing.length}</span></div>
       ${button('pause', t('Stop after take', 'Nach Aufnahme stoppen'), 'warn', !state.stopping && state.phase !== 'restore')}`
   }
-  const planFor = () =>
-    kitTakePlan(
-      usbStudio.matchingKit()?.masks,
-      ['one', 'redo'].includes(scope) ? zone : -1,
-      ['redo', 'replace'].includes(scope),
-    )
+  const planFor = () => usbStudio.planCapture(scope, zone)
+  let displayedSnapshot
+  function changeSummary(plan) {
+    const why = {
+      masterEq: 'Master EQ',
+      masterComp: t('Master compressor', 'Master-Kompressor'),
+      room: t('Room', 'Raum'),
+      overhead: 'Overhead',
+      volume: t('Kit volume', 'Kit-Lautstärke'),
+      tempo: t('Kit tempo', 'Kit-Tempo'),
+      hat: 'Hi-Hat',
+      stick: 'Cross-stick',
+      brush: t('Brush mode', 'Besenmodus'),
+      midi: t('MIDI mapping', 'MIDI-Zuordnung'),
+      pending: t('Earlier change still pending', 'Frühere Änderung noch offen'),
+      pad: t('Shared pad settings', 'Gemeinsame Pad-Einstellungen'),
+      mix: t('Mix / layers', 'Mix / Layer'),
+      main: 'Main',
+      sub: 'Sub',
+      mfx: 'MFX',
+    }
+    const scheduled = new Map()
+    for (const { zone } of plan.takes) scheduled.set(zone, (scheduled.get(zone) || 0) + 1)
+    const previous = plan.baseline
+    const heading = previous ? t('Changes since', 'Änderungen seit') : t('Recording queue', 'Aufnahmeplan')
+    const rows = [...scheduled].map(([z, n]) => {
+      const reason = ['redo', 'replace'].includes(scope)
+        ? t('Manual', 'Manuell')
+        : why[plan.reasons?.[z]] || t('Missing', 'Fehlend')
+      return `<li><div><b>${esc(zoneLabel(z))}</b><small>${esc(reason)}</small></div><strong>× ${n}</strong></li>`
+    })
+    return `<h3>${heading}</h3>
+      ${previous ? `<div class="usbPrior">${esc(label(previous))}</div>` : ''}
+      ${
+        rows.length
+          ? `<ul class="usbQueue">${rows.join('')}</ul>`
+          : `<p>${t('No new hits needed for this selection.', 'Für diese Auswahl sind keine neuen Anschläge nötig.')}</p>`
+      }
+      ${plan.reused ? `<div class="usbKept">${ico('check', 15)} ${plan.reused} ${t('takes to reuse', 'Aufnahmen übernehmen')}</div>` : ''}
+      <p>${t(
+        'Use MASTER 1/2. Keep the module idle and turn off click and music. Read-only MIDI is enough.',
+        'MASTER 1/2 wählen. Kit nicht spielen, Click und Musik ausschalten. Der MIDI-Lesemodus genügt.',
+      )}</p>`
+  }
+  state.refreshCapture = () => {
+    if (panel.open && tab === 'capture' && !lock() && displayedSnapshot !== kitSnapshot()) paint()
+  }
   function capturePage() {
     if (state.running)
       return `<section>${meter()}${state.online ? gainControl() : ''}<div id="usbProgress">${progress()}</div></section>`
@@ -153,10 +194,19 @@ const openUsbAudio = (() => {
     const plan = planFor(),
       unavailable = plan.zones.filter((z) => z.reason)
     const single = ['one', 'redo'].includes(scope)
+    displayedSnapshot = plan.snapshot
+    const auto = scope === 'auto' && plan.baseline
     const name = padNum(S.kit + 1) + ' · ' + titleOf(S.kit)
     return `<div class="usbCols"><section>
       ${devices('input')}
       <label>${t('Current kit', 'Aktuelles Kit')} · ${esc(name)}<select id="usbScope">
+        ${opt(
+          'auto',
+          plan.baseline
+            ? t('Automatic · changes only', 'Automatisch · nur Änderungen')
+            : t('Automatic · record or resume', 'Automatisch · aufnehmen oder fortsetzen'),
+          scope === 'auto',
+        )}
         ${opt('all', t('Whole kit · fill missing takes', 'Ganzes Kit · Fehlendes ergänzen'), scope === 'all')}
         ${opt('one', t('One zone · fill missing takes', 'Eine Zone · Fehlendes ergänzen'), scope === 'one')}
         ${opt('redo', t('One zone · record again', 'Eine Zone · neu aufnehmen'), scope === 'redo')}
@@ -176,24 +226,17 @@ const openUsbAudio = (() => {
       ${button(
         'start',
         ico('wave') +
-          (single ? t('Record zone', 'Zone aufnehmen') : t('Record this kit', 'Dieses Kit aufnehmen')),
+          (plan.reuseOnly
+            ? t('Reuse recordings', 'Aufnahmen übernehmen')
+            : single
+              ? t('Record zone', 'Zone aufnehmen')
+              : auto
+                ? t('Record changes', 'Änderungen aufnehmen')
+                : t('Record this kit', 'Dieses Kit aufnehmen')),
         'primary',
-        !lock() && !block && state.indexReady && !!routes.input && !!plan.takes.length,
+        !lock() && !block && state.indexReady && (plan.reuseOnly || (!!routes.input && !!plan.takes.length)),
       )}
-    </section><aside><h3>${t('8 velocities per zone', '8 Anschlagstärken pro Zone')}</h3>
-      <p>${t(
-        'Connect MIDI and select this kit on the TD-27. Read-only mode is enough. The editor sends notes and reads settings. It never writes to the module during capture.',
-        'MIDI verbinden und dieses Kit am TD-27 wählen. Lesemodus genügt. Der Editor sendet Noten und liest Einstellungen. Er schreibt bei der Aufnahme nichts ins Modul.',
-      )}</p>
-      <p>${t(
-        'Select MASTER 1/2. Keep the effects you want, mute the click and music, and leave the kit idle. The recording includes both layers and the effects.',
-        'MASTER 1/2 wählen. Gewünschte Effekte anlassen, Click und Musik ausschalten. Kit unberührt lassen. Beide Layer und die Effekte werden gemeinsam aufgenommen.',
-      )}</p>
-      <p>${t(
-        'Each kit version has its own recordings. Completed takes survive a stop.',
-        'Jeder Kit-Stand hat eigene Aufnahmen. Fertige Aufnahmen bleiben beim Stoppen erhalten.',
-      )}</p>
-    </aside></div><div class="usbLine">${esc(
+    </section><aside>${changeSummary(plan)}</aside></div><div class="usbLine">${esc(
       block ||
         plan.zones.length -
           unavailable.length +
@@ -235,8 +278,8 @@ const openUsbAudio = (() => {
         ${button('hush', t('Stop', 'Stopp'), 'plain')}</div>
       <div id="usbLayers">${kitVelocities.map((v, i) => button('v' + v, v, '', kit.masks[zone] & (1 << i))).join('')}</div>
       <p>${t(
-        'Preview here through the Windows default output. Disconnect MIDI to open a kit offline. Pads use the closest take for matching settings. Edits switch to the normal preview until you undo or record the new version.',
-        'Vorschau über den Windows-Standardausgang. Zum Offline-Öffnen MIDI trennen. Bei passenden Einstellungen spielt jedes Pad die nächste Aufnahme. Nach Änderungen gilt die normale Vorschau bis zum Rückgängigmachen oder zur Neuaufnahme.',
+        'Preview here through the Windows default output. Disconnect MIDI to open a kit offline. Pads use the closest take for matching settings. Only changed zones fall back to the normal preview until you update the recordings.',
+        'Vorschau über den Windows-Standardausgang. Zum Offline-Öffnen MIDI trennen. Bei passenden Einstellungen spielt jedes Pad die nächste Aufnahme. Nur geänderte Zonen wechseln bis zur Aktualisierung zur normalen Vorschau.',
       )}</p>
       <div class="usbPath">${esc(state.folder)}</div>
     </section>`
@@ -377,7 +420,14 @@ const openUsbAudio = (() => {
     }
     if (key === 'start') {
       const plan = planFor()
-      if (!plan.takes.length || captureMidiReady()) return
+      if (displayedSnapshot !== plan.snapshot || captureMidiReady()) {
+        paint()
+        return notify(
+          t('Check the current kit and recording queue.', 'Aktuelles Kit und Aufnahmeplan prüfen.'),
+          true,
+        )
+      }
+      if (!plan.takes.length && !plan.reuseOnly) return
       const replacing = scope === 'replace' || scope === 'redo'
       if (
         !confirm(
@@ -385,14 +435,26 @@ const openUsbAudio = (() => {
             ' · ' +
             titleOf(S.kit) +
             '\n' +
-            (replacing ? t('Replace existing local takes? ', 'Vorhandene lokale Aufnahmen ersetzen? ') : '') +
-            plan.takes.length +
-            t(
-              ' MIDI strikes at the current module volume. Record now?',
-              ' MIDI-Anschläge mit aktueller Modullautstärke. Aufnahme starten?',
-            ) +
-            '\n' +
-            t('Start at a low listening level.', 'Mit niedrigem Abhörpegel starten.'),
+            (plan.reused
+              ? plan.reused +
+                t(' compatible takes will be reused.', ' passende Aufnahmen werden übernommen.') +
+                '\n'
+              : '') +
+            (plan.reuseOnly
+              ? t(
+                  'Save this version without playing any notes?',
+                  'Diesen Stand ohne neue Anschläge speichern?',
+                )
+              : (replacing
+                  ? t('Replace existing local takes? ', 'Vorhandene lokale Aufnahmen ersetzen? ')
+                  : '') +
+                plan.takes.length +
+                t(
+                  ' MIDI strikes at the current module volume. Record now?',
+                  ' MIDI-Anschläge mit aktueller Modullautstärke. Aufnahme starten?',
+                ) +
+                '\n' +
+                t('Start at a low listening level.', 'Mit niedrigem Abhörpegel starten.')),
         )
       )
         return
@@ -403,10 +465,14 @@ const openUsbAudio = (() => {
         notify(
           (state.stopping ? t('Stopped. ', 'Gestoppt. ') : t('Finished. ', 'Fertig. ')) +
             (state.done - state.missing.length) +
-            ' WAV · ' +
-            t('Silent takes to retry', 'Stumme Aufnahmen zum Wiederholen') +
-            ' · ' +
-            state.missing.length,
+            t(' new takes', ' neue Aufnahmen') +
+            (state.inherited ? ' · ' + state.inherited + t(' reused', ' übernommen') : '') +
+            (state.missing.length
+              ? ' · ' +
+                t('Silent takes to retry', 'Stumme Aufnahmen zum Wiederholen') +
+                ' · ' +
+                state.missing.length
+              : ''),
           !!state.missing.length,
         )
       } finally {
@@ -467,7 +533,7 @@ const openUsbAudio = (() => {
   }
   return async () => {
     tab = 'monitor'
-    scope = 'all'
+    scope = 'auto'
     zone = S.z
     selectedKey = usbStudio.matchingKit()?.key || ''
     notify()

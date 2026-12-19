@@ -203,6 +203,47 @@ try
     expected[0] &= ~(1 << 6);
     Check(store.Register(snapshot) == key && Masks(key).SequenceEqual(expected));
 
+    // Validate all selected revisions and masks before publishing any file.
+    var before = Masks(revision);
+    Throws<ArgumentException>(() => store.Reuse("../" + revision, []));
+    foreach (var bad in new PreviewStore.Source[] {
+        new("../" + key, 0, 1), new(key, -1, 1), new(key, 24, 1), new(key, 0, 0),
+        new(key, 0, 256), new(key, 0, -1), new(revision, 0, 1), new(other, 0, 1),
+        new(key, 1, 3), null! })
+        Throws<ArgumentException>(() => store.Reuse(revision, [new(key, 1, 2), bad]));
+    Throws<ArgumentException>(() => store.Reuse(revision,
+        Enumerable.Repeat(new PreviewStore.Source(key, 0, 1), 193).ToArray()));
+    Check(store.Reuse(revision, []).SequenceEqual(before));
+    Check(store.Reuse(revision, [new(new string('f', 64), 1, 1)]).SequenceEqual(before));
+    using (File.Open(store.FileFor(key, 1, 16), FileMode.Open, FileAccess.Read, FileShare.None))
+        Check(store.Reuse(revision, [new(key, 1, 1)]).SequenceEqual(before));
+
+    // A damaged target can be repaired, while its own good 0/16 take must win.
+    File.WriteAllBytes(store.FileFor(revision, 0, 32), corrupt);
+    var all = Enumerable.Range(0, 24).SelectMany(zone => Enumerable.Range(0, 8)
+        .Select(bit => new PreviewStore.Source(key, zone, 1 << bit))).ToArray();
+    Check(store.Reuse(revision, all).SequenceEqual(expected));
+    Check(Masks(revision).SequenceEqual(expected));
+    Check(store.Read(revision, 0, 16).SequenceEqual(layers[3]) && store.Read(revision, 0, 32).SequenceEqual(layers[1]));
+    Check(store.Read(key, 0, 16).SequenceEqual(layers[7]) && Masks(key).SequenceEqual(expected));
+    Check(!File.Exists(store.FileFor(revision, 23, 48)) && !File.Exists(store.FileFor(revision, 0, 112)));
+
+    // A hard link shares an OS file lock until the first re-record. Other
+    // filesystems can legitimately use the atomic copy fallback instead.
+    bool linked = false;
+    using (File.Open(store.FileFor(key, 1, 16), FileMode.Open, FileAccess.Read, FileShare.None))
+    {
+        try { Check(store.Read(revision, 1, 16).SequenceEqual(layers[0])); }
+        catch (IOException) { linked = true; }
+    }
+    store.Save(revision, 1, 16, layers[7]);
+    store.Save(key, 1, 32, layers[6]);
+    Check(store.Reuse(revision, all).SequenceEqual(expected));
+    Check(store.Read(key, 1, 16).SequenceEqual(layers[0]) && store.Read(revision, 1, 16).SequenceEqual(layers[7]));
+    Check(store.Read(key, 1, 32).SequenceEqual(layers[6]) && store.Read(revision, 1, 32).SequenceEqual(layers[1]));
+    Check(!temp.EnumerateFiles("*.part", SearchOption.AllDirectories).Any(x => x.DirectoryName != Path.Combine(temp.FullName, other)));
+    Console.WriteLine($"PASS | validated per-slot reuse, 192 selections, protected existing takes, independent re-records ({(linked ? "hard links" : "copies")})");
+
     var future = DateTimeOffset.UtcNow.AddDays(1);
     File.SetLastWriteTimeUtc(store.FileFor(revision, 0, 16), future.UtcDateTime);
     var listing = JsonSerializer.SerializeToElement(store.Catalog());
@@ -216,6 +257,21 @@ try
     File.WriteAllText(Path.Combine(temp.FullName, other, "kit.json"), "{");
     Check(store.Catalog().Length == 1 && Masks(key).SequenceEqual(expected));
     Console.WriteLine("PASS | isolated kit revisions, 24 zones × 8 velocities, resume, replacement, damaged files and path bounds");
+
+    // A pre-existing v0.17 folder has only kit.json and WAV files. Mix distinct
+    // velocity layers from two revisions, ignoring a third damaged revision.
+    string legacy = Kit(0, 3);
+    string legacyKey = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(legacy)));
+    string folder = Directory.CreateDirectory(Path.Combine(temp.FullName, legacyKey)).FullName;
+    File.WriteAllText(Path.Combine(folder, "kit.json"), legacy);
+    File.WriteAllBytes(Path.Combine(folder, "00-112.wav"), layers[4]);
+    string target = store.Register(Kit(0, 4));
+    var combined = store.Reuse(target, [new(key, 0, 1), new(legacyKey, 0, 64), new(revision, 0, 128),
+                                        new(legacyKey, 1, 255)]);
+    Check(combined.Length == 24 && combined[0] == 65 && combined.Sum() == 65);
+    Check(store.Read(target, 0, 16).SequenceEqual(layers[7]) && store.Read(target, 0, 112).SequenceEqual(layers[4]));
+    Throws<InvalidDataException>(() => store.Reuse(revision, [new(key, 0, 1)]));
+    Console.WriteLine("PASS | v0.17 files, disjoint sources, missing recordings and damaged revisions");
 }
 finally
 {

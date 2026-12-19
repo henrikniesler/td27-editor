@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -8,6 +9,10 @@ internal sealed class PreviewStore(string root)
 {
     internal static readonly int[] Velocities = [16, 32, 48, 64, 80, 96, 112, 127];
     const int Zones = 24, MaxSnapshot = 128 * 1024;
+    [DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern bool CreateHardLink(string link, string existing, nint security);
+    static readonly Lock commit = new();
+    public sealed record Source(string key, int zone, int mask);
     sealed record Entry(string key, string snapshot, int[] masks, long updated);
     public string Folder => root;
     public long Free => new DriveInfo(Path.GetPathRoot(root)!).AvailableFreeSpace;
@@ -27,7 +32,7 @@ internal sealed class PreviewStore(string root)
         224 => 86, 240 => 83, _ => -1
     };
 
-    static void Validate(byte[] bytes)
+    static int Validate(byte[] bytes)
     {
         try
         {
@@ -50,6 +55,7 @@ internal sealed class PreviewStore(string root)
                     if (value.ValueKind != JsonValueKind.Number || !value.TryGetByte(out byte b) || b >= 128)
                         throw new InvalidDataException("Invalid MIDI data in kit.");
             }
+            return n;
         }
         catch (JsonException ex) { throw new InvalidDataException("Invalid kit snapshot.", ex); }
     }
@@ -60,7 +66,9 @@ internal sealed class PreviewStore(string root)
             throw new InvalidDataException("Linked preview paths are not supported.");
     }
 
-    static byte[] LoadSnapshot(string dir, string key)
+    static byte[] LoadSnapshot(string dir, string key) => LoadSnapshot(dir, key, out _);
+
+    static byte[] LoadSnapshot(string dir, string key, out int slot)
     {
         CheckLocal(dir);
         string path = Path.Combine(dir, "kit.json");
@@ -70,7 +78,7 @@ internal sealed class PreviewStore(string root)
         var bytes = new byte[s.Length];
         s.ReadExactly(bytes);
         if (Key(bytes) != key) throw new InvalidDataException("Kit snapshot does not match the preview folder.");
-        Validate(bytes);
+        slot = Validate(bytes);
         return bytes;
     }
 
@@ -157,9 +165,111 @@ internal sealed class PreviewStore(string root)
                 f.Write(bytes);
                 f.Flush(true);
             }
-            File.Move(tmp, path, replace);
+            // Replace the name, never write through a link shared by another revision.
+            lock (commit) File.Move(tmp, path, replace);
         }
         finally { File.Delete(tmp); }
+    }
+
+    static bool Unavailable(Exception ex) => ex is IOException or UnauthorizedAccessException or InvalidDataException;
+
+    // The editor compares kit parameters. Native code accepts only disjoint
+    // selections of the same zone and velocity from a revision of this slot.
+    public int[] Reuse(string targetKey, IReadOnlyList<Source> sources)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        if (!ValidKey(targetKey)) throw new ArgumentException("Invalid target key.", nameof(targetKey));
+        if (sources.Count > Zones * Velocities.Length) throw new ArgumentOutOfRangeException(nameof(sources));
+        var requests = sources.ToArray();
+        int[] requested = new int[Zones];
+        foreach (var row in requests)
+        {
+            if (row == null || !ValidKey(row.key) || row.key == targetKey || row.zone is < 0 or >= Zones ||
+                row.mask is < 1 or > 255 || (requested[row.zone] & row.mask) != 0)
+                throw new ArgumentException("Invalid or overlapping preview selections.", nameof(sources));
+            requested[row.zone] |= row.mask;
+        }
+
+        string target = Path.Combine(root, targetKey);
+        _ = LoadSnapshot(target, targetKey, out int slot);
+        var transfers = new List<(string dir, Source row)>();
+        foreach (var group in requests.GroupBy(row => row.key))
+        {
+            string dir = Path.Combine(root, group.Key);
+            int priorSlot;
+            try { _ = LoadSnapshot(dir, group.Key, out priorSlot); }
+            catch (Exception ex) when (Unavailable(ex)) { continue; } // Revision vanished or was damaged.
+            if (priorSlot != slot) throw new ArgumentException("Preview belongs to another kit slot.", nameof(sources));
+            foreach (var row in group) transfers.Add((dir, row));
+        }
+
+        // Validate the entire plan before the first write. A missing take can
+        // still be recorded normally, as indicated by its absent mask bit.
+        foreach (var (dir, row) in transfers)
+            for (int bit = 0; bit < Velocities.Length; bit++)
+                if ((row.mask & (1 << bit)) != 0)
+                    Carry(WavePath(dir, row.zone, Velocities[bit]), WavePath(target, row.zone, Velocities[bit]));
+        return Scan(target).masks;
+    }
+
+    void Carry(string source, string destination)
+    {
+        // Serialize the validity check and publication with Save, including
+        // retries that arrive after a fresh take has already been published.
+        lock (commit)
+        {
+            string tmp = destination + "." + Guid.NewGuid().ToString("N") + ".part";
+            try
+            {
+                bool replace = File.Exists(destination);
+                if (replace)
+                {
+                    CheckLocal(destination);
+                    using var existing = File.OpenRead(destination);
+                    if (Complete(existing)) return;
+                }
+                CheckLocal(source);
+                using (var original = File.OpenRead(source))
+                {
+                    if (!Complete(original)) return;
+                    if (!OperatingSystem.IsWindows() || !CreateHardLink(tmp, source, 0))
+                    {
+                        if (Free < original.Length + 128L * 1024 * 1024) return;
+                        using var copy = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                        original.Position = 0;
+                        original.CopyTo(copy);
+                        copy.Flush(true);
+                    }
+                }
+                File.Move(tmp, destination, replace);
+            }
+            catch (Exception ex) when (Unavailable(ex)) { /* Missing or busy. Scan reports actual availability. */ }
+            finally { if (File.Exists(tmp)) File.Delete(tmp); }
+        }
+    }
+
+    static (int[] masks, long updated) Scan(string dir)
+    {
+        var updated = File.GetLastWriteTimeUtc(Path.Combine(dir, "kit.json"));
+        int[] masks = new int[Zones];
+        var available = Directory.EnumerateFiles(dir, "*.wav").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        for (int zone = 0; zone < Zones; ++zone)
+            for (int bit = 0; bit < Velocities.Length; ++bit)
+            {
+                var file = WavePath(dir, zone, Velocities[bit]);
+                if (!available.Contains(file)) continue;
+                try
+                {
+                    CheckLocal(file);
+                    using var s = File.OpenRead(file);
+                    if (!Complete(s)) continue;
+                    masks[zone] |= 1 << bit;
+                    var time = File.GetLastWriteTimeUtc(file);
+                    if (time > updated) updated = time;
+                }
+                catch (Exception ex) when (Unavailable(ex)) { }
+            }
+        return (masks, new DateTimeOffset(updated).ToUnixTimeMilliseconds());
     }
 
     public object[] Catalog()
@@ -173,28 +283,10 @@ internal sealed class PreviewStore(string root)
             try
             {
                 string snapshot = Encoding.UTF8.GetString(LoadSnapshot(dir, key));
-                var updated = File.GetLastWriteTimeUtc(Path.Combine(dir, "kit.json"));
-                int[] masks = new int[Zones];
-                var available = Directory.EnumerateFiles(dir, "*.wav").ToHashSet(StringComparer.OrdinalIgnoreCase);
-                for (int zone = 0; zone < Zones; ++zone)
-                    for (int bit = 0; bit < Velocities.Length; ++bit)
-                    {
-                        var file = WavePath(dir, zone, Velocities[bit]);
-                        if (!available.Contains(file)) continue;
-                        try
-                        {
-                            CheckLocal(file);
-                            using var s = File.OpenRead(file);
-                            if (!Complete(s)) continue;
-                            masks[zone] |= 1 << bit;
-                            var time = File.GetLastWriteTimeUtc(file);
-                            if (time > updated) updated = time;
-                        }
-                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
-                    }
-                items.Add(new(key, snapshot, masks, new DateTimeOffset(updated).ToUnixTimeMilliseconds()));
+                var (masks, updated) = Scan(dir);
+                items.Add(new(key, snapshot, masks, updated));
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { }
+            catch (Exception ex) when (Unavailable(ex)) { }
         }
         return items.OrderByDescending(x => x.updated).ThenBy(x => x.key, StringComparer.Ordinal).ToArray();
     }

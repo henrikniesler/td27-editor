@@ -8,7 +8,9 @@ const source = fs.readFileSync(path.join(__dirname, '../ui/kit-previews.js'), 'u
 function setup(mode = 'ok') {
   const f = fixture()
   const original = structuredClone(f.device)
-  const messages = []
+  const messages = [],
+    copied = [],
+    shots = []
   let receive,
     marked,
     count = 0
@@ -28,12 +30,24 @@ function setup(mode = 'ok') {
           assert.equal(m.cmd, 'usbAudio')
           messages.push(m.op)
           const r = { type: 'usbReply', request: m.request }
+          if (m.op === 'reuse') {
+            assert(!f.link.arm)
+            const masks = Array(24).fill(0)
+            for (const row of m.sources) {
+              assert.equal(masks[row.zone] & row.mask, 0)
+              masks[row.zone] |= row.mask
+              copied.push({ ...row })
+            }
+            if (mode === 'missing') masks[0] = 0
+            r.result = { key: 'demo', masks }
+          }
           if (m.op === 'session') {
             r.result = { key: 'demo' }
             if (mode === 'switch') f.S.kit--
           }
           if (m.op === 'arm') {
             assert(f.captureKitZones()[m.zone].reason === '')
+            shots.push(m.zone)
             marked = [m.zone, m.velocity, f.events.length]
           }
           if (m.op === 'finish') {
@@ -59,9 +73,166 @@ function setup(mode = 'ok') {
     kitNearest: nearest,
   } = f.run(source + '\n;({usbStudio,kitTakePlan,kitNearest})')
   const masks = Array(24).fill(0)
-  return { f, original, messages, u, masks, plan, nearest }
+  return { f, original, messages, u, masks, plan, nearest, copied, shots }
+}
+function previous(f, key = 'previous', masks = Array(24).fill(255)) {
+  return { key, snapshot: f.run('kitSnapshot()'), slot: f.S.kit, masks }
+}
+async function selective() {
+  const { f, u, shots, copied } = setup()
+  const { k } = f
+  const base = previous(f)
+  u.state.catalog = [base]
+  const change = (a, i) => {
+    f.device[a][i] ^= 1
+    f.sync()
+  }
+  const check = (a, i, zones) => {
+    change(a, i)
+    const p = u.planCapture()
+    assert.deepEqual([...new Set(p.takes.map((x) => x.zone))], zones)
+    assert.equal(p.reused, (24 - zones.length) * 8)
+    change(a, i)
+    assert.equal(u.planCapture().takes.length, 0)
+  }
+  check(k.inst[0][1], 18, [1])
+  check(k.v[0][1], 2, [1])
+  check(k.inst[1][1], 18, []) // disabled sub
+  check(k.inst[1][0], 18, [0])
+  check(k.common[7], 14, [7])
+  check(k.pad[1], 1, [1, 2])
+  check(k.pad[8], 1, [15, 16, 17])
+  check(k.inst[0][23], 18, [23]) // AUX3 split rim independent of head
+  check(k.pad[11], 1, [22, 23])
+  check(k.c, 50, [9, 10])
+  check(k.c, 37, [1, 2])
+  check(k.m, 116 + 4, [4])
+  check(k.c, 0, [])
+  check(k.c, 43, [])
+  const all = Array.from({ length: 24 }, (_, i) => i)
+  for (const a of [k.eq, k.comp, k.room, k.oh]) check(a, 0, all)
+  check(k.c, 31, all)
+  assert.equal(u.planCapture('replace').takes.length, 192)
+  assert.equal(u.planCapture('redo', 4).takes.length, 8)
+  change(k.inst[0][1], 18)
+  const p = u.planCapture()
+  assert.equal(p.takes.length, 8)
+  assert.equal(u.previewKit().masks[1], 0)
+  assert.equal(u.previewKit().origins[2][7], 'previous')
+  assert.equal(u.planCapture('all').takes.length, 8)
+  await u.record({}, p, () => {})
+  assert.deepEqual(shots, Array(8).fill(1))
+  assert.equal(copied.length, 23)
+  assert(copied.every((s) => s.zone !== 1 && s.mask === 255))
+  assert.equal(u.state.inherited, 184)
+  assert(!f.link.arm && !f.writes.length)
+  assert.equal(u.planCapture().takes.length, 0)
+  assert(u.matchingKit().masks.every((m) => m === 255))
+  assert.equal(u.state.catalog.length, 2)
+  change(k.inst[0][1], 18)
+  assert.equal(u.matchingKit(), base)
+  assert.equal(u.planCapture().takes.length, 0)
+  console.log(
+    'PASS | 8 snare strikes, 184 carried over, no writes, shared pad, split, sub, MIDI, room & master scope',
+  )
+}
+async function revisions() {
+  {
+    const { f, u, messages, shots } = setup()
+    u.state.catalog = [previous(f)]
+    f.device[f.k.c][0] = 65
+    f.sync()
+    const p = u.planCapture()
+    assert(p.reuseOnly)
+    await u.record({}, p, () => {})
+    assert(!messages.includes('session') && !messages.includes('arm') && !shots.length)
+    assert.equal(u.state.inherited, 192)
+    assert.equal(u.state.catalog.length, 2)
+  }
+  {
+    const { f, u } = setup()
+    const masks = Array(24).fill(0)
+    masks[1] = 255
+    u.state.catalog = [previous(f, 'partial', masks)]
+    f.device[f.k.v[0][1]][3] ^= 1
+    f.sync()
+    assert.equal(u.planCapture().takes.length, 8)
+    assert.equal(u.planCapture('all').takes.length, 192)
+    const current = previous(f, 'exact', Array(24).fill(0))
+    current.masks[1] = 192
+    u.state.catalog = [current, ...u.state.catalog]
+    assert.equal(u.planCapture().takes.length, 6)
+    assert.equal(u.planCapture('one', 2).takes.length, 8)
+    u.state.catalog = [{ ...current, slot: 0, snapshot: JSON.stringify({ slot: 0, blocks: {} }) }]
+    assert.equal(u.planCapture().takes.length, 192)
+  }
+  {
+    const { f, u } = setup()
+    const other = previous(f, 'old')
+    f.device[f.k.c][43] ^= 1
+    f.sync()
+    const recent = previous(f, 'recent', Array(24).fill(240))
+    f.device[f.k.v[0][1]][3] ^= 1
+    f.sync()
+    u.state.catalog = [recent, other]
+    const p = u.planCapture()
+    assert.equal(p.reused, 184)
+    assert.equal(p.sources.length, 46)
+    assert.deepEqual(Array.from(u.previewKit().origins[0]), [
+      ...Array(4).fill('old'),
+      ...Array(4).fill('recent'),
+    ])
+    assert.equal(u.previewKit().masks[1], 0)
+    assert(!u.planCapture('replace').sources.length)
+    assert(!u.planCapture('redo', 0).sources.some((s) => s.zone === 0))
+  }
+  {
+    const { f, u } = setup()
+    const { k } = f
+    f.put(f.device[k.common[3]], 24, f.pack(4, -100))
+    f.device[k.common[3]][28] = 2
+    f.sync()
+    u.state.catalog = [previous(f)]
+    f.device[k.fx[1]][1] ^= 1
+    f.sync()
+    assert.deepEqual([...new Set(u.planCapture().takes.map((t) => t.zone))], [3])
+  }
+  {
+    const { f, u } = setup()
+    const original = previous(f, 'before')
+    f.device[f.k.v[0][1]][3] ^= 1
+    f.sync()
+    const partial = previous(f, 'partial')
+    partial.masks[1] = 192
+    f.device[f.k.v[0][7]][3] ^= 1
+    f.sync()
+    u.state.catalog = [partial, original]
+    const p = u.planCapture()
+    assert.equal(p.reasons[1], 'pending')
+    assert.deepEqual(
+      Array.from(p.takes, (t) => t.zone),
+      [...Array(6).fill(1), ...Array(8).fill(7)],
+    )
+  }
+  {
+    const { f, u, shots } = setup('missing')
+    u.state.catalog = [previous(f)]
+    f.device[f.k.inst[0][1]][18] ^= 1
+    f.sync()
+    await assert.rejects(
+      u.record({}, u.planCapture(), () => {}),
+      /changed on disk/,
+    )
+    assert.equal(shots.length, 0)
+    assert(!f.link.busy && !u.state.running)
+  }
+  console.log(
+    'PASS | metadata-only silent reuse, partial history, resume, multi-version selection, MFX, missing-file guard',
+  )
 }
 async function run() {
+  await selective()
+  await revisions()
   const { u, masks, plan, nearest, f, original } = setup()
   assert.equal(plan(masks).takes.length, 192)
   assert.equal(nearest(0, 127), 0)

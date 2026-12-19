@@ -632,7 +632,7 @@ function audition(z = S.z, velocity = S.velocity) {
     return
   }
   if (S.mute.has(selectedBase(z)) || (S.solo.size && !S.solo.has(selectedBase(z)))) return
-  const recorded = window.usbStudio?.matchingKit()
+  const recorded = window.usbStudio?.previewKit()
   if (recorded?.masks[z]) {
     if (!captureZoneAudible(db, k, z, velocity)) return
     // Both layers, pan and effects are already in the module's stereo mix.

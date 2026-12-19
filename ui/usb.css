@@ -178,6 +178,40 @@
   cursor: pointer;
   color: var(--hot);
 }
+.usbPrior,
+.usbQueue small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+.usbQueue {
+  margin: 11px 0;
+  padding: 0 6px 0 0;
+  list-style: none;
+  max-height: 155px;
+  overflow: auto;
+}
+.usbQueue li,
+.usbKept {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+.usbQueue li {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+.usbQueue strong {
+  color: var(--hot);
+  white-space: nowrap;
+}
+.usbKept {
+  color: #82e7b5;
+  margin-top: 9px;
+}
 #usbLayers {
   grid-template-columns: repeat(8, 1fr);
   gap: 8px;
@@ -198,5 +232,23 @@
   }
   .usbBody aside p {
     margin-top: 9px;
+  }
+}
+@media (max-height: 500px) {
+  #usbPanel .dhead,
+  .usbBody,
+  .usbBody aside,
+  .usbBody section {
+    padding: 8px 12px;
+  }
+  .usbDevices + label,
+  .usbBody section > button,
+  .usbStats,
+  .usbLine {
+    margin-top: 8px;
+  }
+  .usbQueue {
+    max-height: 95px;
+    margin: 6px 0;
   }
 }

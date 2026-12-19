@@ -134,6 +134,22 @@ internal sealed class UsbAudio : IDisposable
                     var catalog = await Task.Run(store.Catalog);
                     result = new { catalog, free = store.Free, folder = store.Folder };
                     break;
+                case "reuse":
+                {
+                    if (Recording) throw new InvalidOperationException("Recording");
+                    var snapshot = data.GetProperty("snapshot").GetString() ?? "";
+                    var sources = data.GetProperty("sources");
+                    if (sources.GetArrayLength() is < 1 or > 192) throw new ArgumentException("Invalid sources");
+                    var rows = sources.EnumerateArray().Select(row => new PreviewStore.Source(
+                        row.GetProperty("key").GetString() ?? "", row.GetProperty("zone").GetInt32(),
+                        row.GetProperty("mask").GetInt32())).ToArray();
+                    result = await Task.Run(() =>
+                    {
+                        var target = store.Register(snapshot);
+                        return new { key = target, masks = store.Reuse(target, rows) };
+                    });
+                    break;
+                }
                 case "read":
                     var key = data.GetProperty("key").GetString() ?? "";
                     var zone = Zone();
