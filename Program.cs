@@ -31,6 +31,7 @@ sealed class EditorForm : Form
     MidiPort? port;
     LearnSpeech? speech;
     readonly LiveInstrument instrument;
+    readonly UsbAudio audio;
     CoreWebView2? edge;
     const string home = "https://td27.local/";
 #if DEBUG
@@ -41,6 +42,7 @@ sealed class EditorForm : Form
     public EditorForm()
     {
         instrument = new LiveInstrument(this, Reply);
+        audio = new UsbAudio(Reply, test);
         Text = "TD-27 Editor    ·    Kit Studio"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(16, 19, 23); StartPosition = FormStartPosition.CenterScreen;
         var s = Screen.PrimaryScreen!.WorkingArea;
@@ -49,7 +51,13 @@ sealed class EditorForm : Form
         if (!test && (s.Width <= 1600 || s.Height <= 1000)) WindowState = FormWindowState.Maximized;
         if (test) { StartPosition = FormStartPosition.Manual; Location = new Point(-2300, 0); Size = new Size(1480, 924); ShowInTaskbar = false; }
         Controls.Add(web);
-        FormClosed += (_, _) => { CloseSpeech(); port?.Dispose(); instrument.Dispose(); web.Dispose(); };
+        FormClosing += (_, e) =>
+        {
+            if (e.CloseReason != CloseReason.UserClosing || !audio.Recording) return;
+            e.Cancel = true;
+            Reply(new { type = "usbClose" });
+        };
+        FormClosed += (_, _) => { audio.Dispose(); CloseSpeech(); port?.Dispose(); instrument.Dispose(); web.Dispose(); };
         Shown += async (_, _) =>
         {
             int dark = 1; DwmSetWindowAttribute(Handle, 20, ref dark, 4);
@@ -74,7 +82,7 @@ sealed class EditorForm : Form
         edge.NewWindowRequested += (_, a) => a.Handled = true;
         edge.NavigationStarting += (_, a) =>
         {
-            if (a.Uri != home && a.Uri != home + "index.html") a.Cancel = true;
+            if (audio.Active || (a.Uri != home && a.Uri != home + "index.html")) a.Cancel = true;
             else CloseSpeech();
         };
         edge.AddWebResourceRequestedFilter("https://*/*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
@@ -114,6 +122,11 @@ sealed class EditorForm : Form
             {
                 using var j = JsonDocument.Parse(a.WebMessageAsJson); var p = j.RootElement;
                 var cmd = p.GetProperty("cmd").GetString();
+                if (cmd == "usbAudio")
+                {
+                    audio.Command(p, instrument.IsRunning);
+                    return;
+                }
                 if (cmd is "learnSpeak" or "learnSilence")
                 {
                     SpeechCommand(cmd, p);
@@ -121,7 +134,7 @@ sealed class EditorForm : Form
                 }
                 if (cmd != null && cmd.StartsWith("vst", StringComparison.Ordinal))
                 {
-                    if (!test || cmd == "vstList") instrument.Command(cmd, p, port != null);
+                    if (!test || cmd == "vstList") instrument.Command(cmd, p, port != null, audio.Active);
                     return;
                 }
                 switch (cmd)

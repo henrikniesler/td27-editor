@@ -1,7 +1,9 @@
 'use strict'
 const count = (n, f) => Array.from({ length: n }, (_, i) => f(i)),
   clamp = (n, a, b) => Math.max(a, Math.min(n, b)),
-  delay = (n) => new Promise((r) => setTimeout(r, n)),
+  delay = (n) => globalThis.usbStudio?.state.running && globalThis.document?.hidden
+    ? globalThis.usbStudio.rpc('wait', { ms: Math.round(n) })
+    : new Promise((r) => setTimeout(r, n)),
   padNum = (n, w = 3) => String(n).padStart(w, '0')
 const pads = [
     'Kick',

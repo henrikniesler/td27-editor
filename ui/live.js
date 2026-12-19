@@ -261,6 +261,8 @@ function instrumentAction(a) {
     case 'vstStartPreset':
     case 'vstStart': {
       if (!viCanLoad()) return
+      if (window.usbStudio?.state.online)
+        return alert(t('Stop USB monitoring first.', 'Zuerst USB-Monitoring stoppen.'))
       if (S.live) vi.input = -1
       Object.assign(vi, { state: 'loading', error: '', name: '', format: '' })
       const { host, plugin, output, input, latency, volume } = vi

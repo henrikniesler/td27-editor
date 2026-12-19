@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.16.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.17.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -15,7 +15,24 @@ An independent desktop editor for the Roland TD-27 running firmware 2.x. English
 3. Drag a dial horizontally. Click the value below a dial or next to a slider to enter a number. The A/B button stores A on the first click and lets you edit B. Click again to swap versions. Switching kits clears A/B and undo history.
 4. Save a single kit with **Ctrl+S** or select **Library → Save workspace**. Local edits also persist on this PC. Back up files separately before clearing the app profile.
 
-Factory titles and instrument IDs are lookup data. Offline demo kits use illustrative settings. The built-in synthesizer approximates sounds for auditioning. It does not contain Roland audio or reproduce the module's effects. Original TD-27 voices play on the connected module.
+Factory names and instrument IDs are lookup data. Offline demo kits have illustrative settings. The editor ships without Roland audio. It can play stereo recordings you make from your module. Where no matching take exists, the normal synth or local user sample preview applies.
+
+## Monitor the TD-27 through another interface
+
+1. Install the [Roland USB driver](https://www.roland.com/global/support/by_product/td-27/updates_drivers/). Set **SYSTEM → USB AUDIO → VENDOR** on the TD-27 and power-cycle after a change. Plug the headphones into your other interface.
+2. Unload the VSTi. Open **USB Audio → Monitor** in the status bar. Choose the TD-27 recording endpoint exposed by Windows. Use the stereo MASTER return, normally 1/2. Pairs are relative to the selected Windows endpoint. If the driver exposes a separate stereo MASTER device, select 1/2 there.
+3. Choose a separate ASIO interface, for example Focusrite USB ASIO, and the stereo pair feeding your headphones. A Windows WASAPI playback device is also supported. Start quietly and click **Start monitoring**. The meter shows the input before listen gain. Closing this panel keeps monitoring active. **Stop monitoring** releases both devices.
+4. Use **Connect MIDI** to read the active kit. With USB monitoring on, clicking a pad sends a note even in read-only mode. Parameter edits still require live write permission. The module synthesizes the sound and its analog output routing stays unchanged. Keep speaker volume low and avoid returning the monitor mix to the input.
+
+Monitoring uses a shared Windows capture endpoint, a stereo buffer and sample-rate conversion for independent clocks. It is designed for auditioning. If the TD-27 input is missing, check Windows recording devices, access for desktop apps and the Roland driver. If ASIO is busy, close the other client or choose a separate WASAPI output. For USB routing see the [TD-27 Reference Manual, p. 59](https://static.roland.com/assets/media/pdf/TD-27_Reference_eng02_W.pdf).
+
+## Record only the active kit
+
+- From **USB Audio → Auto capture**, choose the module's MASTER return. Keep intended effects on. Stop music, the metronome and MIDI thru. Check the level first with **One zone**. Select **Whole kit · fill missing takes** to complete the current kit. Recording starts only on confirmation. You can capture with monitoring off.
+- The editor reads the active kit again and triggers its assigned notes at velocities 16, 32, 48, 64, 80, 96, 112 and 127. Up to 24 primary zones include separate split rims. Disabled, ambiguous and muted assignments or intentionally silent layers are skipped. Alternate articulations such as closed hi-hat and cross-stick are outside the primary zone set. Each take contains the stereo mix with both layers and active processing. Recording sends no parameter writes or kit changes.
+- Leave the kit idle. A kit change, an incoming strike, clipping or a failed read interrupts the run. Silent takes are retried once. **Stop after take** keeps completed files. A new run can fill gaps. Use the explicit re-record options when replacing takes, for example after changing USB gain or the audio in a user sample slot.
+- **Offline library** plays individual velocities through the Windows default output. Disconnect MIDI and use **Open kit offline** to load the recorded settings in their original local slot. Confirm before replacing an existing offline kit. Pad hits use the nearest recorded velocity for the matching kit version. An edit changes that match. Undo to return to the recording or capture the edited kit on the module.
+- Stereo 16-bit WAVs and kit settings live in `%LOCALAPPDATA%\TD27-KitStudio\KitPreviews\v1`. File exports and the 500 user-sample slots are separate. The match includes slot and kit parameters, but cannot detect changes to external routing or user sample audio. Long tails can be cut at the 3.7 or 7.8 second capture window. These are isolated hits, without real-time modelling of interacting pads.
 
 ## Play a live VST3 instrument
 
@@ -145,9 +162,15 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.16.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.17.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
 **Hosts vergleichen.** NAudio bleibt Standard. Der optionale **Universal Host (C++)** ist separat im privaten Test verfügbar. Falls vorhanden, `VST3-Host.exe` neben die Editor-EXE legen. Unter **VSTi** die Liste aktualisieren, Host und Instrument wählen und spielen. Warte, bis die Schlagzahl aktualisiert ist. Wähle **Entladen**, wechsle den Host und lade dasselbe Preset. Vergleiche bei gleicher Abtastrate, Blockgröße und denselben Geräten. Mittelwert und Maximum erfassen die Zeit von der MIDI-Brücke bis zum geplanten Sample im Audioblock. Die hörbare Verzögerung am Kopfhörer hängt zusätzlich von Modul, USB, Plug-in und Audiogerät ab. Mit den VSTi-Einstellungen speicherst du auch den Host im Aufbau. Aufbauten ohne Host-Angabe verwenden NAudio. Aufbauten mit dem früheren Lab Player öffnen ihr vorhandenes Preset im Universal Host.
+
+**Kopfhörer am zweiten Interface lassen.** Am TD-27 **SYSTEM → USB AUDIO → VENDOR** einstellen, nach einer Änderung neu starten und den Roland-Treiber verwenden. VSTi entladen. Unten **USB Audio → Abhören** öffnen. Den Windows-Aufnahmeeingang des TD-27 mit dem MASTER-Mix wählen, üblicherweise 1/2. Als Ausgang beispielsweise **Focusrite USB ASIO** mit dem Kopfhörer-Kanalpaar auswählen. Leise starten. Das Fenster darfst du schließen. Mit **MIDI verbinden** das aktive Kit lesen und ein Pad anklicken. Zum Vorhören reicht bei aktivem Monitoring der Lesemodus. Der Abhörpegel verändert die Aufnahme nicht. Die analogen Modulausgänge bleiben wie eingestellt. Keine Schleife zurück in den Eingang legen.
+
+**Nur das aktuelle Kit aufnehmen.** Unter **USB Audio → Serienaufnahme** zunächst **Eine Zone** testen. Dann **Ganzes Kit · Fehlendes ergänzen** wählen und die Aufnahme bestätigen. Das Modul spielt bis zu 24 eindeutige Zonen selbst an, einschließlich getrennter Rim-Zonen. Jede Zone erhält acht Anschlagstärken von 16 bis 127, soweit die Layer hörbar sind. Main, Sub und Effekte landen gemeinsam im Stereo-Mix. Die Aufnahme benötigt keine Schreibfreigabe. Click, Musik und MIDI Thru ausschalten und währenddessen das Kit nicht spielen. Ein Stopp erhält vollständige Aufnahmen. Stumme, ausgeschaltete oder mehrdeutige Noten können fehlen. Zusätzliche Spieltechniken wie Hi-Hat-Pedal und Cross-Stick werden nicht separat erfasst.
+
+**Offline hören.** In **USB Audio → Offline-Bibliothek** kannst du jede Aufnahme über den Windows-Standardausgang anhören. Nach dem Trennen der MIDI-Verbindung öffnest du den passenden Stand mit **Kit offline öffnen**. Vor dem Ersetzen eines vorhandenen lokalen Kits erscheint eine Rückfrage. Aufnahmen liegen unter `%LOCALAPPDATA%\TD27-KitStudio\KitPreviews\v1`. Jede Version hat eigene Dateien. Bei geänderten Kit-Einstellungen hörst du wieder die normale Vorschau. Externe Pegeländerungen und ausgetauschte WAVs im gleichen User-Sample-Slot erfordern eine manuelle Neuaufnahme.
 
 **VST-Instrument spielen.** Klicke oben auf **VSTi** und wähle ein installiertes VST3-Instrument für Windows x64. Lade nur vertrauenswürdige Plug-ins. Ohne Modul kannst du die Bildschirm-Pads nutzen. Zum Spielen mit Hardware wählst du den MIDI-Eingang des Moduls oder verwendest die bestehende Verbindung im Lesemodus. Stelle einen Audioausgang und eine niedrige Lautstärke ein. Wähle **Instrument laden → Snare testen**. Über **Plug-in öffnen** erreichst du die Klänge und die Notenzuordnung. Schließe den Einstellungsdialog und klicke auf die Pads. **Panik** schaltet die Wiedergabe bis zur nächsten Note stumm. Mit **Entladen** gibst du das Audiogerät frei.
 
@@ -179,7 +202,7 @@ Sobald die Kick erkannt wurde, überspringst du ein Pad mit drei deutlichen Kick
 
 Bei einem Split beide Pads einzeln testen. A entspricht Head oder Bow, B entspricht Rim oder Edge. Für einen neuen Split wählst du bei einem Randtreffer zwischen **2× Mono** und einem einzelnen Pad mit zwei Zonen. Ein belegter Eingang zeigt den vorgeschlagenen Tausch. Mehrdeutige Noten bleiben ohne Zuordnung. Wenn keine Note ankommt, MIDI-Versand, Noteneinstellung und Splitter prüfen. Andere MIDI-Quellen während des Anlernens pausieren.
 
-**Klänge bearbeiten.** Pad anklicken und rechts das Instrument wählen. Über Main und Sub kannst du zwei Sounds kombinieren. Die Vorschau erzeugt eigene Klänge. Die Werksnamen dienen der Orientierung, die Demowerte sind Beispiele. Für den Originalklang und die Effekte brauchst du das Modul. Ziehe einen Drehregler waagerecht oder klicke auf die Zahl. Mit Strg+S sicherst du das Kit. Unter **Bibliothek** kannst du das Projekt sichern oder kompatible Dateien importieren.
+**Klänge bearbeiten.** Pad anklicken und rechts das Instrument wählen. Über Main und Sub kannst du zwei Sounds kombinieren. Die Werksnamen dienen der Orientierung, die Demowerte sind Beispiele. Zum Prüfen deiner Live-Änderungen hörst du das Modul über USB Audio ab. Ziehe einen Drehregler waagerecht oder klicke auf die Zahl. Mit Strg+S sicherst du das Kit. Unter **Bibliothek** kannst du das Projekt sichern oder kompatible Dateien importieren.
 
 **Samples vorbereiten.** WAVs per Drag-and-drop in Samples einfügen, zuschneiden und als WAV oder ZIP exportieren. Den Ordner `IMPORT` auf der SD-Karte nutzen. ZIP vorher entpacken. Am Modul über **USER SAMPLE → IMPORT** laden. Bei Dateinamen wie `U401_Kick.wav` kannst du freie Plätze in der lokalen Bibliothek beim Import zuordnen. Vergleiche die U-Nummern am Modul und weise sie dem Pad zu. Kitdateien enthalten nur Verweise auf die Sample-Plätze.
 
@@ -201,6 +224,10 @@ node tests/hits.cjs
 node tests/learn.cjs
 node tests/voice.cjs
 node tests/presets.cjs
+node tests/capture-midi.cjs
+node tests/kit-previews.cjs
+dotnet run --project tests/input/Input.csproj
+dotnet run --project tests/monitor/Monitor.csproj
 dotnet run --project tests/Audio/Audio.csproj
 dotnet publish TD27.csproj -c Release -r win-x64 --self-contained true
 ```

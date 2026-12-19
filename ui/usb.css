@@ -1,0 +1,202 @@
+#status .usbLaunch {
+  height: 24px;
+  font-size: 12px;
+  padding: 2px 9px;
+  color: var(--text);
+}
+#status .usbLaunch .ico,
+#usbTitle .ico {
+  color: var(--hot);
+}
+#status .usbLaunch.online {
+  background: #173028;
+  border-color: #3b8567;
+  color: #82e7b5;
+}
+#status .usbLaunch.online .ico {
+  color: inherit;
+}
+#usbPanel {
+  width: min(820px, 94vw);
+  max-height: 94vh;
+}
+#usbPanel .dhead {
+  gap: 16px;
+}
+#usbTitle,
+#usbPanel .dhead > div:last-child {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.usbBody {
+  padding: 18px 20px;
+}
+.usbBody section,
+.usbBody aside {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  min-width: 0;
+  background: #171c22;
+}
+.usbBody aside {
+  background: #21282f;
+}
+.usbBody h3 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text);
+}
+.usbBody section p,
+.usbBody aside p {
+  color: #bfc9d3;
+  line-height: 1.55;
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+.usbCols,
+.usbDevices,
+.usbFind,
+.usbGain,
+.usbLevel,
+#usbLayers {
+  display: grid;
+  gap: 12px;
+  align-items: end;
+}
+.usbCols {
+  grid-template-columns: minmax(0, 1.53fr) minmax(0, 1fr);
+  align-items: stretch;
+}
+.usbDevices {
+  grid-template-columns: minmax(0, 1fr) 100px;
+}
+.usbBody label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: #b4c1ce;
+  font-size: 13px;
+}
+.usbBody select {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  color: #f0f3f5;
+}
+.usbDevices + .usbDevices,
+.usbDevices + label,
+.usbBody section > button,
+.usbActions {
+  margin-top: 17px;
+}
+.usbBody section > select {
+  margin-top: 8px;
+}
+.usbGain,
+.usbLevel {
+  grid-template-columns: 100px 1fr 73px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 18px 0;
+}
+.usbGain b,
+.usbLevel b {
+  text-align: right;
+  color: var(--text);
+}
+.usbLevel > div {
+  background: #323b43;
+  border-radius: 5px;
+  height: 7px;
+  overflow: hidden;
+}
+#usbPeak {
+  display: block;
+  height: 100%;
+  width: 0;
+  transition: width 80ms;
+  background: #6dd9ab;
+}
+#usbPeak.clip {
+  background: #ff6845;
+}
+.usbActions,
+.usbStats {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.usbStats {
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 13px;
+  margin: 14px 0 6px;
+}
+.usbStats:first-child {
+  margin-top: 0;
+}
+.usbStats b {
+  color: var(--text);
+  font-size: 14px;
+}
+.usbStats + .usbStats {
+  margin-top: 4px;
+}
+.usbLine,
+.usbPath,
+#usbMessage:not(:empty) {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 14px;
+  overflow-wrap: anywhere;
+}
+.usbPath {
+  user-select: text;
+  font-family: Consolas, monospace;
+}
+#usbMessage:not(:empty) {
+  color: #82e7b5;
+}
+#usbMessage.bad:not(:empty) {
+  color: #ff9979;
+}
+#usbPanel progress {
+  width: 100%;
+  height: 9px;
+  accent-color: var(--accent);
+}
+.usbFind {
+  grid-template-columns: 1.2fr 1fr;
+  margin-top: 16px;
+}
+.usbBody summary {
+  cursor: pointer;
+  color: var(--hot);
+}
+#usbLayers {
+  grid-template-columns: repeat(8, 1fr);
+  gap: 8px;
+}
+#usbLayers button {
+  height: 48px;
+  color: var(--hot);
+}
+#usbLayers button:disabled {
+  color: var(--muted);
+}
+@media (max-height: 700px) {
+  #usbPanel .dhead,
+  .usbBody,
+  .usbBody aside,
+  .usbBody section {
+    padding: 12px;
+  }
+  .usbBody aside p {
+    margin-top: 9px;
+  }
+}

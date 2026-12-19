@@ -19,6 +19,7 @@ internal sealed class LiveInstrument : IDisposable
     volatile bool manualInput, playing;
     int generation;
     bool running, disposed;
+    public bool IsRunning => running;
 
     public LiveInstrument(Form owner, Action<object> reply, string? store = null)
     {
@@ -317,11 +318,13 @@ internal sealed class LiveInstrument : IDisposable
             bridge.Send([(byte)(0x80 + channel), (byte)note, 0]);
     }
 
-    public void Command(string cmd, JsonElement request, bool connected)
+    public void Command(string cmd, JsonElement request, bool connected, bool usbActive = false)
     {
         try
         {
             int Read(string key) => request.GetProperty(key).GetInt32();
+            if (usbActive && cmd is "vstStart" or "vstStartPreset" or "vstLoadPreset")
+                throw new InvalidOperationException("Stop USB monitoring first. / Zuerst USB-Monitoring stoppen.");
             switch (cmd)
             {
                 case "vstList": if (running) ReportList(); else Discover(); break;

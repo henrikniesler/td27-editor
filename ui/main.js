@@ -66,7 +66,7 @@ function ports() {
         'USB COMPUTER verwenden oder beide MIDI-Kabel über ein Interface anschließen. Passende Ports wählen. Vor Änderungen prüft der Editor die Kennung und liest das aktive Kit.',
       ) +
       '</p>' +
-      btn('monitor', 'MIDI Monitor'),
+      btn('monitor', 'MIDI Monitor') + ' ' + btn('usb', ico('wave') + 'USB Audio'),
   )
   if (!S.live) {
     renderPorts()
@@ -161,8 +161,8 @@ function help() {
     t('Getting started', 'Erste Schritte'),
     '<h3>01  ·  Offline</h3><p>' +
       t(
-        'Click a drum or press Space. Factory kit titles are a reference. Demo parameters are illustrative. The synthesized preview approximates selected controls, with no Roland samples or DSP emulation.',
-        'Trommel anklicken oder Leertaste drücken. Werksnamen dienen als Orientierung. Die Demowerte sind Beispiele. Die synthetische Vorschau berücksichtigt ausgewählte Regler und enthält keine Roland-Samples oder Effektemulation.',
+        'Click a drum or press Space. Offline pads play your local TD-27 recordings if available. Other internal sounds use synthesis. Open USB Audio below to monitor the module or record previews.',
+        'Trommel anklicken oder Leertaste drücken. Offline hörst du deine lokalen TD-27-Aufnahmen, für fehlende interne Sounds den Synthesizer. Unten unter USB Audio kannst du das Modul abhören und Vorschauen aufnehmen.',
       ) +
       '</p><h3>02  ·  MIDI</h3><p>' +
       t(
@@ -373,6 +373,10 @@ async function act(a, x, e) {
   }
   if (link.busy) return
   if (learnSession) return learnAction(a, j)
+  if (a === 'usb') {
+    if (dlg.open) dlg.close()
+    return openUsbAudio()
+  }
   if (a === 'padLearn') return openPadLearn()
   if (a.startsWith('vst')) return instrumentAction(a)
   if (a === 'layouts') return openPresets()
@@ -611,6 +615,7 @@ async function act(a, x, e) {
         break
       }
       dlg.close()
+      link.capturePorts = [S.ins[input], S.outs[output]]
       sendHost('open', { input, output })
       break
     }
@@ -736,13 +741,14 @@ document.addEventListener('change', (e) => {
   render()
 })
 document.addEventListener('keydown', (e) => {
-  if ($('#layoutLibrary').open) return
+  if ($('#layoutLibrary').open || $('#usbPanel')?.open) return
   if (dlg.open) {
     if (e.key === 'Enter' && e.target.id === 'newName') dlg.querySelector('[data-do="nameDo"]').click()
     return
   }
   if (e.key === 'Escape') {
     window.stopTd27Samples?.()
+    window.usbStudio?.stop()
     if (vi.state === 'ready') sendHost('vstPanic')
   }
   if (link.busy || e.target.matches('input,textarea,select,[contenteditable]') || S.tab === 'samples') return

@@ -1,0 +1,228 @@
+// Synthetic packets only. Never enumerate, open or record an actual audio device.
+using NAudio.CoreAudioApi;
+using NAudio.Wave;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+static void Check(bool value)
+{
+    if (!value) throw new InvalidOperationException("Audio input assertion failed.");
+}
+
+static void Throws<T>(Action action) where T : Exception
+{
+    try { action(); }
+    catch (T) { return; }
+    throw new Exception($"Expected {typeof(T).Name}.");
+}
+
+const int rate = 48000;
+var format = WaveFormat.CreateIeeeFloatWaveFormat(rate, 6);
+Throws<InvalidOperationException>(() => new StereoCapture(format, -1));
+Throws<InvalidOperationException>(() => new StereoCapture(format, 3));
+var capture = new StereoCapture(format, 2);
+float[]? monitor = null;
+capture.Samples += data => monitor = data;
+float[] frames = new float[6 * rate / 4];
+for (int i = 0; i < frames.Length; i += 6)
+{
+    frames[i] = 1; // unrelated, clipped channel
+    if (i < 6 * rate / 25) continue;
+    frames[i + 4] = -0.5f;
+    frames[i + 5] = 0.125f;
+}
+
+var packet = MemoryMarshal.AsBytes(frames.AsSpan()).ToArray();
+long frame = 0;
+void Send(AudioClientBufferFlags flags = 0)
+{
+    capture.Receive(packet, flags, frame, 0);
+    frame += frames.Length / 6;
+}
+
+Send(AudioClientBufferFlags.Silent);
+Check(monitor!.All(x => x == 0) && capture.Peak == 0);
+capture.Begin();
+Throws<InvalidOperationException>(capture.Begin);
+Send();
+Check(monitor!.Length == rate / 2 && monitor[^2] == -0.5f && monitor[^1] == 0.125f && capture.Peak == 0.5f);
+using (var wav = new WaveFileReader(new MemoryStream(capture.Finish())))
+{
+    Check(wav.WaveFormat.Encoding == WaveFormatEncoding.Pcm && wav.WaveFormat.Channels == 2 &&
+          wav.WaveFormat.BitsPerSample == 16 && wav.WaveFormat.SampleRate == rate);
+    Check(wav.Length == 4 * (rate / 4 - rate / 25 + rate / 250));
+    var data = new byte[wav.Length];
+    wav.ReadExactly(data);
+    var pcm = MemoryMarshal.Cast<byte, short>(data);
+    Check(pcm[0] == 0 && pcm[2 * rate / 250] == -16384 && pcm[2 * rate / 250 + 1] == 4096);
+    Check(pcm[^1] == 0 && pcm[^2] == 0);
+}
+Console.WriteLine("PASS | USB channels 5/6, stereo monitoring and PCM WAV with preserved levels and trimmed onset");
+
+capture.Begin();
+Send(AudioClientBufferFlags.Silent);
+Throws<InvalidDataException>(() => capture.Finish());
+capture.Begin();
+Send(AudioClientBufferFlags.DataDiscontinuity);
+Throws<InvalidOperationException>(() => capture.Finish());
+capture.Begin();
+frame += 1;
+Send();
+Throws<InvalidOperationException>(() => capture.Finish());
+capture.Begin();
+Throws<InvalidOperationException>(() => capture.Finish());
+capture.Begin();
+Send();
+capture.Cancel();
+Throws<InvalidOperationException>(() => capture.Finish());
+capture.Begin();
+for (int i = 0; i < 61; i++) Send();
+Throws<InvalidOperationException>(() => capture.Finish());
+var clipped = new StereoCapture(format);
+clipped.Begin();
+clipped.Receive(packet, 0, 0, 0);
+Throws<InvalidOperationException>(() => clipped.Finish());
+capture.Begin();
+Send();
+capture.Fail("Disconnected");
+Throws<InvalidOperationException>(() => capture.Finish());
+Throws<InvalidOperationException>(capture.Begin);
+Console.WriteLine("PASS | silence, dropped packets, short/aborted and oversized takes, clipping and disconnection");
+
+foreach (int bits in new[] {16, 24, 32})
+{
+    var mono = new StereoCapture(new WaveFormat(44100, bits, 1));
+    float[]? samples = null;
+    mono.Samples += x => samples = x;
+    byte[] input = new byte[2 * bits / 8];
+    input[bits / 8 - 1] = 0xc0;
+    input[^1] = 0x20;
+    mono.Receive(input, 0, 0, 0);
+    Check(samples is [-0.5f, -0.5f, 0.25f, 0.25f]);
+}
+var invalid = new StereoCapture(new WaveFormatExtensible(rate, 32, 2));
+float[] values = [float.NaN, 0];
+invalid.Receive(MemoryMarshal.AsBytes(values.AsSpan()), 0, 0, 0);
+Check(invalid.Error != null);
+Console.WriteLine("PASS | 16/24/32-bit mono PCM conversion and invalid float rejection");
+
+// Use a fresh directory, never the application's private preview library.
+static string Kit(int slot, int revision)
+{
+    var blocks = new SortedDictionary<int, int[]>();
+    void Pages(int first, int count, int size)
+    {
+        for (int i = first; i < first + count; ++i)
+            blocks.Add((4 << 21) + slot * 32768 + i * 128, new int[size]);
+    }
+    Pages(0, 1, 52); Pages(1, 1, 164); Pages(3, 1, 23); Pages(4, 1, 19);
+    foreach (int i in new[] {16, 18, 20}) Pages(i, 1, 134);
+    Pages(32, 24, 46); Pages(64, 24, 27); Pages(96, 24, 27);
+    Pages(128, 24, 33); Pages(160, 24, 33); Pages(192, 12, 11);
+    Pages(224, 1, 86); Pages(240, 1, 83);
+    blocks.First().Value[0] = revision;
+    return JsonSerializer.Serialize(new { format = "TD27-Studio/1", slot, source = "module", blocks });
+}
+
+var temp = Directory.CreateTempSubdirectory("TD27-PreviewStore-");
+try
+{
+    var store = new PreviewStore(temp.FullName);
+    int[] velocities = [16, 32, 48, 64, 80, 96, 112, 127];
+    Check(PreviewStore.Velocities.SequenceEqual(velocities));
+    Check(store.Catalog().Length == 0);
+    var snapshot = Kit(0, 1);
+    var key = store.Register(snapshot);
+    var revision = store.Register(Kit(0, 2));
+    var other = store.Register(Kit(99, 1));
+    Check(key.Length == 64 && key != revision && key != other && revision != other);
+    Check(key == store.Register(snapshot) && store.Catalog().Length == 3);
+    foreach (string bad in new[] { "{}", "[", Kit(100, 1), Kit(0, 128),
+        snapshot.Replace("module", "file"), snapshot.Replace("8388608", "8388609"),
+        snapshot.Replace("\"slot\":0", "\"slot\":0,\"slot\":0") })
+        Throws<InvalidDataException>(() => store.Register(bad));
+
+    int[] Masks(string id)
+    {
+        var entries = JsonSerializer.SerializeToElement(new PreviewStore(temp.FullName).Catalog());
+        var entry = entries.EnumerateArray().Single(x => x.GetProperty("key").GetString() == id);
+        Check(entry.GetProperty("snapshot").GetString() == (id == key ? snapshot : id == revision ? Kit(0, 2) : Kit(99, 1)));
+        return entry.GetProperty("masks").Deserialize<int[]>()!;
+    }
+    var source = new StereoCapture(WaveFormat.CreateIeeeFloatWaveFormat(rate, 2));
+    var layers = new List<byte[]>();
+    var expected = new int[24];
+    for (int bit = 0; bit < velocities.Length; bit++)
+    {
+        int velocity = velocities[bit];
+        var stereo = new float[rate / 2];
+        for (int i = 0; i < stereo.Length; i += 2)
+            stereo[i] = stereo[i + 1] = MathF.Sin(i * 0.01f) * velocity / 256f;
+        source.Begin();
+        source.Receive(MemoryMarshal.AsBytes(stereo.AsSpan()), 0, bit * (stereo.Length / 2), 0);
+        var layer = source.Finish();
+        layers.Add(layer);
+        for (int zone = 0; zone < 24; ++zone)
+        {
+            string path = store.FileFor(key, zone, velocity);
+            Check(Path.GetRelativePath(temp.FullName, path) == Path.Combine(key, $"{zone:D2}-{velocity:D3}.wav"));
+            store.Save(key, zone, velocity, layer);
+            Check(store.Read(key, zone, velocity).SequenceEqual(layer));
+            expected[zone] |= 1 << bit;
+        }
+        Check(Masks(key).SequenceEqual(expected));
+    }
+
+    Check(Masks(revision).All(mask => mask == 0) && Masks(other).All(mask => mask == 0));
+    store.Save(revision, 0, 16, layers[3]);
+    store.Save(key, 0, 16, layers[7]);
+    Throws<InvalidDataException>(() => store.Save(key, 0, 16, layers[0][..^4]));
+    Check(store.Read(key, 0, 16).SequenceEqual(layers[7]) && store.Read(revision, 0, 16).SequenceEqual(layers[3]));
+    Throws<FileNotFoundException>(() => store.Read(other, 0, 16));
+    Check(Masks(revision) is [1, ..] && Masks(revision).Sum() == 1 && Masks(other).Sum() == 0);
+    Check(!temp.EnumerateFiles("*.part", SearchOption.AllDirectories).Any());
+    foreach (var (zone, velocity) in new[] { (-1, 16), (24, 16), (1, -1), (1, 0), (1, 17), (1, 128) })
+        Throws<ArgumentOutOfRangeException>(() => store.FileFor(key, zone, velocity));
+    foreach (string bad in new[] { "", key.ToUpperInvariant(), key[1..], key + "0", "../" + key, new string('g', 64) })
+    {
+        Throws<ArgumentException>(() => store.FileFor(bad, 0, 16));
+        Throws<ArgumentException>(() => store.Read(bad, 0, 16));
+        Throws<ArgumentException>(() => store.Save(bad, 0, 16, layers[0]));
+    }
+
+    foreach (string file in new[] {"24-016.wav", "02-017.wav", "03-016.wav.part"})
+        File.WriteAllBytes(Path.Combine(temp.FullName, other, file), layers[0]);
+    Check(Masks(other).Sum() == 0);
+    var corrupt = layers[2].ToArray();
+    corrupt[0] = 0;
+    File.WriteAllBytes(store.FileFor(key, 23, 48), corrupt);
+    File.WriteAllBytes(store.FileFor(key, 0, 112), layers[6][..^4]);
+    Throws<InvalidDataException>(() => store.Read(key, 23, 48));
+    Throws<InvalidDataException>(() => store.Read(key, 0, 112));
+    expected[23] &= ~(1 << 2);
+    expected[0] &= ~(1 << 6);
+    Check(store.Register(snapshot) == key && Masks(key).SequenceEqual(expected));
+
+    var future = DateTimeOffset.UtcNow.AddDays(1);
+    File.SetLastWriteTimeUtc(store.FileFor(revision, 0, 16), future.UtcDateTime);
+    var listing = JsonSerializer.SerializeToElement(store.Catalog());
+    Check(listing[0].GetProperty("key").GetString() == revision && listing[0].GetProperty("updated").GetInt64() == future.ToUnixTimeMilliseconds());
+    Check(!listing.GetRawText().Contains(temp.Name));
+    string manifest = Path.Combine(temp.FullName, revision, "kit.json");
+    File.WriteAllText(manifest, snapshot);
+    Throws<InvalidDataException>(() => store.Register(Kit(0, 2)));
+    Throws<InvalidDataException>(() => store.Read(revision, 0, 16));
+    Check(File.ReadAllText(manifest) == snapshot);
+    File.WriteAllText(Path.Combine(temp.FullName, other, "kit.json"), "{");
+    Check(store.Catalog().Length == 1 && Masks(key).SequenceEqual(expected));
+    Console.WriteLine("PASS | isolated kit revisions, 24 zones × 8 velocities, resume, replacement, damaged files and path bounds");
+}
+finally
+{
+    foreach (var dir in temp.EnumerateDirectories())
+    {
+        foreach (var file in dir.EnumerateFiles()) file.Delete();
+        dir.Delete();
+    }
+    temp.Delete();
+}

@@ -143,7 +143,9 @@ function renderStatus() {
         ' · ' +
         (vi.state === 'ready'
           ? t('Pad preview', 'Pad-Vorschau')
-          : t('Synthesized preview', 'Synthetische Vorschau'))) +
+          : window.usbStudio?.matchingKit()?.masks[S.z]
+            ? t('Recorded kit · WAV', 'Kit-Aufnahme · WAV')
+            : t('Synthesized preview', 'Synthetische Vorschau'))) +
     (vi.state === 'ready' ? ' · <b class="instOn">VSTi · ' + esc(vi.name) + '</b>' : '') +
     '</span>' +
     '<div class="space"></div><span class="meter"><i id="level"></i></span><span id="vel">' +
@@ -151,8 +153,10 @@ function renderStatus() {
     '  ' +
     S.vel +
     '</span><span class="split"></span>' +
+    btn('usb', ico('wave', 15) + (window.usbStudio?.state.online ? 'USB · MON' : 'USB Audio'), '',
+      'usbLaunch ' + (window.usbStudio?.state.online ? 'online' : '')) +
     btn('monitor', 'MIDI  ↓ ' + link.inCount + '   ↑ ' + link.outCount, '', 'plain') +
-    '<span class="split"></span>v0.16.0'
+    '<span class="split"></span>v0.17.0'
   let busyEl = $('#busy')
   if (link.busy && !busyEl) {
     busyEl = document.createElement('div')

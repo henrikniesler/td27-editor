@@ -1,4 +1,4 @@
-// Standalone audition voices. No samples, MIDI or hardware writes.
+// Offline audition bus. Prefer a local hardware take, then fall back to synthesis.
 ;(() => {
   'use strict'
   let engine
@@ -308,6 +308,10 @@
       hiss(4300, 0.86, (rim ? 0.67 : 0.42) * bright, 0.052)
     }
     if (ctx.state === 'suspended') ctx.resume().catch(() => {})
+  }
+  window.playKitTake = (p) => {
+    if (!engine || engine.ctx.state === 'closed') engine = makeEngine()
+    return window.usbStudio.play(engine.ctx, engine.master, p)
   }
   window.demoHit = voice
 })()

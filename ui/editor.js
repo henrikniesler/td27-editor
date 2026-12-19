@@ -544,6 +544,7 @@ link.onVoice = (b) => {
     S.z !== z &&
     ['kit', 'mix', 'fx', 'sys'].includes(S.tab) &&
     !$('dialog').open &&
+    !$('#usbPanel')?.open &&
     !$('#layoutLibrary')?.open &&
     !document.activeElement?.matches('input,select')
   ) {
@@ -613,7 +614,7 @@ function audition(z = S.z, velocity = S.velocity) {
   }
   if (vi.state === 'loading' || vi.state === 'stopping') return
   if (S.live) {
-    if (!link.arm || liveKit !== S.kit || link.busy)
+    if ((!link.arm && !window.usbStudio?.state.online) || liveKit !== S.kit || link.busy || !link.verified)
       return toast(
         t(
           'Enable live mode and select the active module kit.',
@@ -631,6 +632,13 @@ function audition(z = S.z, velocity = S.velocity) {
     return
   }
   if (S.mute.has(selectedBase(z)) || (S.solo.size && !S.solo.has(selectedBase(z)))) return
+  const recorded = window.usbStudio?.matchingKit()
+  if (recorded?.masks[z]) {
+    if (!captureZoneAudible(db, k, z, velocity)) return
+    // Both layers, pan and effects are already in the module's stereo mix.
+    return window.playKitTake({ kit: recorded, zone: z, velocity }).catch(() =>
+      toast(t('Recording unavailable. Refresh USB Audio.', 'Aufnahme fehlt. USB Audio aktualisieren.')))
+  }
   let c = db[k.common[z]]
   for (let l = 0; l <= Number(c[7] === 1); l++) {
     const b = db[k.inst[l][z]],

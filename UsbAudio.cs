@@ -1,0 +1,212 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+// All device lifetime changes run on the editor STA. Only immutable takes and
+// file lookups cross to the worker pool. No audio failure tears down MIDI.
+internal sealed class UsbAudio : IDisposable
+{
+    [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+    readonly Action<object> reply;
+    readonly bool test;
+    readonly PreviewStore store;
+    readonly System.Windows.Forms.Timer poll = new() { Interval = 90 };
+    AudioInput? input;
+    MonitorOutput? output;
+    string? inputKey;
+    int inputPair;
+    bool disposed;
+    string? captureFault;
+    string? kitKey;
+    byte[]? pendingAudio;
+    (int zone, int velocity)? take;
+    public bool Recording { get; private set; }
+    public bool Active => Recording || output != null;
+
+    public UsbAudio(Action<object> reply, bool test)
+    {
+        this.reply = reply;
+        this.test = test;
+        store = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "TD27-KitStudio", test ? "TestKitPreviews" : "KitPreviews", "v1"));
+        poll.Tick += (_, _) => Meter();
+    }
+
+    void Meter()
+    {
+        var error = input?.Error ?? output?.Error;
+        if (!string.IsNullOrEmpty(error))
+        {
+            if (Recording) captureFault = error;
+            CloseDevices();
+            reply(new { type = "usbFault", error });
+            return;
+        }
+        if (input != null) reply(new { type = "usbMeter", peak = input.Peak });
+    }
+
+    void CloseDevices()
+    {
+        poll.Stop();
+        var sink = output;
+        output = null;
+        if (sink != null)
+        {
+            if (input != null) input.Samples -= sink.Feed;
+            try { sink.Dispose(); } catch { }
+        }
+        take = null;
+        pendingAudio = null;
+        var source = input;
+        input = null;
+        inputKey = null;
+        try { source?.Dispose(); } catch { }
+    }
+
+    AudioInput Source()
+    {
+        if (captureFault != null || input == null || input.Error != null)
+            throw new InvalidOperationException(captureFault ?? input?.Error ?? "No USB audio input");
+        return input;
+    }
+
+    void Connect(JsonElement data, bool monitor)
+    {
+        if (test || Recording || (monitor && output != null)) throw new InvalidOperationException("Audio busy");
+        var key = data.GetProperty("input").GetString();
+        int pair = data.GetProperty("inputPair").GetInt32();
+        if (string.IsNullOrWhiteSpace(key) || pair is < 0 or > 31) throw new ArgumentException("Input");
+        if (input != null && (key != inputKey || pair != inputPair))
+            throw new InvalidOperationException("Stop monitoring before changing input");
+        try
+        {
+            captureFault = null;
+            input ??= new AudioInput(key, pair);
+            inputKey = key;
+            inputPair = pair;
+            var source = Source();
+            if (monitor)
+            {
+                string sink = data.GetProperty("output").GetString() ?? "";
+                if (sink.Length == 0 || sink == "wasapi:" + key) throw new ArgumentException("Output");
+                output = new MonitorOutput(sink, source.Rate, data.GetProperty("outputPair").GetInt32(), Gain(data));
+                source.Samples += output.Feed;
+            }
+            else
+            {
+                Directory.CreateDirectory(store.Folder);
+                if (store.Free < data.GetProperty("seconds").GetInt32() * (long)source.Rate * 4 + 128L * 1024 * 1024)
+                    throw new IOException("Disk full");
+                kitKey = store.Register(data.GetProperty("snapshot").GetString() ?? "");
+                Recording = true;
+                SetThreadExecutionState(0x80000001); // Keep the PC awake, allow its display to turn off.
+            }
+            poll.Start();
+        }
+        catch
+        {
+            if (output == null) CloseDevices();
+            throw;
+        }
+    }
+
+    static float Gain(JsonElement data) => Math.Clamp(data.GetProperty("volume").GetInt32(), 0, 100) / 100f;
+
+    public async void Command(JsonElement data, bool vst)
+    {
+        long request = 0;
+        try
+        {
+            request = data.GetProperty("request").GetInt64();
+            var op = data.GetProperty("op").GetString();
+            object? result = null;
+            int Zone() => data.GetProperty("zone").GetInt32();
+            int Velocity() => data.GetProperty("velocity").GetInt32();
+            switch (op)
+            {
+                case "wait":
+                    // Minimized WebViews can coalesce JS timers into multi-second intervals.
+                    await Task.Delay(Math.Clamp(data.GetProperty("ms").GetInt32(), 0, 15000));
+                    break;
+                case "list":
+                    result = new { inputs = AudioInput.Devices(), outputs = MonitorOutput.Devices() };
+                    break;
+                case "index":
+                    var catalog = await Task.Run(store.Catalog);
+                    result = new { catalog, free = store.Free, folder = store.Folder };
+                    break;
+                case "read":
+                    var key = data.GetProperty("key").GetString() ?? "";
+                    var zone = Zone();
+                    var v = Velocity();
+                    result = await Task.Run(() => store.Read(key, zone, v));
+                    break;
+                case "on":
+                case "session":
+                    if (vst) throw new InvalidOperationException("Unload VSTi first");
+                    Connect(data, op == "on");
+                    result = new { rate = Source().Rate, input = Source().Label, output = output?.Label, key = kitKey };
+                    break;
+                case "gain":
+                    if (output != null) output.Gain = Gain(data);
+                    break;
+                case "off":
+                    if (Recording) throw new InvalidOperationException("Recording");
+                    CloseDevices();
+                    break;
+                case "arm":
+                    if (!Recording || take != null) throw new InvalidOperationException("Recorder not available");
+                    _ = store.FileFor(kitKey!, Zone(), Velocity());
+                    Source().Begin();
+                    take = (Zone(), Velocity());
+                    break;
+                case "finish":
+                    if (!Recording || take == null || take.Value != (Zone(), Velocity()) || pendingAudio != null)
+                        throw new InvalidOperationException("Take mismatch");
+                    try { pendingAudio = Source().Finish(); }
+                    catch (InvalidDataException) { take = null; result = "silent"; }
+                    break;
+                case "save":
+                    if (!Recording || take == null || take.Value != (Zone(), Velocity()) || pendingAudio == null)
+                        throw new InvalidOperationException("Take mismatch");
+                    var (takeZone, velocity) = take.Value;
+                    var recordingKey = kitKey!;
+                    take = null;
+                    byte[] audio = pendingAudio;
+                    pendingAudio = null;
+                    await Task.Run(() => store.Save(recordingKey, takeZone, velocity, audio));
+                    result = "saved";
+                    break;
+                case "end":
+                    EndSession();
+                    break;
+                default: throw new ArgumentException("Audio command");
+            }
+            if (!disposed) reply(new { type = "usbReply", request, result });
+        }
+        catch (Exception ex)
+        {
+            if (!disposed) reply(new { type = "usbReply", request, error = ex.Message });
+        }
+    }
+
+    void EndSession()
+    {
+        if (!Recording) return;
+        SetThreadExecutionState(0x80000000);
+        Recording = false;
+        kitKey = null;
+        pendingAudio = null;
+        captureFault = null;
+        take = null;
+        if (output == null) CloseDevices();
+        else input?.CancelTake();
+    }
+
+    public void Dispose()
+    {
+        disposed = true;
+        EndSession();
+        CloseDevices();
+        poll.Dispose();
+    }
+}
