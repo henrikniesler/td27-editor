@@ -209,6 +209,7 @@ const openUsbAudio = (() => {
   }
   state.refreshCapture = () => {
     if (panel.open && tab === 'capture' && !lock() && displayedSnapshot !== kitSnapshot()) paint()
+    if (panel.open && tab === 'batch' && !lock() && batchContext !== currentBatchContext()) paint()
   }
   function capturePage() {
     if (state.running)
@@ -276,6 +277,202 @@ const openUsbAudio = (() => {
         : ''
     }`
   }
+  const chosen = new Set()
+  let batchQuery = '',
+    batchContext
+  const currentBatchContext = () => [S.live, S.kit, liveKit, batchMidiReady(), viActive()].join('/')
+  const batchTitle = (slot) => (S.live && kits[slot] ? textAt(db[kits[slot].c]) : '')
+  const batchSlots = () => [...chosen].sort((a, b) => a - b)
+  const visibleSlots = () => {
+    const query = batchQuery.trim().toLowerCase()
+    return kits
+      .map((_, i) => i)
+      .filter((i) => !query || (padNum(i + 1) + ' ' + batchTitle(i)).toLowerCase().includes(query))
+  }
+  // Keep the entire selection visible in the confirmation, including kits
+  // currently hidden by the search field.
+  function slotRanges(sorted) {
+    const ranges = []
+    for (let i = 0; i < sorted.length; i++) {
+      const start = sorted[i]
+      while (sorted[i + 1] === sorted[i] + 1) i++
+      ranges.push(padNum(start + 1) + (sorted[i] === start ? '' : '–' + padNum(sorted[i] + 1)))
+    }
+    return ranges.join(', ')
+  }
+  const batchBlock = () =>
+    batchMidiReady() ||
+    (viActive() ? t('Unload VSTi.', 'VSTi entladen.') : '') ||
+    (!routes.input ? t('Select the TD-27 audio input.', 'TD-27-Audioeingang wählen.') : '') ||
+    (!state.indexReady ? t('Refresh the library.', 'Bibliothek aktualisieren.') : '')
+  function updateBatchSelection() {
+    const list = $('#usbBatchList')
+    if (!list) return
+    const visible = visibleSlots()
+    $('#usbBatchCount').textContent = chosen.size + ' / ' + kits.length + t(' selected', ' ausgewählt')
+    $('#usbBatchSelection').textContent = chosen.size
+      ? slotRanges(batchSlots())
+      : t('Select kits on the left.', 'Links Kits auswählen.')
+    panel.querySelector('[data-usb=batchAll]').disabled = lock() || visible.every((i) => chosen.has(i))
+    panel.querySelector('[data-usb=batchClear]').disabled = lock() || !chosen.size
+    panel.querySelector('[data-usb=batchStart]').disabled = lock() || !chosen.size || !!batchBlock()
+    for (const el of list.querySelectorAll('input')) el.checked = chosen.has(+el.dataset.slot)
+  }
+  function showBatchList() {
+    const visible = visibleSlots()
+    const list = $('#usbBatchList')
+    list.innerHTML =
+      visible
+        .map(
+          (i) => `<label>
+      <input type="checkbox" data-slot="${i}" ${enabled(!lock())}>
+      <b>${padNum(i + 1)}</b><span>${esc(batchTitle(i) || '—')}</span>
+    </label>`,
+        )
+        .join('') || `<small>${t('No matching kits', 'Keine passenden Kits')}</small>`
+    list.scrollTop = 0
+    panel.querySelector('[data-usb=batchAll]').textContent = batchQuery.trim()
+      ? t('Select shown', 'Treffer wählen')
+      : t('Select all', 'Alle wählen')
+    updateBatchSelection()
+  }
+  const batchCounts = (b) =>
+    [
+      b.saved + t(' new', ' neu'),
+      b.reused + t(' reused', ' übernommen'),
+      b.missing + t(' missing', ' fehlend'),
+    ].join(' · ')
+  function batchProgress() {
+    const b = state.batch
+    const recording = b.phase === 'recording'
+    const heading = {
+      checking: t('Checking library…', 'Bibliothek prüfen…'),
+      selecting: t('Switching and reading kit…', 'Kit wechseln und lesen…'),
+      planning: t('Comparing sounds…', 'Klänge vergleichen…'),
+      recording: t('Recording…', 'Aufnahme läuft…'),
+      returning: t('Returning to the original kit…', 'Zum Ausgangskit zurückkehren…'),
+    }
+    const canStop = !state.stopping && ['checking', 'selecting', 'planning', 'recording'].includes(b.phase)
+    const name = batchTitle(b.slot)
+    const title =
+      b.phase === 'returning'
+        ? heading.returning
+        : 'Kit ' +
+          (b.index + 1) +
+          ' / ' +
+          b.slots.length +
+          '  ·  ' +
+          padNum(b.slot + 1) +
+          (name ? '  ·  ' + name : '')
+    const take = recording && state.phase === 'capture' && state.current
+    const detail =
+      state.stopping && b.phase !== 'returning'
+        ? t('Stopping…', 'Wird gestoppt…')
+        : take
+          ? zoneLabel(take.zone) + ' · v' + take.velocity
+          : heading[b.phase] || t('Finishing…', 'Abschließen…')
+    return `<div class="usbStats" role="status"><b>${esc(title)}</b>
+      <span>${b.completed} ${t('processed', 'bearbeitet')}</span></div>
+      <progress aria-label="Kits" value="${b.completed}" max="${b.slots.length}"></progress>
+      <div class="usbStats"><b>${esc(detail)}</b>
+      ${recording && state.total ? `<span>${state.done} / ${state.total} · ≈ ${time(state.remaining)} ${t('in this kit', 'in diesem Kit')}</span>` : ''}</div>
+      ${recording && state.total ? `<progress aria-label="${t('Takes', 'Aufnahmen')}" value="${state.done}" max="${state.total}"></progress>` : ''}
+      <div class="usbStats"><span>${t('Total', 'Gesamt')} · ${batchCounts(b)}</span>
+        ${button('pause', take ? t('Stop after take', 'Nach Aufnahme stoppen') : t('Stop batch', 'Durchlauf stoppen'), 'warn', canStop)}</div>`
+  }
+  function batchResults() {
+    const b = state.batch
+    if (!b) return ''
+    const phase = {
+      finished: t('Finished', 'Fertig'),
+      stopped: t('Stopped', 'Gestoppt'),
+      error: t('Interrupted', 'Abgebrochen'),
+    }[b.phase]
+    if (!phase) return ''
+    const labels = {
+      complete: t('Complete', 'Fertig'),
+      skipped: t('Already complete', 'Bereits vollständig'),
+      partial: t('Incomplete', 'Unvollständig'),
+      stopped: t('Stopped', 'Gestoppt'),
+      error: t('Failed', 'Fehler'),
+    }
+    const rows = b.results.map(
+      (r) => `<li class="${r.status}"><div><b>${padNum(r.slot + 1)} · ${esc(r.title || '—')}</b>
+        <small>${batchCounts(r)}${r.unavailable ? ' · ' + r.unavailable + t(' zones unavailable', ' Zonen nicht spielbar') : ''}</small>
+      </div><strong>${r.status === 'skipped' && r.unavailable === 24 ? t('No playable zones', 'Keine spielbaren Zonen') : labels[r.status]}</strong></li>`,
+    )
+    const skipped = b.skipped ? ' · ' + b.skipped + t(' skipped', ' übersprungen') : ''
+    return `<details id="usbBatchResults" class="usbLine"><summary>${phase} · ${b.completed} / ${b.slots.length} Kits${skipped} · ${batchCounts(b)}</summary>
+      <ul class="usbQueue">${rows.join('')}</ul></details>
+      <small class="usbRestore ${b.restored ? '' : 'bad'}">${
+        b.restored
+          ? t(
+              'Original kit confirmed at the end of the run.',
+              'Ausgangskit am Ende des Durchlaufs bestätigt.',
+            )
+          : t('Return not confirmed. Check the active kit.', 'Rückkehr unbestätigt. Aktives Kit prüfen.')
+      }</small>`
+  }
+  function batchPage() {
+    if (state.running)
+      return `<section>${meter()}${state.online ? gainControl() : ''}<div id="usbProgress">${batchProgress()}</div></section>`
+    batchContext = currentBatchContext()
+    const search = t('Number or kit name', 'Nummer oder Kitname')
+    return `<div class="usbCols usbBatch"><section>
+      <div class="usbStats"><h3>${t('Module kits', 'Modul-Kits')}</h3>
+        ${button('batchNames', t('Read names', 'Namen lesen'), '', !lock() && !batchMidiReady())}</div>
+      <div class="usbBatchTools">
+        <input id="usbBatchSearch" type="search" aria-label="${search}" placeholder="${search}" value="${esc(batchQuery)}" ${enabled(!lock())}>
+        ${button('batchAll', '')}${button('batchClear', t('Clear all', 'Auswahl leeren'), 'plain')}
+      </div>
+      <div id="usbBatchList" role="group" aria-label="${t('Kit selection', 'Kit-Auswahl')}"></div>
+    </section><aside>
+      ${devices('input')}
+      <div class="usbStats"><b id="usbBatchCount" role="status"></b>
+        <span>${(state.free / 1e9).toFixed(1)} GB ${t('free', 'frei')}</span></div>
+      <div id="usbBatchSelection" tabindex="0"></div>
+      <p>${t(
+        'Each kit uses matching hits from the library and earlier kits in this run. Existing recordings are kept.',
+        'Jedes Kit nutzt passende Aufnahmen aus der Bibliothek und aus diesem Durchlauf. Vorhandene Aufnahmen bleiben erhalten.',
+      )}</p>
+      ${button('batchStart', ico('wave') + t('Record missing hits', 'Fehlendes aufnehmen'), 'primary wide', false)}
+    </aside></div>
+    <div class="usbLine">${esc(
+      batchBlock() ||
+        t(
+          'Enable Program Change RX in SYSTEM → MIDI → BASIC. Use MASTER 1/2 and turn off click and music.',
+          'Unter SYSTEM → MIDI → BASIC Program Change RX einschalten. MASTER 1/2 wählen, Click und Musik ausschalten.',
+        ),
+    )}</div>${batchResults()}`
+  }
+  async function runBatch() {
+    const slots = batchSlots()
+    if (!slots.length || batchBlock()) return paint()
+    if (
+      !confirm(
+        t('Record missing hits for these kits?', 'Fehlende Anschläge für diese Kits aufnehmen?') +
+          '\n' +
+          slotRanges(slots) +
+          '\n\n' +
+          t(
+            'The editor switches kits via MIDI Program Change (RX required) and plays notes at the module volume. It returns to the original kit when safe. Kit settings and existing recordings stay intact.',
+            'Der Editor wechselt die Kits per MIDI Program Change (RX erforderlich) und spielt mit der Modullautstärke. Er kehrt zum Ausgangskit zurück, wenn es sicher möglich ist. Kit-Einstellungen und Aufnahmen bleiben erhalten.',
+          ) +
+          '\n\n' +
+          t(
+            'Keep the volume low and leave the module idle.',
+            'Leise abhören und das Modul währenddessen nicht bedienen oder spielen.',
+          ),
+      )
+    )
+      return
+    persist()
+    try {
+      await usbStudio.recordBatch(routes, slots, update)
+    } finally {
+      paint()
+    }
+  }
   function libraryPage() {
     const kit = selectedKit()
     if (!kit)
@@ -341,6 +538,7 @@ const openUsbAudio = (() => {
     const tabs = {
       monitor: t('Monitor', 'Abhören'),
       capture: t('Auto capture', 'Serienaufnahme'),
+      batch: t('Batch capture', 'Mehrere Kits'),
       library: t('Offline library', 'Offline-Bibliothek'),
     }
     panel.innerHTML = `<div class="dhead"><h2 id="usbTitle">${ico('wave')} USB Audio</h2>
@@ -349,9 +547,10 @@ const openUsbAudio = (() => {
         .join('')}</div>
       <div>${button('refresh', ico('reload'), 'square', !lock() && !state.online)}
       ${button('close', ico('close'), 'square', !lock())}</div></div>
-      <div class="usbBody">${{ monitor: monitorPage, capture: capturePage, library: libraryPage }[tab]()}
+      <div class="usbBody">${{ monitor: monitorPage, capture: capturePage, batch: batchPage, library: libraryPage }[tab]()}
         <div role="status" id="usbMessage"></div>
       </div>`
+    if ($('#usbBatchList')) showBatchList()
     panel.querySelector('[data-usb=refresh]').title = t(
       'Refresh devices & library',
       'Geräte und Bibliothek aktualisieren',
@@ -361,7 +560,11 @@ const openUsbAudio = (() => {
   }
   function update() {
     if (!$('#usbProgress')) paint()
-    else $('#usbProgress').innerHTML = progress()
+    else {
+      const focused = document.activeElement?.dataset.usb === 'pause'
+      $('#usbProgress').innerHTML = tab === 'batch' ? batchProgress() : progress()
+      if (focused) panel.querySelector('[data-usb=pause]')?.focus({ preventScroll: true })
+    }
   }
   async function devicesList() {
     const list = await rpc('list')
@@ -402,12 +605,32 @@ const openUsbAudio = (() => {
     }
     if (key === 'hit') return audition()
     notify()
-    if (['monitor', 'capture', 'library'].includes(key)) {
+    if (['monitor', 'capture', 'batch', 'library'].includes(key)) {
       tab = key
       stop()
       paint()
       return
     }
+    if (key === 'batchAll' || key === 'batchClear') {
+      if (key === 'batchAll') visibleSlots().forEach((i) => chosen.add(i))
+      else chosen.clear()
+      return updateBatchSelection()
+    }
+    if (key === 'batchNames') {
+      busy = true
+      paint()
+      try {
+        await usbStudio.batchNames((i, n) =>
+          notify(t('Reading kit names', 'Kitnamen lesen') + ' · ' + i + ' / ' + n),
+        )
+        notify()
+      } finally {
+        busy = false
+        paint()
+      }
+      return
+    }
+    if (key === 'batchStart') return runBatch()
     if (key === 'refresh') {
       busy = true
       paint()
@@ -520,6 +743,12 @@ const openUsbAudio = (() => {
   })
   panel.addEventListener('change', ({ target: el }) => {
     if (lock()) return
+    if (el.matches('#usbBatchList input[data-slot]')) {
+      const i = +el.dataset.slot
+      if (el.checked) chosen.add(i)
+      else chosen.delete(i)
+      return updateBatchSelection()
+    }
     if (el.id === 'usbScope') scope = el.value
     else if (el.id === 'usbZone') {
       stop()
@@ -536,6 +765,10 @@ const openUsbAudio = (() => {
     paint()
   })
   panel.addEventListener('input', ({ target: el }) => {
+    if (el.id === 'usbBatchSearch' && !lock()) {
+      batchQuery = el.value
+      return showBatchList()
+    }
     if (el.id === 'usbGain') {
       routes.volume = +el.value
       $('#usbValue').textContent = el.value + '%'
@@ -557,6 +790,7 @@ const openUsbAudio = (() => {
   return async () => {
     tab = 'monitor'
     scope = 'auto'
+    batchQuery = ''
     zone = S.z
     selectedKey = usbStudio.matchingKit()?.key || ''
     notify()

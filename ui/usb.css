@@ -226,6 +226,107 @@
 .usbShared strong {
   color: #82e7b5;
 }
+.usbBatch {
+  grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
+}
+.usbBatch section,
+.usbBatch aside {
+  display: flex;
+  flex-direction: column;
+}
+.usbBatch .usbDevices {
+  grid-template-columns: minmax(0, 1fr) 82px;
+}
+.usbBatchTools {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 12px;
+}
+.usbBatchTools input {
+  flex: 1;
+}
+.usbBatch section button,
+.usbBatchTools input {
+  font-size: 13px;
+  padding: 6px 9px;
+}
+#usbBatchList {
+  display: grid;
+  grid-auto-rows: 34px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  flex: 1 0 264px;
+  height: 0;
+  gap: 4px;
+  overflow: auto;
+  padding: 1px 5px 1px 0;
+}
+#usbBatchList label {
+  align-items: center;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  background: #1d232a;
+  padding: 8px;
+  border-radius: 5px;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+}
+#usbBatchList span {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+#usbBatchList b {
+  color: var(--muted);
+  font-size: 12px;
+}
+#usbBatchList input {
+  accent-color: var(--accent);
+  margin: 0 2px 0 0;
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+#usbBatchList label:hover {
+  background: #303943;
+}
+#usbBatchList label:has(:checked) {
+  background: #37251f;
+  box-shadow: inset 0 0 0 1px #88472f;
+}
+#usbBatchList label:has(:checked) b {
+  color: var(--hot);
+}
+#usbBatchList small,
+#usbBatchSelection,
+.usbRestore {
+  color: var(--muted);
+  font-size: 13px;
+}
+#usbBatchSelection {
+  max-height: 54px;
+  overflow: auto;
+}
+.usbBatch aside p {
+  flex: 1;
+  margin-bottom: 14px;
+}
+#usbBatchResults {
+  margin-top: 9px;
+}
+#usbBatchResults .complete strong {
+  color: #82e7b5;
+}
+#usbBatchResults .skipped strong {
+  color: var(--muted);
+}
+.usbRestore {
+  display: block;
+  margin-top: 5px;
+}
+.usbRestore.bad {
+  color: #ff9979;
+}
 #usbLayers {
   grid-template-columns: repeat(8, 1fr);
   gap: 8px;
@@ -238,6 +339,9 @@
   color: var(--muted);
 }
 @media (max-height: 700px) {
+  #usbBatchList {
+    flex-basis: 188px;
+  }
   #usbPanel .dhead,
   .usbBody,
   .usbBody aside,
@@ -249,6 +353,9 @@
   }
 }
 @media (max-height: 500px) {
+  #usbBatchList {
+    flex-basis: 150px;
+  }
   #usbPanel .dhead,
   .usbBody,
   .usbBody aside,

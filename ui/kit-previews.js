@@ -379,7 +379,10 @@ const usbStudio = (() => {
   }
   async function record(settings, plan, update) {
     if (state.running || (!plan.takes.length && !plan.reuseOnly)) return
-    const err = captureMidiReady()
+    return recordKit(settings, plan, update)
+  }
+  async function recordKit(settings, plan, update, midi) {
+    const err = captureMidiReady(midi)
     if (err) throw Error(err)
     if (viActive()) throw Error(t('Unload VSTi first.', 'Zuerst VSTi entladen.'))
     const confirmed = { slot: S.kit, db, guard, name: titleOf(S.kit) }
@@ -387,8 +390,8 @@ const usbStudio = (() => {
     window.stopTd27Samples?.()
     Object.assign(state, {
       running: true,
-      stopping: false,
-      fault: '',
+      // A stop or a device fault belongs to the entire batch.
+      ...(midi ? {} : { stopping: false, fault: '' }),
       current: null,
       done: 0,
       total: plan.takes.length,
@@ -402,7 +405,7 @@ const usbStudio = (() => {
     try {
       update()
       if (!plan.snapshot || plan.snapshot !== kitSnapshot()) throw Error(t('Kit changed.', 'Kit geändert.'))
-      tx = await beginCaptureMidi()
+      tx = await beginCaptureMidi(midi)
       if (state.stopping) return
       let inherited
       if (plan.sources?.length) {
@@ -511,7 +514,7 @@ const usbStudio = (() => {
         try {
           await rpc('end')
         } finally {
-          state.running = false
+          if (!midi) state.running = false
           state.phase = ''
           state.current = null
           renderStatus()
@@ -519,6 +522,195 @@ const usbStudio = (() => {
       }
     }
   }
-  return { state, rpc, index, matchingKit, previewKit, planCapture, stop, play, record }
+  // Fetch only the 100 common blocks. This does not select any kits.
+  async function batchNames(update = () => {}) {
+    const reason = batchMidiReady()
+    if (reason || state.running) throw Error(reason || t('Recording', 'Aufnahme läuft'))
+    const session = guard,
+      target = db
+    let failure
+    await busy(t('Reading kit names', 'Kit-Namen lesen'), async () => {
+      try {
+        const names = await link.fetch(
+          kits.map((k) => k.c),
+          update,
+        )
+        if (session !== guard || !S.live || target !== db || !link.verified || queuedKit !== undefined)
+          throw Error(t('Kit or connection changed.', 'Kit oder Verbindung geändert.'))
+        Object.assign(target, names)
+      } catch (e) {
+        failure = e
+      }
+    })
+    if (failure) throw failure
+  }
+
+  // Plan only after reading the selected module kit. Each completed kit
+  // immediately becomes a source of takes for every remaining selection.
+  async function recordBatch(settings, selection, update = () => {}) {
+    if (state.running) throw Error(t('Recording in progress.', 'Aufnahme läuft bereits.'))
+    if (
+      !Array.isArray(selection) ||
+      !selection.length ||
+      selection.length > kits.length ||
+      selection.some((slot) => !Number.isInteger(slot) || !kits[slot])
+    )
+      throw Error(t('Select valid kit slots.', 'Gültige Kitplätze wählen.'))
+    const reason = batchMidiReady()
+    if (reason) throw Error(reason)
+    if (viActive()) throw Error(t('Unload VSTi first.', 'Zuerst VSTi entladen.'))
+    const slots = [...new Set(selection)],
+      routes = { ...settings }
+    const batch = {
+      slots,
+      index: 0,
+      slot: slots[0],
+      original: S.kit,
+      restored: false,
+      phase: 'checking',
+      completed: 0,
+      skipped: 0,
+      saved: 0,
+      reused: 0,
+      missing: 0,
+      results: [],
+    }
+    Object.assign(state, {
+      batch,
+      running: true,
+      stopping: false,
+      fault: '',
+      current: null,
+      total: 0,
+      done: 0,
+      missing: [],
+      remaining: 0,
+      inherited: 0,
+      phase: '',
+    })
+    let midi,
+      failure,
+      batchRequested = false
+    const check = () => {
+      if (state.fault) throw Error(state.fault)
+      midi.check()
+    }
+    async function processKit(slot) {
+      const row = {
+        slot,
+        title: titleOf(slot),
+        saved: 0,
+        reused: 0,
+        missing: 0,
+        unavailable: 0,
+        status: 'stopped',
+      }
+      const { saved, reused, missing } = batch
+      function report() {
+        row.saved = state.done - state.missing.length
+        row.reused = state.inherited
+        row.missing = state.missing.length
+        batch.saved = saved + row.saved
+        batch.reused = reused + row.reused
+        batch.missing = missing + row.missing
+        update()
+      }
+      try {
+        batch.phase = 'selecting'
+        update()
+        if (state.stopping || !(await midi.select(slot, () => state.stopping))) return
+        check()
+        if (state.stopping) return
+        row.title = titleOf(slot)
+        batch.phase = 'planning'
+        update()
+        const plan = planCapture('all')
+        if (!plan.snapshot || slot !== S.kit)
+          throw Error(t('Kit read failed.', 'Kit konnte nicht gelesen werden.'))
+        row.unavailable = plan.zones.filter((z) => z.reason).length
+        if (!plan.takes.length && !plan.reuseOnly) {
+          row.status = 'skipped'
+          batch.skipped++
+        } else {
+          batch.phase = 'recording'
+          // A complete set of compatible takes only needs MIDI verification.
+          await recordKit(routes, plan, report, midi)
+          report()
+          check()
+          if (state.stopping && (state.done < plan.takes.length || state.inherited < plan.reused)) return
+          row.status = row.missing ? 'partial' : 'complete'
+        }
+        batch.completed++
+      } catch (e) {
+        row.status = 'error'
+        throw e
+      } finally {
+        batch.results.push(row)
+      }
+    }
+    try {
+      stop()
+      window.stopTd27Samples?.()
+      update()
+      batchRequested = true
+      await rpc('batchBegin')
+      midi = await beginBatchMidi()
+      await index()
+      for (const [i, slot] of slots.entries()) {
+        check()
+        if (state.stopping) break
+        batch.index = i
+        batch.slot = slot
+        await processKit(slot)
+        // Re-read committed WAV masks, including inherited velocities.
+        if (batch.results.at(-1).status !== 'skipped') await index()
+      }
+      check()
+    } catch (e) {
+      failure = e
+    } finally {
+      batch.phase = 'returning'
+      try {
+        update()
+      } catch (e) {
+        failure ??= e
+      }
+      try {
+        if (midi) batch.restored = await midi.restore()
+      } catch (e) {
+        failure ??= e
+      }
+      try {
+        if (batchRequested) await rpc('batchEnd')
+      } catch (e) {
+        failure ??= e
+      }
+      if (failure)
+        await index().catch(() => {
+          state.indexReady = false
+        })
+      batch.phase = failure ? 'error' : state.stopping ? 'stopped' : 'finished'
+      state.running = false
+      state.current = null
+      state.phase = ''
+      renderStatus()
+      update()
+    }
+    if (failure) throw failure
+    return batch
+  }
+  return {
+    state,
+    rpc,
+    index,
+    matchingKit,
+    previewKit,
+    planCapture,
+    stop,
+    play,
+    record,
+    batchNames,
+    recordBatch,
+  }
 })()
 window.usbStudio = usbStudio

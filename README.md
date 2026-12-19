@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.19.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.20.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -26,10 +26,18 @@ Factory names and instrument IDs are lookup data. Offline demo kits have illustr
 
 Monitoring uses a shared Windows capture endpoint, a stereo buffer and sample-rate conversion for independent clocks. It is designed for auditioning. If the TD-27 input is missing, check Windows recording devices, access for desktop apps and the Roland driver. If ASIO is busy, close the other client or choose a separate WASAPI output. For USB routing see the [TD-27 Reference Manual, p. 59](https://static.roland.com/assets/media/pdf/TD-27_Reference_eng02_W.pdf).
 
+## Record missing hits across several kits
+
+1. Connect the TD-27 via MIDI and USB audio. On the module, enable **SYSTEM → MIDI → BASIC → Program Change Rx** and match the global MIDI channel in the editor. See the [Roland MIDI Implementation, p. 4](https://static.roland.com/assets/media/pdf/TD-27_MIDI_Imple_eng04_W.pdf). Live write permission can stay off.
+2. Open **USB Audio → Batch capture**. Choose the module's MASTER return. Click **Read names** to fetch the 100 kit names without switching kits. Search by name or number, check individual slots or use **Select shown**. Filtering keeps earlier selections. Check the full list of numbers before starting.
+3. Stop music, MIDI thru and click. Turn down the listening level. Click **Record missing hits** and confirm once. Leave the pads and module controls alone during the run.
+4. The editor visits the checked slots in numerical order using MIDI Program Change. It verifies the active kit and reads its settings before planning. It checks all playable primary zones for missing velocities and includes matching recordings from earlier in this run. A complete kit needs no new hits. Batch capture never forces a replacement.
+5. **Stop after take** keeps completed WAVs. Start the same selection again to fill gaps. Expand the result summary for each kit's new, reused and missing hits. A rejected switch or an unexpected kit change interrupts the run. The editor attempts to return to the starting kit when the connection and active slot are still verified. Check the final status before playing.
+
 ## Record only the active kit
 
 - From **USB Audio → Auto capture**, choose the module's MASTER return. Keep intended effects on. Stop music, the metronome and MIDI thru. Check the level first with **One zone**. Select **Whole kit · fill missing takes** to complete the current kit. Recording starts only on confirmation. You can capture with monitoring off.
-- The editor reads the active kit again and triggers its assigned notes at velocities 16, 32, 48, 64, 80, 96, 112 and 127. Up to 24 primary zones include separate split rims. Disabled, ambiguous and muted assignments or intentionally silent layers are skipped. Alternate articulations such as closed hi-hat and cross-stick are outside the primary zone set. Each take contains the stereo mix with both layers and active processing. Recording sends no parameter writes or kit changes.
+- The editor reads the active kit again and triggers its assigned notes at velocities 16, 32, 48, 64, 80, 96, 112 and 127. Up to 24 primary zones include separate split rims. Disabled, ambiguous and muted assignments or intentionally silent layers are skipped. Alternate articulations such as closed hi-hat and cross-stick are outside the primary zone set. Each take contains the stereo mix with both layers and active processing. Single-kit capture sends no parameter writes or kit changes.
 - Leave the kit idle. A kit change, an incoming strike, clipping or a failed read interrupts the run. Silent takes are retried once. **Stop after take** keeps completed files. A new run can fill gaps. Use the explicit re-record options when replacing takes, for example after changing USB gain or the audio in a user sample slot.
 - **Offline library** plays individual velocities through the Windows default output. Disconnect MIDI and use **Open kit offline** to load the recorded settings in their original local slot. Confirm before replacing an existing offline kit. Pad hits use the nearest recorded velocity with matching zone settings. Editing a zone leaves compatible recordings available on the other pads.
 - Stereo 16-bit WAVs and kit settings live in `%LOCALAPPDATA%\TD27-KitStudio\KitPreviews\v1`. File exports and the 500 user-sample slots are separate. The editor compares stored kit settings. It cannot detect changes to external routing or the audio inside a user sample slot. Long tails can be cut at the 3.7 or 7.8 second capture window. These are isolated hits, without real-time modelling of interacting pads.
@@ -178,11 +186,15 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.19.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.20.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
 **Hosts vergleichen.** NAudio bleibt Standard. Der optionale **Universal Host (C++)** ist separat im privaten Test verfügbar. Falls vorhanden, `VST3-Host.exe` neben die Editor-EXE legen. Unter **VSTi** die Liste aktualisieren, Host und Instrument wählen und spielen. Warte, bis die Schlagzahl aktualisiert ist. Wähle **Entladen**, wechsle den Host und lade dasselbe Preset. Vergleiche bei gleicher Abtastrate, Blockgröße und denselben Geräten. Mittelwert und Maximum erfassen die Zeit von der MIDI-Brücke bis zum geplanten Sample im Audioblock. Die hörbare Verzögerung am Kopfhörer hängt zusätzlich von Modul, USB, Plug-in und Audiogerät ab. Mit den VSTi-Einstellungen speicherst du auch den Host im Aufbau. Aufbauten ohne Host-Angabe verwenden NAudio. Aufbauten mit dem früheren Lab Player öffnen ihr vorhandenes Preset im Universal Host.
 
 **Kopfhörer am zweiten Interface lassen.** Am TD-27 **SYSTEM → USB AUDIO → VENDOR** einstellen, nach einer Änderung neu starten und den Roland-Treiber verwenden. VSTi entladen. Unten **USB Audio → Abhören** öffnen. Den Windows-Aufnahmeeingang des TD-27 mit dem MASTER-Mix wählen, üblicherweise 1/2. Als Ausgang beispielsweise **Focusrite USB ASIO** mit dem Kopfhörer-Kanalpaar auswählen. Leise starten. Das Fenster darfst du schließen. Mit **MIDI verbinden** das aktive Kit lesen und ein Pad anklicken. Zum Vorhören reicht bei aktivem Monitoring der Lesemodus. Der Abhörpegel verändert die Aufnahme nicht. Die analogen Modulausgänge bleiben wie eingestellt. Keine Schleife zurück in den Eingang legen.
+
+**Mehrere Kits in einem Durchlauf.** Am TD-27 unter **SYSTEM → MIDI → BASIC** die Option **Program Change Rx** einschalten. Der globale MIDI-Kanal muss mit dem Editor übereinstimmen. Der Lesemodus genügt. Unter **USB Audio → Mehrere Kits** den MASTER-Rückkanal wählen und **Namen lesen** anklicken. Nach Nummer oder Name suchen, Kits anhaken und die Auswahl prüfen. Beim Filtern bleiben auch ausgeblendete Kits ausgewählt. Musik, Click und MIDI Thru ausschalten. Leise abhören und **Fehlendes aufnehmen** einmal bestätigen.
+
+Der Editor prüft die gewählten Kits in aufsteigender Reihenfolge. Er liest nach jedem Wechsel das aktive Kit zurück und ergänzt nur fehlende Anschlagstärken. Passende Aufnahmen aus demselben Durchlauf zählen sofort mit. **Nach Aufnahme stoppen** erhält fertige WAVs. Zum Fortsetzen dieselbe Auswahl erneut starten. Die Zusammenfassung zeigt die Ergebnisse je Kit. Bei einem unerwarteten Wechsel bricht die Serie ab. Nach Abschluss oder Stopp kehrt der Editor nach Möglichkeit zum Ausgangskit zurück. Vor dem Spielen die Rückmeldung prüfen.
 
 **Nur das aktuelle Kit aufnehmen.** Unter **USB Audio → Serienaufnahme** zunächst **Eine Zone** testen. Dann **Ganzes Kit · Fehlendes ergänzen** wählen und die Aufnahme bestätigen. Das Modul spielt bis zu 24 eindeutige Zonen selbst an, einschließlich getrennter Rim-Zonen. Jede Zone erhält acht Anschlagstärken von 16 bis 127, soweit die Layer hörbar sind. Main, Sub und Effekte landen gemeinsam im Stereo-Mix. Die Aufnahme benötigt keine Schreibfreigabe. Click, Musik und MIDI Thru ausschalten und währenddessen das Kit nicht spielen. Ein Stopp erhält vollständige Aufnahmen. Stumme, ausgeschaltete oder mehrdeutige Noten können fehlen. Zusätzliche Spieltechniken wie Hi-Hat-Pedal und Cross-Stick werden nicht separat erfasst.
 
@@ -248,6 +260,8 @@ node tests/voice.cjs
 node tests/presets.cjs
 node tests/capture-midi.cjs
 node tests/kit-previews.cjs
+node tests/batch-midi.cjs
+node tests/batch-previews.cjs
 dotnet run --project tests/input/Input.csproj
 dotnet run --project tests/monitor/Monitor.csproj
 dotnet run --project tests/Audio/Audio.csproj

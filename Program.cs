@@ -53,7 +53,7 @@ sealed class EditorForm : Form
         Controls.Add(web);
         FormClosing += (_, e) =>
         {
-            if (e.CloseReason != CloseReason.UserClosing || !audio.Recording) return;
+            if (e.CloseReason != CloseReason.UserClosing || !audio.Capturing) return;
             e.Cancel = true;
             Reply(new { type = "usbClose" });
         };

@@ -19,8 +19,12 @@ internal sealed class UsbAudio : IDisposable
     string? kitKey;
     byte[]? pendingAudio;
     (int zone, int velocity)? take;
-    public bool Recording { get; private set; }
-    public bool Active => Recording || output != null;
+    bool Recording { get; set; }
+    bool batch;
+    // Keep the window and power guards active between per-kit audio sessions,
+    // including the initial MIDI checks and the return to the original kit.
+    public bool Capturing => Recording || batch;
+    public bool Active => Capturing || output != null;
 
     public UsbAudio(Action<object> reply, bool test)
     {
@@ -71,7 +75,7 @@ internal sealed class UsbAudio : IDisposable
 
     void Connect(JsonElement data, bool monitor)
     {
-        if (test || Recording || (monitor && output != null)) throw new InvalidOperationException("Audio busy");
+        if (test || Recording || (monitor && (batch || output != null))) throw new InvalidOperationException("Audio busy");
         var key = data.GetProperty("input").GetString();
         int pair = data.GetProperty("inputPair").GetInt32();
         if (string.IsNullOrWhiteSpace(key) || pair is < 0 or > 31) throw new ArgumentException("Input");
@@ -157,6 +161,14 @@ internal sealed class UsbAudio : IDisposable
                     var v = Velocity();
                     result = await Task.Run(() => store.Read(key, zone, v));
                     break;
+                case "batchBegin":
+                    if (vst || Capturing) throw new InvalidOperationException("Audio busy");
+                    batch = true;
+                    SetThreadExecutionState(0x80000001);
+                    break;
+                case "batchEnd":
+                    EndBatch();
+                    break;
                 case "on":
                 case "session":
                     if (vst) throw new InvalidOperationException("Unload VSTi first");
@@ -167,7 +179,7 @@ internal sealed class UsbAudio : IDisposable
                     if (output != null) output.Gain = Gain(data);
                     break;
                 case "off":
-                    if (Recording) throw new InvalidOperationException("Recording");
+                    if (Capturing) throw new InvalidOperationException("Recording");
                     CloseDevices();
                     break;
                 case "arm":
@@ -209,7 +221,7 @@ internal sealed class UsbAudio : IDisposable
     void EndSession()
     {
         if (!Recording) return;
-        SetThreadExecutionState(0x80000000);
+        if (!batch) SetThreadExecutionState(0x80000000);
         Recording = false;
         kitKey = null;
         pendingAudio = null;
@@ -219,9 +231,21 @@ internal sealed class UsbAudio : IDisposable
         else input?.CancelTake();
     }
 
+    void EndBatch()
+    {
+        if (!batch) return;
+        try { EndSession(); }
+        finally
+        {
+            batch = false;
+            SetThreadExecutionState(0x80000000);
+        }
+    }
+
     public void Dispose()
     {
         disposed = true;
+        EndBatch();
         EndSession();
         CloseDevices();
         poll.Dispose();
