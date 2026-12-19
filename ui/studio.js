@@ -1,0 +1,233 @@
+'use strict'
+// Explicit snapshots only. Editing a local slot never writes a shared file.
+// The host owns folder selection and file operations, never the MIDI connection.
+const studioFiles = (() => {
+  let serial = 0
+  const pending = new Map()
+  window.chrome?.webview?.addEventListener('message', ({ data: m }) => {
+    if (m?.type !== 'studioReply') return
+    const job = pending.get(m.request)
+    if (!job) return
+    pending.delete(m.request)
+    if (m.error) job.reject(Object.assign(Error(m.error), { code: m.code }))
+    else job.resolve(m.result)
+  })
+  function rpc(op, data = {}) {
+    return new Promise((resolve, reject) => {
+      if (!window.chrome?.webview?.postMessage)
+        return reject(Error(t('Open the Windows app.', 'Windows-App öffnen.')))
+      const request = ++serial
+      pending.set(request, { resolve, reject })
+      try {
+        sendHost('studioFiles', { request, op, lang: S.lang, ...data })
+      } catch (e) {
+        pending.delete(request)
+        reject(e)
+      }
+    })
+  }
+  const index = () => rpc('index')
+  const pick = (useDefault = false) => rpc('pick', { useDefault })
+  const change = (token, copy = false) => rpc('change', { token, copy })
+  const read = ({ kind, name, revision }) => rpc('read', { kind, name, revision })
+  const cleanName = (s) =>
+    String(s)
+      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+      .trim()
+      .replace(/[. ]+$/, '')
+      .slice(0, 80)
+  const complete = (data, slot) => Number.isInteger(slot) && kits[slot]?.all.every((a) => full(a, data?.[a]))
+  const draftOpen = () => typeof shelf !== 'undefined' && shelf && shelf.target !== 'kit'
+  const idle = () => !link.busy && !window.usbStudio?.state.running
+  const canTransfer = () =>
+    !!(
+      idle() &&
+      !draftOpen() &&
+      S.live &&
+      link.opened &&
+      link.verified &&
+      link.revision === 2 &&
+      link.arm &&
+      liveKit === S.kit &&
+      (queuedKit === undefined || queuedKit === S.kit) &&
+      complete(db, S.kit)
+    )
+  const canSave = (kind, source) =>
+    !!(
+      idle() &&
+      (kind === 'kit'
+        ? !draftOpen() && (!S.live || liveKit === S.kit) && complete(db, S.kit)
+        : kind === 'layout' && validLayout(source?.layout ?? layout))
+    )
+  function defaultName(kind, source) {
+    if (kind === 'kit') return cleanName(padNum(S.kit + 1) + '-' + titleOf(S.kit))
+    return cleanName(source?.name || currentLayoutName() || t('My layout', 'Mein Aufbau'))
+  }
+  const invalid = () => Error(t('Invalid kit or layout file.', 'Ungültige Kit- oder Aufbaudatei.'))
+  // Rebuild a portable layout from pad data only. Local instrument snapshots
+  // and plug-in paths are never followed, exported or auto-launched.
+  function portable(d) {
+    if (!validLayout(d)) throw invalid()
+    return portableLayout(d)
+  }
+  function kitData(data, slot, source) {
+    if (!complete(data, slot)) throw invalid()
+    return archive(subset(data, kits[slot].all), slot, source)
+  }
+  const layoutData = (d) => ({ format: 'TD27-Layout/1', layout: portable(d) })
+  const write = (kind, name, revision, data) =>
+    rpc('save', { kind, name, revision, json: JSON.stringify(data) })
+  async function save(kind, name, revision = '', source = null) {
+    if (!canSave(kind, source))
+      throw Error(
+        t(
+          'Read the current kit or check your layout first.',
+          'Zuerst das aktuelle Kit einlesen oder den Aufbau prüfen.',
+        ),
+      )
+    return write(
+      kind,
+      name,
+      revision,
+      kind === 'kit'
+        ? kitData(db, S.kit, S.live ? 'module' : S.source)
+        : layoutData(source?.layout ?? layout),
+    )
+  }
+  // Existing slots and local presets stay intact. Import is additive and can
+  // safely be repeated after an interrupted sync.
+  async function importItems(kind, items) {
+    const view = await index()
+    if (view.folderError) throw Error(view.folderError)
+    const used = new Set(view.entries.filter((x) => x.kind === kind).map((x) => presetKey(x.name)))
+    let copied = 0,
+      skipped = 0
+    for (const { name, data } of items) {
+      const key = presetKey(name)
+      if (!key || used.has(key)) {
+        skipped++
+        continue
+      }
+      try {
+        await write(kind, name, '', data)
+        used.add(key)
+        copied++
+      } catch (e) {
+        if (e.code !== 'conflict' && e.code !== 'name') throw e
+        skipped++
+      }
+    }
+    return { copied, skipped }
+  }
+  async function importLayouts() {
+    const presets = readPresets()
+    if (!presets) throw Error(t('Local layouts are unreadable.', 'Lokale Aufbauten sind nicht lesbar.'))
+    return importItems(
+      'layout',
+      presets.map((p) => ({ name: cleanName(p.name), data: layoutData(p.layout) })),
+    )
+  }
+  async function importKits() {
+    const items = []
+    for (const [slot, k] of kits.entries())
+      if (complete(offline, slot)) {
+        const name = cleanName(padNum(slot + 1) + '-' + textAt(offline[k.c]))
+        items.push({ name, data: kitData(offline, slot, S.source) })
+      }
+    return importItems('kit', items)
+  }
+  function guardTarget() {
+    const slot = S.kit,
+      session = guard,
+      device = link.dev,
+      target = db,
+      live = S.live
+    return () => {
+      if (
+        !idle() ||
+        slot !== S.kit ||
+        session !== guard ||
+        device !== link.dev ||
+        target !== db ||
+        live !== S.live
+      )
+        throw Error(t('Target changed. Reopen the folder.', 'Ziel geändert. Ordner erneut öffnen.'))
+    }
+  }
+  function closePresets() {
+    if (typeof shelf !== 'undefined' && shelf) dismissPresets()
+  }
+  async function load(entry) {
+    if (!idle() || (entry.kind === 'kit' && (S.live || draftOpen()))) return false
+    const check = guardTarget()
+    const raw = await read(entry)
+    check()
+    let data
+    try {
+      data = JSON.parse(raw)
+    } catch {
+      throw invalid()
+    }
+    if (entry.kind === 'layout') {
+      if (data?.format !== 'TD27-Layout/1' || Object.keys(data).length !== 2) throw invalid()
+      const selected = { name: entry.name, layout: portable(data.layout), shared: true }
+      return applyPresetLayout(selected, typeof shelf !== 'undefined' && shelf ? shelf.target : 'kit')
+    }
+    if (
+      entry.kind !== 'kit' ||
+      data?.format !== 'TD27-Studio/1' ||
+      !['demo', 'file', 'module'].includes(data.source) ||
+      Object.keys(data).length !== 4 ||
+      !complete(data.blocks, data.slot) ||
+      Object.keys(data.blocks).length !== kits[data.slot].all.length
+    )
+      throw invalid()
+    const map = relocate(checkProject(data.blocks), data.slot, S.kit)
+    const target = padNum(S.kit + 1) + ' · ' + titleOf(S.kit)
+    if (
+      !confirm(
+        t(
+          'Open “' + entry.name + '” in local slot ' + target + '?',
+          '„' + entry.name + '“ auf dem lokalen Platz ' + target + ' öffnen?',
+        ),
+      )
+    )
+      return false
+    check()
+    if (S.live || link.opened || draftOpen()) return false
+    closePresets()
+    compare = null
+    S.source = data.source === 'demo' ? 'demo' : 'file'
+    S.tab = 'kit'
+    commit(Object.entries(map).map(([a, b]) => [+a, 0, b]))
+    return true
+  }
+  async function transfer(entry) {
+    if (entry.kind !== 'kit' || !canTransfer()) return false
+    const check = guardTarget()
+    const text = await read(entry)
+    check()
+    if (!canTransfer()) return false
+    const file = new File([text], entry.name + '.td27kit', { type: 'application/json' })
+    $('#studioFiles')?.close()
+    closePresets()
+    // Delegate all checks, user confirmations, backup and readback to the
+    // existing single-slot transfer. No MIDI data comes from the folder API.
+    await transferKit(file)
+    return true
+  }
+  return {
+    index,
+    pick,
+    change,
+    load,
+    save,
+    transfer,
+    importKits,
+    importLayouts,
+    canTransfer,
+    canSave,
+    defaultName,
+  }
+})()
+window.studioFiles = studioFiles

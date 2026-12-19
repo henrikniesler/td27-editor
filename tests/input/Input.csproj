@@ -10,6 +10,8 @@
     <Compile Include="../../AudioInput.cs" Link="AudioInput.cs" />
     <Compile Include="../../PreviewStore.cs" Link="PreviewStore.cs" />
     <Compile Include="../../PreviewLibrary.cs" Link="PreviewLibrary.cs" />
+    <Compile Include="../../LibraryFolder.cs" Link="LibraryFolder.cs" />
+    <Compile Include="../../StudioStore.cs" Link="StudioStore.cs" />
     <PackageReference Include="NAudio.Wasapi" Version="[3.4.0]" />
   </ItemGroup>
 </Project>

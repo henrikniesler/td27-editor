@@ -66,7 +66,9 @@ function ports() {
         'USB COMPUTER verwenden oder beide MIDI-Kabel über ein Interface anschließen. Passende Ports wählen. Vor Änderungen prüft der Editor die Kennung und liest das aktive Kit.',
       ) +
       '</p>' +
-      btn('monitor', 'MIDI Monitor') + ' ' + btn('usb', ico('wave') + 'USB Audio'),
+      btn('monitor', 'MIDI Monitor') +
+      ' ' +
+      btn('usb', ico('wave') + 'USB Audio'),
   )
   if (!S.live) {
     renderPorts()
@@ -97,12 +99,20 @@ function library() {
   modal(
     t('Library', 'Bibliothek'),
     act(
-      'save',
-      t('Save current kit', 'Aktuelles Kit sichern'),
-      '.td27kit · ' + fileName(S.kit),
-      'save',
-      !K().all.every((a) => db[a]),
+      'studio',
+      t('Kits & layouts', 'Kits & Aufbauten'),
+      t(
+        'Open, save or transfer from a folder on this PC or OneDrive',
+        'Ordner auf diesem PC oder OneDrive wählen, öffnen und übertragen',
+      ),
     ) +
+      act(
+        'save',
+        t('Save current kit', 'Aktuelles Kit sichern'),
+        '.td27kit · ' + fileName(S.kit),
+        'save',
+        !K().all.every((a) => db[a]),
+      ) +
       act(
         'project',
         t('Save workspace', 'Projekt sichern'),
@@ -380,6 +390,10 @@ async function act(a, x, e) {
   if (a === 'padLearn') return openPadLearn()
   if (a.startsWith('vst')) return instrumentAction(a)
   if (a === 'layouts') return openPresets()
+  if (a === 'studio') {
+    if (dlg.open) dlg.close()
+    return openStudioFiles()
+  }
   if (a === 'arrange' || (dlg.open && dlg.classList.contains('arrangeBox'))) return handleArrange(a, j)
   if (a === 'close') {
     dlg.close()
@@ -741,7 +755,7 @@ document.addEventListener('change', (e) => {
   render()
 })
 document.addEventListener('keydown', (e) => {
-  if ($('#layoutLibrary').open || $('#usbPanel')?.open) return
+  if ($('#layoutLibrary').open || $('#usbPanel')?.open || $('#studioFiles')?.open) return
   if (dlg.open) {
     if (e.key === 'Enter' && e.target.id === 'newName') dlg.querySelector('[data-do="nameDo"]').click()
     return

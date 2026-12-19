@@ -32,6 +32,7 @@ sealed class EditorForm : Form
     LearnSpeech? speech;
     readonly LiveInstrument instrument;
     readonly UsbAudio audio;
+    readonly StudioBridge files;
     CoreWebView2? edge;
     const string home = "https://td27.local/";
 #if DEBUG
@@ -43,6 +44,7 @@ sealed class EditorForm : Form
     {
         instrument = new LiveInstrument(this, Reply);
         audio = new UsbAudio(Reply, test, this);
+        files = new StudioBridge(Reply, test, this);
         Text = "TD-27 Editor    ·    Kit Studio"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(16, 19, 23); StartPosition = FormStartPosition.CenterScreen;
         var s = Screen.PrimaryScreen!.WorkingArea;
@@ -54,7 +56,7 @@ sealed class EditorForm : Form
         FormClosing += (_, e) =>
         {
             if (e.CloseReason != CloseReason.UserClosing) return;
-            if (audio.ChangingFolder) { e.Cancel = true; return; }
+            if (audio.ChangingFolder || files.Working) { e.Cancel = true; return; }
             if (!audio.Capturing) return;
             e.Cancel = true;
             Reply(new { type = "usbClose" });
@@ -84,7 +86,7 @@ sealed class EditorForm : Form
         edge.NewWindowRequested += (_, a) => a.Handled = true;
         edge.NavigationStarting += (_, a) =>
         {
-            if (audio.Active || (a.Uri != home && a.Uri != home + "index.html")) a.Cancel = true;
+            if (audio.Active || files.Working || (a.Uri != home && a.Uri != home + "index.html")) a.Cancel = true;
             else CloseSpeech();
         };
         edge.AddWebResourceRequestedFilter("https://*/*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
@@ -124,6 +126,11 @@ sealed class EditorForm : Form
             {
                 using var j = JsonDocument.Parse(a.WebMessageAsJson); var p = j.RootElement;
                 var cmd = p.GetProperty("cmd").GetString();
+                if (cmd == "studioFiles")
+                {
+                    files.Command(p.Clone(), audio.Capturing);
+                    return;
+                }
                 if (cmd == "usbAudio")
                 {
                     audio.Command(p, instrument.IsRunning);

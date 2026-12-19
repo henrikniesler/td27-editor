@@ -233,7 +233,7 @@ for (const name of ['pointercancel', 'lostpointercapture']) {
 }
 window.addEventListener('blur', stopPadDrag)
 document.addEventListener('keydown', (e) => {
-  if ($('#layoutLibrary').open) return
+  if ($('#layoutLibrary').open || $('#studioFiles')?.open) return
   if (padDrag && e.key === 'Escape') {
     e.preventDefault()
     stopPadDrag()

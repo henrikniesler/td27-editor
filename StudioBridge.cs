@@ -1,0 +1,125 @@
+using System.Text.Json;
+
+internal static class LibraryPicker
+{
+    public static async Task<string?> Choose(IWin32Window owner, string initial, string description)
+    {
+        // Leave the WebView message callback before opening a modal dialog.
+        await Task.Yield();
+        if (!await Task.Run(() => Directory.Exists(initial))) initial = "";
+        if (owner is Control { IsDisposed: true }) return null;
+        using var picker = new FolderBrowserDialog
+        {
+            Description = description,
+            UseDescriptionForTitle = true,
+            InitialDirectory = initial,
+            ShowNewFolderButton = true,
+        };
+        return picker.ShowDialog(owner) == DialogResult.OK ? picker.SelectedPath : null;
+    }
+}
+
+internal sealed class StudioLibrary(string defaultPath, string? settingsPath)
+    : LibraryFolder<StudioStore>(defaultPath, settingsPath, (path, local) => new(path, local))
+{
+    static object Scan(StudioStore store, bool isDefault, int copied = 0)
+    {
+        var entries = store.List(out int skipped);
+        return new { folder = store.Folder, isDefault, entries, skipped, copied, folderError = "" };
+    }
+
+    public object Index(bool de)
+    {
+        try { return Scan(Store, IsDefault); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or
+                                      ArgumentException or NotSupportedException)
+        {
+            string folderError = Folder == ""
+                ? (de ? "Bitte den Ordner neu wählen." : "Please select the folder again.")
+                : StudioBridge.Explain(e, de);
+            return new { folder = Folder, isDefault = IsDefault, entries = Array.Empty<StudioStore.Entry>(), skipped = 0, folderError };
+        }
+    }
+
+    public object Change(string token, bool copy) => Switch(token, (target, local) =>
+    {
+        int count = copy ? target.CopyMissingFrom(Store) : 0;
+        return Scan(target, local, count);
+    });
+}
+
+// Never accept a folder path from the renderer. The native picker issues a
+// single-use token. Every read or replacement also checks the file revision.
+internal sealed class StudioBridge(Action<object> reply, bool test, Form owner)
+{
+    static readonly string local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TD27-KitStudio");
+    readonly StudioLibrary library = new(
+        test ? Path.GetFullPath("test-studio") : Path.Combine(local, "StudioFiles"),
+        test ? null : Path.Combine(local, "studio-folder.json"));
+    public bool Working { get; private set; }
+
+    internal static string Explain(Exception e, bool de) => e switch
+    {
+        StudioConflictException => de
+            ? "Name belegt oder Datei geändert. Bitte aktualisieren oder einen neuen Namen wählen."
+            : "Name in use or file changed. Refresh or choose another name.",
+        ArgumentException => de
+            ? "Gültigen Windows-Dateinamen mit 1–80 Zeichen eingeben."
+            : "Enter a valid Windows file name with 1–80 characters.",
+        CloudPreviewException => de
+            ? "Datei nur online verfügbar. Im Explorer „Immer auf diesem Gerät behalten“ wählen und nach der Synchronisierung aktualisieren."
+            : "Online-only file. Choose “Always keep on this device” in Explorer and refresh after sync.",
+        InvalidDataException => de
+            ? "Ungültige Datei oder Ordnerstruktur. Bitte Auswahl prüfen."
+            : "Invalid file or folder structure. Please check the selection.",
+        UnauthorizedAccessException => de ? "Kein Zugriff auf den Ordner." : "Cannot access the folder.",
+        InvalidOperationException => de ? "Bitte erneut auswählen." : "Please make a new selection.",
+        _ => PreviewLibrary.Explain(e, de),
+    };
+
+    public async void Command(JsonElement data, bool capturing)
+    {
+        long request = 0;
+        bool de = false, started = false;
+        try
+        {
+            request = data.GetProperty("request").GetInt64();
+            de = data.TryGetProperty("lang", out var lang) && lang.ValueEquals("de");
+            if (Working || capturing) throw new IOException(de ? "Editor beschäftigt." : "Editor busy.");
+            Working = started = true;
+            object? result;
+            string Text(string key) => data.GetProperty(key).GetString() ?? "";
+            string op = Text("op");
+            if (op == "pick")
+            {
+                bool reset = data.GetProperty("useDefault").GetBoolean();
+                string? chosen = null;
+                if (!reset && !test)
+                    chosen = await LibraryPicker.Choose(owner, library.Folder,
+                        de ? "Ordner für Kits und Aufbauten wählen" : "Choose the folder for kits and layouts");
+#if DEBUG
+                if (test && !reset && Directory.Exists("test-shared")) chosen = Path.GetFullPath("test-shared");
+#endif
+                result = library.Propose(chosen, reset);
+            }
+            else
+            {
+                result = await Task.Run<object>(() => op switch
+                {
+                    "index" => library.Index(de),
+                    "change" => library.Change(Text("token"), data.GetProperty("copy").GetBoolean()),
+                    "read" => library.Store.Read(Text("kind"), Text("name"), Text("revision")),
+                    "save" => library.Store.Save(Text("kind"), Text("name"), Text("revision"), Text("json")),
+                    _ => throw new InvalidOperationException(),
+                });
+            }
+            if (!owner.IsDisposed) reply(new { type = "studioReply", request, result });
+        }
+        catch (Exception e)
+        {
+            var code = e switch { StudioConflictException => "conflict", ArgumentException => "name", _ => "file" };
+            if (!owner.IsDisposed) reply(new { type = "studioReply", request, error = Explain(e, de), code });
+        }
+        finally { if (started) Working = false; }
+    }
+}

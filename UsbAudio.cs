@@ -165,21 +165,8 @@ internal sealed class UsbAudio : IDisposable
                     bool useDefault = data.GetProperty("useDefault").GetBoolean();
                     string? selected = null;
                     if (!useDefault && !test)
-                    {
-                        // Leave the WebView message callback before opening a modal dialog.
-                        string initial = library.Folder;
-                        await Task.Yield();
-                        if (!await Task.Run(() => Directory.Exists(initial))) initial = "";
-                        if (disposed) return;
-                        using var dialog = new FolderBrowserDialog
-                        {
-                            Description = de ? "Ordner für Offline-Aufnahmen wählen" : "Choose the offline recording folder",
-                            UseDescriptionForTitle = true,
-                            InitialDirectory = initial,
-                            ShowNewFolderButton = true,
-                        };
-                        if (dialog.ShowDialog(owner) == DialogResult.OK) selected = dialog.SelectedPath;
-                    }
+                        selected = await LibraryPicker.Choose(owner, library.Folder,
+                            de ? "Ordner für Offline-Aufnahmen wählen" : "Choose the offline recording folder");
                     result = library.Propose(selected, useDefault);
                     break;
                 }

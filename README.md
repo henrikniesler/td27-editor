@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.23.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.24.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -13,7 +13,7 @@ An independent desktop editor for the Roland TD-27 running firmware 2.x. English
 1. Run `TD27-Editor-win-x64.exe` on Windows 10 or 11 x64. The .NET runtime is bundled. The app uses the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 2. Click a drum or press **Space**. Use **Esc** to stop long sample previews. In the inspector choose Main or Sub, open the sound name, then search by name, group or sample number. Enable the sub instrument to hear a second layer. Change velocity to test fades and switching.
 3. Drag a dial horizontally. Click the value below a dial or next to a slider to enter a number. The A/B button stores A on the first click and lets you edit B. Click again to swap versions. Switching kits clears A/B and undo history.
-4. Save a single kit with **Ctrl+S** or select **Library → Save workspace**. Local edits also persist on this PC. Back up files separately before clearing the app profile.
+4. Save a single kit with **Ctrl+S** or select **Library → Save workspace**. Local edits also persist on this PC. Back up files separately before clearing the app profile. For a shared copy, choose **Library → Kits & layouts**.
 
 Factory names and instrument IDs are lookup data. Offline demo kits have illustrative settings. The editor ships without Roland audio. It can play stereo recordings you make from your module. Where no matching take exists, the normal synth or local user sample preview applies.
 
@@ -48,7 +48,7 @@ Monitoring uses a shared Windows capture endpoint, a stereo buffer and sample-ra
 - The editor reads the active kit again and triggers its assigned notes at velocities 16, 32, 48, 64, 80, 96, 112 and 127. Up to 24 primary zones include separate split rims. Disabled, ambiguous and muted assignments or intentionally silent layers are skipped. Alternate articulations such as closed hi-hat and cross-stick are outside the primary zone set. Each take contains the stereo mix with both layers and active processing. Single-kit capture sends no parameter writes or kit changes.
 - Leave the kit idle. A kit change, an incoming strike, clipping or a failed read interrupts the run. Silent takes are retried once. **Stop after take** keeps completed files. A new run can fill gaps. Use the explicit re-record options when replacing takes, for example after changing USB gain or the audio in a user sample slot.
 - **Offline library** plays individual velocities through the Windows default output. Disconnect MIDI and use **Open kit offline** to load the recorded settings in their original local slot. Confirm before replacing an existing offline kit. Pad hits use the nearest recorded velocity with matching zone settings. Editing a zone leaves compatible recordings available on the other pads.
-- **From rehearsal to home and back.** Record on the rehearsal laptop and open the recording on your home PC using the shared folder below. After editing offline, use **Save kit** to export a `.td27kit` settings file for the return trip. Preview WAVs stay in the recording folder. At rehearsal, back up the module to SD, connect via USB MIDI, read a spare target slot and enable live editing. Use **Library → Transfer kit to this slot**, verify the result and capture any missing sounds.
+- **From rehearsal to home and back.** Record on the laptop, then use **Open kit offline** at home. Save your edited kit in **Library → Kits & layouts**. The steps below cover transferring it straight to the selected module slot.
 - By default, stereo 16-bit WAVs and recorded kit settings live in `%LOCALAPPDATA%\TD27-KitStudio\KitPreviews\v1`. File exports and the 500 user-sample slots are separate. The editor compares stored kit settings. It cannot detect changes to external routing or the audio inside a user sample slot. Long tails can be cut at the 3.7 or 7.8 second capture window. These are isolated hits, without real-time modelling of interacting pads.
 
 ### Use the same offline recordings on two PCs
@@ -58,7 +58,15 @@ Monitoring uses a shared Windows capture endpoint, a stereo buffer and sample-ra
 3. On the home PC, choose the same synced folder and confirm. Each PC remembers its own path. In Explorer, right-click the folder on both PCs and choose **Always keep on this device**. Wait for sync before switching computers. Record on only one PC at a time.
 4. The editor scans on startup. If already open, use the refresh arrow at the top right of **Offline library**, then choose **Open kit offline**. If the drive is disconnected or takes are online-only, reconnect or download them and refresh. A failed folder switch leaves your previous selection active.
 
-The folder includes recorded settings and WAVs. Your workspace, layouts, plug-ins and subsequent edits remain local. A sync service such as OneDrive handles the transfer. Choose a folder you trust and check who has access. Custom folders store independent WAV files for portability. The space estimate covers the local drive. Check your cloud quota separately.
+The folder includes recorded settings and WAVs. The recording folder and the library of edited kits and layouts have separate settings. They can point to the same folder. A sync service such as OneDrive handles the transfer. Choose a folder you trust and check who has access. Custom folders store independent WAV files for portability. The space estimate covers the local drive. Check your cloud quota separately.
+
+### Save edited kits and layouts for rehearsal
+
+1. On each PC open **Library → Kits & layouts → Choose folder…** and choose the same local OneDrive folder. Each computer remembers its path. You can reuse the recording folder. The default is `%LOCALAPPDATA%\TD27-KitStudio\StudioFiles`. When switching, you can copy missing readable files from both tabs. Originals and existing destination files stay intact.
+2. On the home PC, edit the kit, give the file a name and click **Save as new** on the **Kits** tab. To update an existing copy, select it and confirm **Overwrite**. Your working edits still save locally. Saving to the folder is explicit. **Copy local kits** adds all complete slots from your offline workspace, including any demo kits you opened. Existing names are skipped. Existing editor exports can also be placed in the `Kits` subfolder.
+3. On **Layouts**, save the current layout or copy your saved local layouts. To share one specific preset, select it under **Layouts** and click **Kits & layouts** there. Each `Layouts/*.td27layout` stores pad positions, sizes, names, colours, handedness, input zones and splits. Choose **Load layout** on the laptop. Layouts apply to the editor on that computer. Plug-in state and device preferences stay on their original PC.
+4. Let OneDrive finish syncing before changing computers. Mark the folder **Always keep on this device** on both PCs. Reopen the dialog or refresh it using the arrow. A file changed since the list was read must be refreshed before opening or replacing it. Avoid editing the same file on two unsynced computers. **Open offline** loads a `.td27kit` into the selected local slot after confirmation.
+5. To write to the module, first make a full SD backup including user samples. Connect via USB MIDI, read a spare target kit and enable live editing. In **Library → Kits & layouts**, select the file and choose **Transfer to this slot**. Check both confirmations. The editor saves a recovery copy and verifies the result by reading the slot back. Only the kit settings and sample references are transferred. Load any required WAVs separately in the matching user slots.
 
 ### Update only the changed sounds
 
@@ -109,7 +117,7 @@ Copies include pad counts, names, positions, sizes, mirror setting, cymbal finis
 2. Choose a kit in the plug-in, wait for the samples to load and close its window. Leave the instrument running. Open **Layouts**, check **Save VSTi settings** and save **Live**. For an existing layout choose **Overwrite**. The editor saves the current pad layout and the state the plug-in supplies, including its kit selection when supported.
 3. Choose **Live → Load layout** to recall it, even if the pads are already in the right positions. Inside **Arrange** or **Kit layout**, recall waits for **Apply layout**. A preview, an app restart or loading a layout without a VSTi leaves the instrument alone. Save current changes before switching. Loading a linked layout restarts the instrument and can take time. Save between songs, as capture can briefly interrupt the audio.
 
-Layouts are local to this PC and shared across TD-27 kits. VST3 snapshots and device choices live in `%LOCALAPPDATA%\TD27-KitStudio\Instruments`. They stay separate from the editor's kit files and module settings. Keep the plug-in and its sample libraries installed. The saved audio output must be available. A connected TD-27 takes priority over a separate MIDI input. Missing or ambiguous MIDI inputs fall back to screen pads. A muted active host remains muted on recall.
+The working layout applies across TD-27 kits on this PC. Use **Kits & layouts** for portable copies. VST3 snapshots and device choices live in `%LOCALAPPDATA%\TD27-KitStudio\Instruments`. They stay separate from the editor's kit files and module settings. Keep the plug-in and its sample libraries installed. The saved audio output must be available. A connected TD-27 takes priority over a separate MIDI input. Missing or ambiguous MIDI inputs fall back to screen pads. A muted active host remains muted on recall.
 
 ![Preview of a saved rehearsal layout](docs/layouts.png)
 
@@ -204,7 +212,7 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.23.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.24.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
 **Hosts vergleichen.** NAudio bleibt Standard. Der optionale **Universal Host (C++)** ist separat im privaten Test verfügbar. Falls vorhanden, `VST3-Host.exe` neben die Editor-EXE legen. Unter **VSTi** die Liste aktualisieren, Host und Instrument wählen und spielen. Warte, bis die Schlagzahl aktualisiert ist. Wähle **Entladen**, wechsle den Host und lade dasselbe Preset. Vergleiche bei gleicher Abtastrate, Blockgröße und denselben Geräten. Mittelwert und Maximum erfassen die Zeit von der MIDI-Brücke bis zum geplanten Sample im Audioblock. Die hörbare Verzögerung am Kopfhörer hängt zusätzlich von Modul, USB, Plug-in und Audiogerät ab. Mit den VSTi-Einstellungen speicherst du auch den Host im Aufbau. Aufbauten ohne Host-Angabe verwenden NAudio. Aufbauten mit dem früheren Lab Player öffnen ihr vorhandenes Preset im Universal Host.
 
@@ -237,9 +245,15 @@ Die Zuordnung berücksichtigt Instrument, aktive Layer, Stimmung, Pegel, Pad-Ein
 3. Am Heim-PC denselben synchronisierten Ordner auswählen. Der Editor merkt sich den Pfad je Rechner. Im Explorer auf beiden Geräten per Rechtsklick **Immer auf diesem Gerät behalten** wählen. Nur an einem PC gleichzeitig aufnehmen und vor dem Wechsel warten, bis OneDrive die Synchronisierung abgeschlossen hat.
 4. Der Editor liest die Bibliothek beim Start ein. Läuft er schon, in der **Offline-Bibliothek** oben rechts aktualisieren und **Kit offline öffnen** wählen. Bei fehlendem Laufwerk oder reinen Online-Dateien den Ordner wieder lokal verfügbar machen und aktualisieren. Schlägt ein Ordnerwechsel fehl, bleibt der bisherige Ordner aktiv.
 
-OneDrive synchronisiert die aufgenommenen Kit-Einstellungen und WAVs. Aufbauten, Plug-ins, Arbeitsbereich und spätere Änderungen bleiben lokal. Prüfe, wer Zugriff auf den Ordner hat. In selbst gewählten Ordnern legt der Editor eigenständige WAV-Dateien an. Die Speicherprognose bezieht sich auf das lokale Laufwerk. Das verfügbare OneDrive-Kontingent bitte separat prüfen.
+OneDrive synchronisiert die aufgenommenen Kit-Einstellungen und WAVs. Den Ordner für bearbeitete Kits und Aufbauten kannst du unabhängig auswählen. Beide dürfen auf denselben Pfad zeigen. Prüfe, wer Zugriff auf den Ordner hat. In selbst gewählten Ordnern legt der Editor eigenständige WAV-Dateien an. Die Speicherprognose bezieht sich auf das lokale Laufwerk. Das verfügbare OneDrive-Kontingent bitte separat prüfen.
 
-**Zurück zum TD-27.** Bearbeite dein Kit und exportiere die Einstellungen über **Kit sichern** als `.td27kit`. Die Vorschau-WAVs bleiben im Aufnahmeordner. Beim nächsten Besuch per USB-MIDI verbinden, ein vollständiges SD-Backup anlegen und einen entbehrlichen Zielplatz prüfen. Nach Freigabe der Live-Bearbeitung kannst du die Datei mit **Bibliothek → Kit auf diesen Platz übertragen** einspielen. Prüfe neue Klangeinstellungen am Modul und ergänze bei Bedarf die fehlenden Aufnahmen.
+**Bearbeitete Kits und Aufbauten im Proberaum nutzen**
+
+1. Auf beiden Rechnern **Bibliothek → Kits & Aufbauten → Ordner wählen…** öffnen und denselben OneDrive-Ordner auswählen. Standardmäßig liegt die Bibliothek in `%LOCALAPPDATA%\TD27-KitStudio\StudioFiles`. Beim Ordnerwechsel kannst du fehlende, lesbare Dateien beider Register kopieren. Originale und vorhandene Zieldateien bleiben erhalten.
+2. Am Heim-PC das Kit bearbeiten, unter **Kits** einen Dateinamen eingeben und **Als neue Datei speichern** wählen. Bestehende Datei zum Ändern auswählen und **Überschreiben** bestätigen. Der Editor speichert den Arbeitsstand weiterhin lokal. Erst beim bewussten Speichern landet eine Kopie im Ordner. **Lokale Kits kopieren** übernimmt alle vollständigen Offline-Plätze, auch geöffnete Demokits. Vorhandene Namen werden übersprungen. Vorhandene `.td27kit`-Dateien kannst du auch im Unterordner `Kits` ablegen.
+3. Unter **Aufbauten** den aktuellen Aufbau speichern oder gespeicherte lokale Aufbauten kopieren. Für einen einzelnen gespeicherten Aufbau unter **Aufbauten** den Eintrag auswählen und dort auf **Kits & Aufbauten** klicken. In `Layouts` liegen die `.td27layout`-Dateien mit Padnamen, Positionen, Größen, Spiegelung, Beckenfarbe, Eingängen und Splits. Auf dem Laptop **Aufbau laden** wählen. Das ändert die Ansicht und Zuordnung im Editor. VSTi-Speicherstände und Geräteeinstellungen bleiben lokal.
+4. Die Synchronisierung abwarten, dann am Laptop das Fenster neu öffnen oder oben rechts aktualisieren. Hat sich eine Datei seit dem Einlesen geändert, fordert der Editor zum Aktualisieren auf. Vermeide paralleles Bearbeiten derselben Datei auf zwei Rechnern. **Offline öffnen** lädt das gewählte Kit nach Bestätigung auf den aktuellen lokalen Platz.
+5. Am TD-27 ein vollständiges SD-Backup mit User-Samples anlegen. Über USB-MIDI verbinden, einen entbehrlichen Zielplatz einlesen und Live-Bearbeitung freigeben. In **Bibliothek → Kits & Aufbauten** das Kit auswählen und **Auf diesen Platz übertragen** anklicken. Beide Rückfragen prüfen. Der Editor sichert den bisherigen Stand und liest das Ergebnis zur Kontrolle erneut ein. Die Übertragung umfasst Kit-Einstellungen und Sample-Verweise. Benötigte WAVs separat in die passenden User-Sample-Plätze laden.
 
 **VST-Instrument spielen.** Klicke oben auf **VSTi** und wähle ein installiertes VST3-Instrument für Windows x64. Lade nur vertrauenswürdige Plug-ins. Ohne Modul kannst du die Bildschirm-Pads nutzen. Zum Spielen mit Hardware wählst du den MIDI-Eingang des Moduls oder verwendest die bestehende Verbindung im Lesemodus. Stelle einen Audioausgang und eine niedrige Lautstärke ein. Wähle **Instrument laden → Snare testen**. Über **Plug-in öffnen** erreichst du die Klänge und die Notenzuordnung. Schließe den Einstellungsdialog und klicke auf die Pads. **Panik** schaltet die Wiedergabe bis zur nächsten Note stumm. Mit **Entladen** gibst du das Audiogerät frei.
 
@@ -287,6 +301,7 @@ Use Windows x64 with the .NET 10 SDK. Node.js is needed only for the offline tes
 dotnet build TD27.csproj
 node tests/protocol.cjs
 node tests/transfer.cjs
+node tests/studio-files.cjs
 node tests/layout.cjs
 node tests/routing.cjs
 node tests/hits.cjs

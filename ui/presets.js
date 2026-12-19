@@ -60,12 +60,25 @@ function changePresets(action, index, name, source, instrument) {
   }
   return savePref('layoutPresets', data)
 }
+// Rebuild the portable fields in a fixed order, including legacy split
+// assignments. Plug-in references never belong in the shared pad layout.
+function portableLayout(d) {
+  const { nt, nc, left, graphite, fixed, rows, splits } = routingNormalize(positionedLayout(d))
+  return {
+    nt,
+    nc,
+    rows: rows.map(({ name, z, pos }) => ({ name, z, pos })),
+    left,
+    graphite: !!graphite,
+    fixed,
+    splits,
+  }
+}
 function sameLayout(a, b) {
   return (
     validLayout(a) &&
     validLayout(b) &&
-    JSON.stringify(routingNormalize(positionedLayout(a))) ===
-      JSON.stringify(routingNormalize(positionedLayout(b)))
+    JSON.stringify(portableLayout(a)) === JSON.stringify(portableLayout(b))
   )
 }
 function presetItems() {
@@ -81,11 +94,13 @@ function matchingItem(d, items) {
     items.find((p) => sameLayout(d, p.layout))
   )
 }
+function currentLayoutName() {
+  const shared = pref('studioLayout', null)
+  return shared && sameLayout(shared.layout, layout) ? shared.name : matchingItem(layout, presetItems())?.name
+}
 function layoutButton(detail = false) {
   const label = t('Layouts', 'Aufbauten')
-  const info = detail
-    ? '<strong>' + esc(matchingItem(layout, presetItems())?.name ?? t('Custom', 'Eigener')) + '</strong>'
-    : ''
+  const info = detail ? '<strong>' + esc(currentLayoutName() ?? t('Custom', 'Eigener')) + '</strong>' : ''
   return btn('layouts', ico('folder', 16) + label + info + ico('down', 13), '', 'layoutButton')
 }
 let shelf,
@@ -93,6 +108,7 @@ let shelf,
 function applyLayoutInstrument(selected) {
   if (!selected) return
   savePref('chosenLayout', selected.name)
+  savePref('studioLayout', selected.shared ? { name: selected.name, layout: selected.layout } : null)
   if (!selected.instrument) return
   // Even identical pad layouts can have completely different sounds.
   const id = selected.instrument.id
@@ -137,6 +153,7 @@ function openPresets() {
     '<div class="dhead"><h2 id="presetsTitle">' +
     t('Kit layouts', 'Aufbauten') +
     '</h2>' +
+    libraryAction('studio', ico('folder', 16) + t('Kits & layouts', 'Kits & Aufbauten')) +
     '<button data-lib="close" class="square" aria-label="' +
     t('Close', 'Schließen') +
     '">' +
@@ -268,6 +285,9 @@ function dismissPresets() {
 }
 function loadPreset() {
   const { selected, target } = shelf
+  return applyPresetLayout(selected, target)
+}
+function applyPresetLayout(selected, target) {
   const d = positionedLayout(selected.layout)
   if (target === 'arrange') {
     rememberArrangement()
@@ -281,7 +301,7 @@ function loadPreset() {
     layoutRows()
   } else {
     const old = selectedBase()
-    if (!saveLayout(d, true)) return
+    if (!saveLayout(d, true)) return false
     if (!padPosition(d, old)) choosePad(1)
     else if (selectedBase() !== old) choosePad(phys(old), old)
     S.mute.clear()
@@ -290,13 +310,15 @@ function loadPreset() {
     applyLayoutInstrument(selected)
     render()
   }
-  dismissPresets()
+  if (shelf) dismissPresets()
+  return true
 }
 function presetCommand(action) {
   if (shelf.saving) return
   const { selected, items } = shelf
   if (action === 'cancel' || action === 'close') return dismissPresets()
   if (action === 'load') return loadPreset()
+  if (action === 'studio') return openStudioFiles('layout', selected)
   if (action === 'previous') {
     shelf.selected = shelf.prior
     return showPresets()
@@ -425,7 +447,7 @@ document.addEventListener('click', (e) => {
   } else if (b.dataset.lib) presetCommand(b.dataset.lib)
 })
 document.addEventListener('keydown', (e) => {
-  if (!shelf || e.isComposing) return
+  if (!shelf || e.isComposing || $('#studioFiles')?.open) return
   if (e.key === 'Enter' && e.target.id === 'presetName') {
     e.preventDefault()
     presetCommand('save')

@@ -1,0 +1,221 @@
+#studioFiles {
+  width: min(940px, 94vw);
+  max-height: 94vh;
+  overflow: auto;
+  font-size: 13px;
+}
+#studioFiles .dhead {
+  gap: 18px;
+  padding: 14px 20px;
+}
+#studioFiles .dhead .seg button {
+  padding: 6px 15px;
+  font-size: 13px;
+}
+#studioFiles .dhead h2 {
+  font-size: 19px;
+}
+#studioFiles h3 {
+  font-size: 14px;
+}
+#studioFiles p {
+  color: #b6c3d0;
+  line-height: 1.5;
+}
+#studioFiles .studioWarn {
+  color: #ff9979;
+  overflow-wrap: anywhere;
+}
+.studioDirectory,
+.studioPath,
+.studioButtons,
+.studioTools,
+.studioOrigin,
+.studioChange label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.studioDirectory {
+  justify-content: space-between;
+  padding: 14px 20px;
+  background: #1b222a;
+  border-bottom: 1px solid var(--line);
+}
+.studioPath {
+  min-width: 0;
+  flex: 1;
+}
+.studioPath b {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  white-space: nowrap;
+}
+.studioPath b .ico,
+.studioOrigin .ico {
+  color: var(--hot);
+}
+.studioPath span {
+  flex: 1;
+  background: var(--field);
+  border-radius: 5px;
+  padding: 8px 10px;
+  font:
+    13px/1.35 Consolas,
+    monospace;
+  color: #d5dde6;
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 68px;
+  overflow: auto;
+}
+.studioNotice {
+  padding: 9px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.studioContent {
+  display: grid;
+  grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.42fr);
+}
+.studioSource,
+.studioSaved,
+.studioChange {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+}
+.studioSource {
+  background: #171c22;
+  border-right: 1px solid var(--line);
+}
+.studioOrigin {
+  background: #232b34;
+  color: var(--text);
+  padding: 11px;
+  border-radius: 6px;
+}
+.studioOrigin b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studioSource p {
+  flex: 1;
+}
+.studioSource label {
+  color: #cad4dc;
+  margin-bottom: -5px;
+}
+.studioSource input {
+  width: 100%;
+  font-size: 14px;
+}
+.studioTools {
+  justify-content: space-between;
+}
+.studioTools small {
+  margin-left: 6px;
+}
+#studioSearch {
+  width: 45%;
+}
+#studioList {
+  flex: 1 0 clamp(175px, calc(60vh - 200px), 332px);
+  height: 0;
+  padding: 5px;
+  overflow: auto;
+  border-radius: 7px;
+  background: var(--field);
+  border: 1px solid var(--line);
+}
+#studioList button {
+  display: flex;
+  width: 100%;
+  padding: 10px 11px;
+  gap: 11px;
+  color: #ced9e3;
+  background: none;
+  text-align: left;
+  border: 1px solid transparent;
+  font-weight: 500;
+}
+#studioList button span {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#studioList button[aria-pressed='true'] {
+  border-color: #854a34;
+  background: #392721;
+  color: var(--hot);
+}
+#studioList button[aria-pressed='true'] small {
+  color: #ffab8b;
+}
+#studioList button:hover:enabled {
+  border-color: #586574;
+  background-color: #27313a;
+}
+#studioList p {
+  text-align: center;
+  padding: 28px 14px;
+}
+.studioButtons [data-studio='update'] {
+  margin-right: auto;
+}
+.studioChange label {
+  cursor: pointer;
+}
+#studioCopyMissing {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+.studioFoot {
+  padding: 11px 20px;
+  border-top: 1px solid var(--line);
+  background: #171c22;
+}
+#studioStatus {
+  color: #82e7b5;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+#studioStatus:not(:empty) {
+  margin-bottom: 6px;
+}
+#studioFiles[aria-busy] #studioStatus {
+  color: var(--hot);
+}
+@media (max-height: 700px) {
+  #studioFiles .dhead,
+  .studioDirectory,
+  .studioSource,
+  .studioSaved,
+  .studioChange {
+    padding: 12px 16px;
+  }
+  .studioSource,
+  .studioSaved {
+    gap: 10px;
+  }
+}
+@media (max-width: 895px) {
+  .studioButtons,
+  .studioDirectory,
+  .studioTools {
+    flex-wrap: wrap;
+  }
+  .studioContent {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  }
+  .studioPath {
+    flex-basis: 100%;
+  }
+}

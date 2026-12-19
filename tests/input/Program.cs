@@ -191,6 +191,7 @@ try
     Check(Masks(revision).All(mask => mask == 0) && Masks(other).All(mask => mask == 0));
     store.Save(revision, 0, 16, layers[3]);
     LibraryTests.Run(snapshot, layers[3]);
+    StudioStoreTests.Run(snapshot);
     store.Save(key, 0, 16, layers[7]);
     Throws<InvalidDataException>(() => store.Save(key, 0, 16, layers[0][..^4]));
     Check(store.Read(key, 0, 16).SequenceEqual(layers[7]) && store.Read(revision, 0, 16).SequenceEqual(layers[3]));

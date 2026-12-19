@@ -86,7 +86,7 @@ internal sealed class PreviewStore
         224 => 86, 240 => 83, _ => -1
     };
 
-    static int Validate(byte[] bytes)
+    internal static int Validate(byte[] bytes, bool moduleOnly = true)
     {
         try
         {
@@ -94,7 +94,8 @@ internal sealed class PreviewStore
             var kit = json.RootElement;
             if (kit.ValueKind != JsonValueKind.Object || kit.GetPropertyCount() != 4 ||
                 !kit.TryGetProperty("format", out var format) || format.ValueKind != JsonValueKind.String || !format.ValueEquals("TD27-Studio/1") ||
-                !kit.TryGetProperty("source", out var source) || source.ValueKind != JsonValueKind.String || !source.ValueEquals("module") ||
+                !kit.TryGetProperty("source", out var source) || source.ValueKind != JsonValueKind.String ||
+                !(source.ValueEquals("module") || (!moduleOnly && (source.ValueEquals("demo") || source.ValueEquals("file")))) ||
                 !kit.TryGetProperty("slot", out var slot) || slot.ValueKind != JsonValueKind.Number || !slot.TryGetInt32(out int n) || n is < 0 or > 99 ||
                 !kit.TryGetProperty("blocks", out var blocks) || blocks.ValueKind != JsonValueKind.Object || blocks.GetPropertyCount() != 141)
                 throw new InvalidDataException("A complete TD-27 module kit is required.");
@@ -146,7 +147,7 @@ internal sealed class PreviewStore
             throw new CloudPreviewException();
     }
 
-    static FileAttributes CheckLocal(string path)
+    internal static FileAttributes CheckLocal(string path)
     {
         var attributes = File.GetAttributes(path);
         ValidateAttributes(attributes, (attributes & FileAttributes.ReparsePoint) != 0 ? ReadTag(path) : 0);
@@ -161,7 +162,7 @@ internal sealed class PreviewStore
 
     // Validate parents from the volume/share down before opening any children.
     // A disconnected custom folder must never silently become an empty library.
-    string CheckedRoot(bool create)
+    internal string CheckedRoot(bool create)
     {
         string current = Path.GetPathRoot(root)!;
         foreach (var part in root[current.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
