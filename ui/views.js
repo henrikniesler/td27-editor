@@ -156,7 +156,7 @@ function renderStatus() {
     btn('usb', ico('wave', 15) + (window.usbStudio?.state.online ? 'USB · MON' : 'USB Audio'), '',
       'usbLaunch ' + (window.usbStudio?.state.online ? 'online' : '')) +
     btn('monitor', 'MIDI  ↓ ' + link.inCount + '   ↑ ' + link.outCount, '', 'plain') +
-    '<span class="split"></span>v0.21.0'
+    '<span class="split"></span>v0.22.0'
   let busyEl = $('#busy')
   if (link.busy && !busyEl) {
     busyEl = document.createElement('div')

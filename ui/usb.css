@@ -226,6 +226,27 @@
 .usbShared strong {
   color: #82e7b5;
 }
+.usbBatchTime {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+}
+.usbBatchTime strong {
+  font-size: 22px;
+  color: var(--hot);
+}
+#usbBatchRemaining,
+#usbKitRemaining {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .usbBatch {
   grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
 }

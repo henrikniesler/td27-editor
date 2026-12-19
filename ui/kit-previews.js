@@ -387,7 +387,7 @@ const usbStudio = (() => {
     if (state.running || (!plan.takes.length && !plan.reuseOnly)) return
     return recordKit(settings, plan, update)
   }
-  async function recordKit(settings, plan, update, midi) {
+  async function recordKit(settings, plan, update, midi, clock) {
     const err = captureMidiReady(midi)
     if (err) throw Error(err)
     if (viActive()) throw Error(t('Unload VSTi first.', 'Zuerst VSTi entladen.'))
@@ -468,9 +468,11 @@ const usbStudio = (() => {
         const { zone, velocity, bit, ms } = take
         state.current = take
         state.phase = 'capture'
-        update()
         let saved = false
         for (let attempt = 0; attempt < 2 && !state.stopping; ++attempt) {
+          clock?.hit(ms, attempt)
+          update()
+          if (state.stopping) break
           let started
           await tx.hit(zone, velocity, async () => {
             await rpc('arm', { zone, velocity })
@@ -487,6 +489,7 @@ const usbStudio = (() => {
             forget(kit.key + '/' + zone + '/' + velocity)
             kit.masks[zone] |= 1 << bit
             lastMatch = null
+            clock?.saved(ms)
             saved = true
             silent = 0
             break
@@ -598,7 +601,6 @@ const usbStudio = (() => {
     const match = resolveKitTakes(catalog, snapshot, data, slot)
     const plan = kitTakePlan(match.masks, -1, false, undefined, data, slot)
     const planned = Array(24).fill(0)
-    metadata.plans.push({ snapshot, planned })
     const existing = catalog.find((item) => item.snapshot === snapshot)
     const masks = match.masks.slice()
     const sizes = count(24, (z) => existing?.sizes?.[z]?.slice() || Array(8).fill(0))
@@ -634,14 +636,15 @@ const usbStudio = (() => {
     // Count the selection read and the recording preflight separately.
     // Each strike verifies part of the kit. Use measured read times on slow
     // links, with the same minimum allowance as the live capture scheduler.
-    const switchMs = previous === slot ? 0 : 150
-    const hitMs = Math.max(300, (readMs * 20) / k.all.length)
-    const ms =
-      switchMs +
-      readMs * (work ? 2 : 1) +
-      (work ? metadata.indexMs : 0) +
-      (takes ? 350 : 0) +
-      plan.takes.reduce((sum, t) => sum + t.ms + hitMs, 0)
+    const timing = {
+      select: readMs + (previous === slot ? 0 : 150),
+      prepare: (work ? readMs : 0) + (takes ? 350 : 0),
+      audio: plan.takes.reduce((sum, t) => sum + t.ms, 0),
+      hits: takes,
+      verify: Math.max(300, (readMs * 20) / k.all.length),
+      refresh: work ? metadata.indexMs : 0,
+    }
+    metadata.plans.push({ snapshot, planned, timing })
     return {
       slot,
       title: textAt(data[k.c]),
@@ -649,7 +652,7 @@ const usbStudio = (() => {
       takes,
       reused,
       unavailable: plan.zones.filter((z) => z.reason).length,
-      seconds: ms / 1000,
+      seconds: kitWorkMs(timing) / 1000,
       bytes: bytes + overhead,
       copyBytes,
       // Mirror the recorder's check at the start of each individual session.
@@ -734,7 +737,8 @@ const usbStudio = (() => {
         // Include the initial disk scan and the final return. Round cumulative
         // times so the displayed rows add up even for long selections.
         result.rows[0].seconds += metadata.indexMs / 1000
-        if (previous !== midi.original) result.rows.at(-1).seconds += 0.15 + totalRead / slots.length / 1000
+        metadata.returnMs = previous === midi.original ? 0 : 150 + totalRead / slots.length
+        result.rows.at(-1).seconds += metadata.returnMs / 1000
         let elapsed = 0
         for (const row of result.rows) {
           elapsed += row.seconds
@@ -769,6 +773,79 @@ const usbStudio = (() => {
     return result
   }
 
+  function kitWorkMs(work, correction = 0) {
+    return (
+      work.select +
+      work.prepare +
+      work.audio +
+      work.hits * Math.max(0, work.verify + correction) +
+      work.refresh
+    )
+  }
+
+  // The current step counts down against a monotonic clock. Future steps
+  // keep their own budgets, so a slow read never consumes the next kit's time.
+  function batchClock(forecast) {
+    const queue = forecast.plans.map((p) => ({ ...p.timing }))
+    let current,
+      started = performance.now(),
+      budget = forecast.indexMs,
+      returnMs = forecast.returnMs || 0,
+      correction = 0
+    const begin = (ms) => {
+      started = performance.now()
+      budget = ms
+    }
+    const activeMs = () => Math.max(0, budget - (performance.now() - started))
+    return {
+      get remaining() {
+        const queued = queue.reduce((total, work) => total + kitWorkMs(work, correction), 0)
+        return (activeMs() + queued + returnMs) / 1000
+      },
+      get kitRemaining() {
+        return current ? (activeMs() + kitWorkMs(current, correction)) / 1000 : 0
+      },
+      select(i) {
+        current = queue[i]
+        begin(current.select)
+        current.select = 0
+      },
+      prepare(plan) {
+        // A newly available recording may have removed work since Calculate.
+        current.hits = plan.takes.length
+        current.audio = plan.takes.reduce((total, t) => total + t.ms, 0)
+        if (!current.hits && !plan.reuseOnly) current.prepare = current.refresh = 0
+        begin(current.prepare)
+        current.prepare = 0
+      },
+      hit(ms, attempt) {
+        // A retry gets a fresh window without consuming a second planned hit.
+        if (!attempt) {
+          current.audio -= ms
+          current.hits--
+        }
+        begin(ms + Math.max(0, current.verify + correction))
+      },
+      saved(ms) {
+        // Learn only the variable MIDI / disk overhead. A long cymbal
+        // or a retry must not inflate every subsequent snare hit.
+        const observed = performance.now() - started - ms
+        if (observed >= 0) correction += (observed - current.verify - correction) / 8
+        begin(0)
+      },
+      refresh() {
+        begin(current.refresh)
+        current.refresh = 0
+      },
+      returning() {
+        queue.length = 0
+        current = null
+        begin(returnMs)
+        returnMs = 0
+      },
+    }
+  }
+
   // Plan only after reading the selected module kit. Each completed kit
   // immediately becomes a source of takes for every remaining selection.
   async function recordBatch(settings, selection, update = () => {}, estimate) {
@@ -780,7 +857,16 @@ const usbStudio = (() => {
     )
     if (estimate && (!estimateValid(estimate, routes, slots) || estimate.insufficient)) throw Error(stale)
     const forecast = forecasts.get(estimate)
+    const clock = forecast && batchClock(forecast)
     const batch = {
+      get remaining() {
+        if (!clock || this.phase === 'stopped' || this.phase === 'error') return null
+        if (this.phase === 'finished') return 0
+        return state.stopping || state.fault ? null : clock.remaining
+      },
+      get kitRemaining() {
+        return clock?.kitRemaining ?? state.remaining
+      },
       slots,
       index: 0,
       slot: slots[0],
@@ -836,6 +922,7 @@ const usbStudio = (() => {
       }
       try {
         batch.phase = 'selecting'
+        clock?.select(batch.index)
         update()
         if (state.stopping || !(await midi.select(slot, () => state.stopping))) return
         check()
@@ -854,6 +941,7 @@ const usbStudio = (() => {
             plan.takes.some(({ zone, bit }) => !(approved.planned[zone] & (1 << bit))))
         )
           throw Error(stale)
+        clock?.prepare(plan)
         row.unavailable = plan.zones.filter((z) => z.reason).length
         if (!plan.takes.length && !plan.reuseOnly) {
           row.status = 'skipped'
@@ -861,7 +949,7 @@ const usbStudio = (() => {
         } else {
           batch.phase = 'recording'
           // A complete set of compatible takes only needs MIDI verification.
-          await recordKit(routes, plan, report, midi)
+          await recordKit(routes, plan, report, midi, clock)
           report()
           check()
           if (state.stopping && (state.done < plan.takes.length || state.inherited < plan.reused)) return
@@ -902,13 +990,17 @@ const usbStudio = (() => {
         batch.slot = slot
         await processKit(slot)
         // Re-read committed WAV masks, including inherited velocities.
-        if (batch.results.at(-1).status !== 'skipped') await index()
+        if (batch.results.at(-1).status !== 'skipped') {
+          clock?.refresh()
+          await index()
+        }
       }
       check()
     } catch (e) {
       failure = e
     } finally {
       batch.phase = 'returning'
+      clock?.returning()
       try {
         update()
       } catch (e) {

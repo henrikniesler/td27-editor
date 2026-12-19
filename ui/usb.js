@@ -370,6 +370,17 @@ const openUsbAudio = (() => {
       b.reused + t(' reused', ' übernommen'),
       b.missing + t(' missing', ' fehlend'),
     ].join(' · ')
+  const countdownText = (seconds) => '≈ ' + duration(Math.max(1, seconds))
+  function tickBatchTime() {
+    // Update just the clock text. Repainting progress here would replace the
+    // stop button under the pointer and interrupt keyboard focus.
+    const b = state.batch
+    if (!state.running || state.estimating || !b || b.remaining == null) return
+    const total = $('#usbBatchRemaining')
+    const kit = $('#usbKitRemaining')
+    if (total) total.textContent = countdownText(b.remaining)
+    if (kit) kit.textContent = countdownText(b.kitRemaining)
+  }
   function batchProgress() {
     const b = state.batch
     const recording = b.phase === 'recording'
@@ -399,11 +410,18 @@ const openUsbAudio = (() => {
         : take
           ? zoneLabel(take.zone) + ' · v' + take.velocity
           : heading[b.phase] || t('Finishing…', 'Abschließen…')
-    return `<div class="usbStats" role="status"><b>${esc(title)}</b>
+    const showTime = b.remaining != null && !state.stopping
+    const times = showTime
+      ? `<div class="usbBatchTime">
+      <span>${t('Time left for all kits', 'Restzeit für alle Kits')}</span>
+      <strong id="usbBatchRemaining" role="timer">${countdownText(b.remaining)}</strong>
+    </div>`
+      : ''
+    return `${times}<div class="usbStats" role="status"><b>${esc(title)}</b>
       <span>${b.completed} ${t('processed', 'bearbeitet')}</span></div>
       <progress aria-label="Kits" value="${b.completed}" max="${b.slots.length}"></progress>
       <div class="usbStats"><b>${esc(detail)}</b>
-      ${recording && state.total ? `<span>${state.done} / ${state.total} · ≈ ${time(state.remaining)} ${t('in this kit', 'in diesem Kit')}</span>` : ''}</div>
+      ${recording && state.total ? `<span>${state.done} / ${state.total}${showTime ? ` · <span id="usbKitRemaining" role="timer">${countdownText(b.kitRemaining)}</span> ${t('in this kit', 'in diesem Kit')}` : ''}</span>` : ''}</div>
       ${recording && state.total ? `<progress aria-label="${t('Takes', 'Aufnahmen')}" value="${state.done}" max="${state.total}"></progress>` : ''}
       <div class="usbStats"><span>${t('Total', 'Gesamt')} · ${batchCounts(b)}</span>
         ${button('pause', take ? t('Stop after take', 'Nach Aufnahme stoppen') : t('Stop batch', 'Durchlauf stoppen'), 'warn', canStop)}</div>`
@@ -620,9 +638,11 @@ const openUsbAudio = (() => {
       return
     persist()
     estimate = null
+    const timer = setInterval(tickBatchTime, 1000)
     try {
       await usbStudio.recordBatch(routes, slots, update, plan)
     } finally {
+      clearInterval(timer)
       paint()
     }
   }

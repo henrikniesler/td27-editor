@@ -111,15 +111,18 @@ function studio(opts = {}) {
         return { key: session.key }
       case 'arm':
         assert(session && !armed)
+        opts.armTimes?.push(u.state.batch.remaining)
         armed = { zone: m.zone, velocity: m.velocity, start: f.events.length }
         return
       case 'finish':
         assert.deepEqual(armed, { zone: m.zone, velocity: m.velocity, start: f.events.length - 2 })
         assert.equal(f.events.at(-1)[0] & 240, 128)
         armed = undefined
+        if (opts.silentFirst && shots.length === 1) return 'silent'
         return
       case 'save': {
         assert(!armed)
+        if (opts.saveMs) opts.clock.advance(opts.saveMs)
         const bit = velocities.indexOf(m.velocity)
         assert(bit >= 0)
         assert.equal(session.masks[m.zone] & (1 << bit), 0, 'never overwrite a recording')
@@ -147,10 +150,14 @@ function studio(opts = {}) {
     }
   }
   Object.assign(f.context, {
-    performance,
+    performance: opts.clock || performance,
     viActive: () => false,
     setTimeout(cb, ms) {
-      if (ms < 20000) queueMicrotask(cb)
+      if (ms >= 20000) return // RPC watchdogs do not fire on this healthy bridge
+      queueMicrotask(() => {
+        opts.clock?.advance(ms)
+        cb()
+      })
     },
     chrome: {
       webview: {
@@ -352,8 +359,76 @@ async function estimates() {
   console.log('PASS | disk space, sample rate and link support rechecked before first Program Change')
 }
 
+async function remainingTime() {
+  const selecting = [],
+    midTake = []
+  let now = 0,
+    start,
+    returning
+  const clock = {
+    now: () => now,
+    advance(ms) {
+      if (ms > 5000) {
+        const batch = t.u.state.batch,
+          before = batch.remaining
+        now += 3000
+        midTake.push(before - batch.remaining)
+        ms -= 3000
+      }
+      now += ms
+    },
+  }
+  const t = studio({ clock }),
+    slots = [0, 2, 7]
+  // Snare only, then snare plus a new crash, then both inherited.
+  for (const i of [2, 7]) t.f.put(t.device(i)[t.f.kits[i].inst[0][11]], 0, t.f.pack(4, 367))
+  const plan = await t.estimate(slots)
+  const result = await t.run(
+    slots,
+    () => {
+      const { phase, index, remaining } = t.u.state.batch
+      assert(Number.isFinite(remaining) && remaining >= 0)
+      start ??= remaining
+      if (phase === 'selecting') selecting[index] ??= remaining
+      if (phase === 'returning') returning ??= remaining
+    },
+    plan,
+  )
+  assert.equal(result.saved, 16)
+  assert.equal(result.reused, 24)
+  assert(Math.abs(start - plan.seconds) <= 1)
+  assert(selecting[0] > selecting[1] && selecting[1] > selecting[2])
+  assert(selecting[1] >= plan.rows[1].seconds - 1, 'later kits remain in the countdown')
+  assert(selecting[2] > 0 && returning > 0, 'allow time for reuse and the return to the original kit')
+  assert(
+    midTake.length === 8 && midTake.every((delta) => Math.abs(delta - 3) <= 1),
+    'count down between progress events',
+  )
+  assert.equal(result.remaining, 0)
+  console.log(
+    'PASS | whole-run countdown across long hits, borrowed recordings and return to the original kit',
+  )
+  async function sampleAttempts(saveMs) {
+    let ms = 0
+    const armTimes = []
+    const clock = { now: () => ms, advance: (delta) => (ms += delta) }
+    const trial = studio({ clock, armTimes, saveMs, silentFirst: true })
+    const plan = await trial.estimate([0])
+    const run = await trial.run([0], undefined, plan)
+    assert.equal(run.saved, 8)
+    assert.equal(armTimes.length, 9)
+    assert(Math.abs(armTimes[0] - armTimes[1]) < 1, 'a silent retry keeps the full next-hit budget')
+    return armTimes
+  }
+  const normal = await sampleAttempts(0)
+  const slow = await sampleAttempts(2000)
+  assert(slow[3] > normal[3], 'slower saves increase the forecast for remaining strikes')
+  console.log('PASS | silent retry preserves subsequent hits and measured disk delays increase the forecast')
+}
+
 async function main() {
   await estimates()
+  await remainingTime()
   {
     const t = studio(),
       { f } = t
@@ -377,7 +452,7 @@ async function main() {
     for (const invalid of [[], [-1], [1, 100], [1.1], ['0']])
       await assert.rejects(t.run(invalid), /valid kit slots/)
     assert(!t.programs.length && !t.shots.length)
-    const once = await t.run([7, 7])
+    const once = await t.run([7, 7], () => assert.equal(t.u.state.batch.remaining, null))
     assert.equal(once.completed, 1)
     assert.deepEqual(t.programs, [7, original])
     console.log('PASS | invalid selections rejected before MIDI, duplicate slots visited once')
@@ -458,8 +533,9 @@ async function main() {
   }
   {
     const t = studio({ stopAfter: 2 })
-    const first = await t.run([1, 3])
+    const first = await t.run([1, 3], undefined, await t.estimate([1, 3]))
     assert.equal(first.phase, 'stopped')
+    assert.equal(first.remaining, null)
     assert.deepEqual(t.programs, [1, original])
     assert.equal(first.saved, 2)
     assert.equal(t.seed(1).masks[1], 0xc0)
@@ -487,8 +563,10 @@ async function main() {
   {
     const t = studio({ failAt: 10 })
     t.device(3)[t.f.kits[3].v[0][1]][6] ^= 1
-    await assert.rejects(t.run([0, 3, 7]), /Disk full/)
+    const plan = await t.estimate([0, 3, 7])
+    await assert.rejects(t.run([0, 3, 7], undefined, plan), /Disk full/)
     assert.equal(t.u.state.batch.phase, 'error')
+    assert.equal(t.u.state.batch.remaining, null)
     assert.equal(t.u.state.batch.saved, 9)
     assert.deepEqual(t.programs, [0, 3, original])
     assert.equal(t.seed(0).masks[1], 255)
