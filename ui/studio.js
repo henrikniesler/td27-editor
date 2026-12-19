@@ -64,8 +64,8 @@ const studioFiles = (() => {
     return cleanName(source?.name || currentLayoutName() || t('My layout', 'Mein Aufbau'))
   }
   const invalid = () => Error(t('Invalid kit or layout file.', 'Ungültige Kit- oder Aufbaudatei.'))
-  // Rebuild a portable layout from pad data only. Local instrument snapshots
-  // and plug-in paths are never followed, exported or auto-launched.
+  // The host adds the VST3 reference after safely storing its preset. The
+  // renderer never provides a plug-in path, preset path or device identifiers.
   function portable(d) {
     if (!validLayout(d)) throw invalid()
     return portableLayout(d)
@@ -75,9 +75,23 @@ const studioFiles = (() => {
     return archive(subset(data, kits[slot].all), slot, source)
   }
   const layoutData = (d) => ({ format: 'TD27-Layout/1', layout: portable(d) })
-  const write = (kind, name, revision, data) =>
-    rpc('save', { kind, name, revision, json: JSON.stringify(data) })
-  async function save(kind, name, revision = '', source = null) {
+  const write = (kind, name, revision, data, mode = 'none', id) =>
+    rpc('save', {
+      kind,
+      name,
+      revision,
+      json: JSON.stringify(data),
+      mode,
+      ...(mode === 'local' ? { id } : {}),
+    })
+  async function save(kind, name, revision = '', source = null, mode = 'none') {
+    if (!['none', 'live', 'local', 'keep'].includes(mode) || (kind !== 'layout' && mode !== 'none'))
+      throw invalid()
+    if (mode === 'live' && vi.state !== 'ready')
+      throw Error(t('Load an instrument first.', 'Zuerst ein Instrument laden.'))
+    if (mode === 'local' && !validInstrument(source?.instrument))
+      throw Error(t('Local VSTi settings unavailable.', 'Lokale VSTi-Einstellungen fehlen.'))
+    if (mode === 'keep' && !revision) mode = 'none'
     if (!canSave(kind, source))
       throw Error(
         t(
@@ -92,39 +106,52 @@ const studioFiles = (() => {
       kind === 'kit'
         ? kitData(db, S.kit, S.live ? 'module' : S.source)
         : layoutData(source?.layout ?? layout),
+      mode,
+      source?.instrument?.id,
     )
   }
   // Existing slots and local presets stay intact. Import is additive and can
   // safely be repeated after an interrupted sync.
-  async function importItems(kind, items) {
+  async function importItems(kind, items, includeVst = false) {
     const view = await index()
     if (view.folderError) throw Error(view.folderError)
     const used = new Set(view.entries.filter((x) => x.kind === kind).map((x) => presetKey(x.name)))
     let copied = 0,
-      skipped = 0
-    for (const { name, data } of items) {
+      skipped = 0,
+      unavailable = 0
+    for (const { name, data, instrument } of items) {
       const key = presetKey(name)
       if (!key || used.has(key)) {
         skipped++
         continue
       }
       try {
-        await write(kind, name, '', data)
+        const linked = includeVst && instrument != null
+        if (linked && !validInstrument(instrument)) {
+          unavailable++
+          continue
+        }
+        await write(kind, name, '', data, linked ? 'local' : 'none', instrument?.id)
         used.add(key)
         copied++
       } catch (e) {
+        if (includeVst && e.code === 'preset') {
+          unavailable++
+          continue
+        }
         if (e.code !== 'conflict' && e.code !== 'name') throw e
         skipped++
       }
     }
-    return { copied, skipped }
+    return includeVst ? { copied, skipped, unavailable } : { copied, skipped }
   }
-  async function importLayouts() {
+  async function importLayouts(includeVst = false) {
     const presets = readPresets()
     if (!presets) throw Error(t('Local layouts are unreadable.', 'Lokale Aufbauten sind nicht lesbar.'))
     return importItems(
       'layout',
-      presets.map((p) => ({ name: cleanName(p.name), data: layoutData(p.layout) })),
+      presets.map((p) => ({ name: cleanName(p.name), data: layoutData(p.layout), instrument: p.instrument })),
+      includeVst,
     )
   }
   async function importKits() {
@@ -157,7 +184,39 @@ const studioFiles = (() => {
   function closePresets() {
     if (typeof shelf !== 'undefined' && shelf) dismissPresets()
   }
-  async function load(entry) {
+  function linked(data, entry) {
+    const ref = data.instrument
+    return (
+      data.format === 'TD27-Layout/2' &&
+      Object.keys(data).length === 3 &&
+      ref &&
+      typeof ref.name === 'string' &&
+      ref.name.trim() &&
+      Object.keys(ref).length === 3 &&
+      /^[0-9a-f]{32}$/i.test(ref.classId) &&
+      /^[0-9a-f]{64}$/.test(ref.digest) &&
+      ref.name === entry.instrument?.name &&
+      ref.classId === entry.instrument.classId &&
+      ref.digest === entry.instrument.digest
+    )
+  }
+  async function recall({ name, revision }) {
+    try {
+      if (window.usbStudio?.state.online || !idle() || ['loading', 'stopping'].includes(vi.state))
+        throw Error(
+          t(
+            'Stop USB monitoring or wait for the host, then reload the layout.',
+            'USB-Abhören stoppen oder auf den Host warten und den Aufbau erneut laden.',
+          ),
+        )
+      await rpc('recall', { name, revision, volume: vi.volume, latency: vi.latency })
+    } catch (e) {
+      const message = t('Layout loaded. VSTi unchanged. ', 'Aufbau geladen. VSTi unverändert. ') + e.message
+      vi.error = message
+      toast(message)
+    }
+  }
+  async function load(entry, withVst = true) {
     if (!idle() || (entry.kind === 'kit' && (S.live || draftOpen()))) return false
     const check = guardTarget()
     const raw = await read(entry)
@@ -169,8 +228,14 @@ const studioFiles = (() => {
       throw invalid()
     }
     if (entry.kind === 'layout') {
-      if (data?.format !== 'TD27-Layout/1' || Object.keys(data).length !== 2) throw invalid()
+      const withPreset = data && linked(data, entry)
+      if (
+        !withPreset &&
+        (data?.format !== 'TD27-Layout/1' || Object.keys(data).length !== 2 || entry.instrument)
+      )
+        throw invalid()
       const selected = { name: entry.name, layout: portable(data.layout), shared: true }
+      if (withPreset && withVst) selected.sharedPreset = { name: entry.name, revision: entry.revision }
       return applyPresetLayout(selected, typeof shelf !== 'undefined' && shelf ? shelf.target : 'kit')
     }
     if (
@@ -221,6 +286,7 @@ const studioFiles = (() => {
     pick,
     change,
     load,
+    recall,
     save,
     transfer,
     importKits,

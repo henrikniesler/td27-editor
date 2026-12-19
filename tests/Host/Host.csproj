@@ -14,6 +14,13 @@
   <ItemGroup>
     <Compile Include="../../InstrumentEngine.cs" Link="InstrumentEngine.cs" />
     <Compile Include="../../InstrumentBridge.cs" Link="InstrumentBridge.cs" />
+    <Compile Include="../../PreviewStore.cs" Link="PreviewStore.cs" />
+    <Compile Include="../../StudioStore.cs" Link="StudioStore.cs" />
+    <Compile Include="../../PortablePreset.cs" Link="PortablePreset.cs" />
+    <Compile Include="../../InstrumentProfiles.cs" Link="InstrumentProfiles.cs" />
+    <Compile Include="../../LiveInstrument.cs" Link="LiveInstrument.cs" />
+    <Compile Include="../../SharedInstrumentHost.cs" Link="SharedInstrumentHost.cs" />
+    <Compile Include="../../MidiPort.cs" Link="MidiPort.cs" />
     <PackageReference Include="NAudio.Vst3" Version="[3.4.0]" />
     <PackageReference Include="NAudio.Wasapi" Version="3.4.0" />
     <PackageReference Include="NAudio.Asio" Version="3.4.0" />

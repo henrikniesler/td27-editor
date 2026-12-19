@@ -19,6 +19,7 @@ internal static class Program
         {
             Run(Path.GetFullPath(args[0]), args.Length == 2 ? Path.GetFullPath(args[1]) : null)
                 .GetAwaiter().GetResult();
+            LiveInstrument.TestShared(Path.GetFullPath(args[0]), args.Length == 2 ? Path.GetFullPath(args[1]) : null);
             return 0;
         }
         catch (Exception ex)
@@ -35,19 +36,35 @@ internal static class Program
         var temp = Directory.CreateTempSubdirectory("TD27-Host-");
         string a = Path.Combine(temp.FullName, "naudio.vstpreset");
         string b = Path.Combine(temp.FullName, "native.vstpreset");
+        string CopyLayout(string source, string name)
+        {
+            const string data = """{"format":"TD27-Layout/1","layout":{"nt":0,"nc":0,"rows":[]}}""";
+            var home = new StudioStore(temp.CreateSubdirectory("home").FullName, false);
+            var laptop = new StudioStore(temp.CreateSubdirectory("laptop").FullName, false);
+            var entry = home.SaveWithInstrument(name, "", data, Path.GetFileNameWithoutExtension(path), source);
+            if (laptop.CopyMissingFrom(home) != 1) throw new InvalidDataException("Layout copy failed.");
+            var staged = Path.Combine(temp.FullName, name + ".vstpreset");
+            if (laptop.StageInstrument(name, entry.revision, staged) != entry.instrument)
+                throw new InvalidDataException("Incorrect instrument on the second PC.");
+            Console.WriteLine($"PASS | saved, copied and verified layout with {new FileInfo(staged).Length} preset bytes");
+            return staged;
+        }
         try
         {
             await Session("naudio", path, initial, a);
-            if (native) await Session("native", path, a, b);
-            await Session("naudio", path, native ? b : a, null);
+            string staged = CopyLayout(a, "Rehearsal");
+            if (native)
+            {
+                await Session("native", path, staged, b);
+                staged = CopyLayout(b, "Live");
+            }
+            await Session("naudio", path, staged, null);
             Console.WriteLine(native ? "PASS | NAudio → Universal Host → NAudio preset round trip"
                                   : "PASS | NAudio preset restored in a fresh process");
         }
         finally
         {
-            File.Delete(a);
-            File.Delete(b);
-            temp.Delete();
+            temp.Delete(recursive: true);
         }
     }
 

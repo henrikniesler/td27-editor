@@ -99,7 +99,98 @@ internal static class StudioStoreTests
             Fails<StudioConflictException>(() => desktop.Save("kit", name, edited.revision, file));
             Check(!File.Exists(kitPath));
             Console.WriteLine("PASS | portable kits and layouts, Unicode, isolation, migration, timestamps and competing revisions");
+            SharedPresets(temp, layout);
         }
         finally { temp.Delete(recursive: true); }
+    }
+
+    static void SharedPresets(DirectoryInfo temp, string plain)
+    {
+        // Equivalent to Vst3Preset.Write for synthetic Comp = {1..5}, Cont = {6..8}.
+        // No VST plug-in or host is loaded.
+        const string classId = "67452301AB89EFCD0123456789ABCDEF";
+        byte[] fixture = Convert.FromHexString(
+            "56535433010000003637343532333031414238394546434430313233343536373839414243444546" +
+            "380000000000000001020304050607084C69737402000000436F6D7030000000000000000500000000000000" +
+            "436F6E7435000000000000000300000000000000");
+        var local = temp.CreateSubdirectory("Native").FullName;
+        var source = new StudioStore(temp.CreateSubdirectory("Stage").FullName, false);
+        var target = new StudioStore(temp.CreateSubdirectory("StageCopy").FullName, false);
+        string capture = Path.Combine(local, "capture.vstpreset");
+        string staged = Path.Combine(local, "staged.vstpreset");
+        string invalid = Path.Combine(local, "invalid.vstpreset");
+        string digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(fixture));
+        var expected = new SharedInstrument("Test Drums", classId, digest);
+        File.WriteAllBytes(capture, fixture);
+        Check(PortablePreset.ReadClassId(capture) == classId);
+        foreach (var (position, value) in new (int, byte)[] {
+            (0, 0), (4, 2), (8, 0xff), (40, 47), (56, 1), (60, 3), (64, 0),
+            (68, 0), (76, 0), (88, 52), (96, 7) })
+        {
+            var bad = fixture.ToArray();
+            bad[position] = value;
+            File.WriteAllBytes(invalid, bad);
+            Fails<InvalidDataException>(() => PortablePreset.ReadClassId(invalid));
+        }
+        File.WriteAllBytes(invalid, fixture[..^1]);
+        Fails<InvalidDataException>(() => source.SaveWithInstrument("Show", "", plain, expected.name, invalid));
+        Fails<InvalidDataException>(() => source.SaveWithInstrument("Show", "", plain, capture, capture));
+        Check(source.List(out _).Length == 0);
+
+        var item = source.SaveWithInstrument("Show", "", plain, expected.name, capture);
+        Check(item.instrument == expected && source.List(out _).Single() == item);
+        string folder = Path.Combine(source.Folder, "Instruments");
+        string state = Path.Combine(folder, digest + ".vstpreset");
+        string json = source.Read(item.kind, item.name, item.revision);
+        Check(json.Contains("TD27-Layout/2") && json.Contains(classId) && json.Contains(digest));
+        Check(!json.Contains(local) && !json.Contains("capture.vstpreset") && File.ReadAllBytes(state).SequenceEqual(fixture));
+        Fails<InvalidDataException>(() => source.Save("layout", "Foreign", "", json));
+        Fails<InvalidDataException>(() => source.SaveWithInstrument("Foreign", "", json, expected.name, capture));
+        Fails<InvalidDataException>(() => source.SaveKeepingInstrument("Show", item.revision, json));
+        var changed = source.SaveKeepingInstrument("Show", item.revision, plain.Replace("Tom 1", "Tom 2"));
+        Check(changed.revision != item.revision && changed.instrument == expected);
+        Fails<StudioConflictException>(() => source.StageInstrument("Show", item.revision, staged));
+        Fails<StudioConflictException>(() => source.SaveKeepingInstrument("Show", item.revision, plain));
+        Check(!File.Exists(staged) && target.CopyMissingFrom(source) == 1);
+        Check(target.StageInstrument("Show", changed.revision, staged) == expected);
+        Check(File.ReadAllBytes(staged).SequenceEqual(fixture));
+        Fails<IOException>(() => target.StageInstrument("Show", changed.revision, staged));
+        Fails<InvalidDataException>(() => target.StageInstrument("Show", changed.revision, staged + ".json"));
+        File.Delete(staged);
+
+        var altered = fixture.ToArray();
+        altered[49] ^= 0x10;
+        File.WriteAllBytes(state, altered);
+        Fails<InvalidDataException>(() => source.StageInstrument("Show", changed.revision, staged));
+        Fails<InvalidDataException>(() => source.SaveWithInstrument("Duplicate", "", plain, expected.name, capture));
+        Check(source.List(out _).Single() == changed && !File.Exists(staged));
+        File.Delete(state);
+        Check(target.CopyMissingFrom(source) == 0); // No preset lookup for an existing layout.
+        Check(target.StageInstrument("Show", changed.revision, staged) == expected);
+        File.Delete(staged);
+        Check(source.List(out _).Single() == changed && source.Read("layout", "Show", changed.revision).Contains("Tom 2"));
+        Fails<FileNotFoundException>(() => source.StageInstrument("Show", changed.revision, staged));
+        var empty = new StudioStore(temp.CreateSubdirectory("MissingPreset").FullName, false);
+        Fails<FileNotFoundException>(() => empty.CopyMissingFrom(source));
+        Check(empty.List(out _).Length == 0);
+        var preserved = source.SaveKeepingInstrument("Show", changed.revision, plain);
+        Check(preserved.instrument == expected);
+        var restored = source.SaveWithInstrument("Show", preserved.revision, plain, expected.name, capture);
+        Check(restored.instrument == expected && File.ReadAllBytes(state).SequenceEqual(fixture));
+        source.SaveWithInstrument("Live", "", plain, expected.name, capture);
+        Check(Directory.EnumerateFiles(folder).Count() == 1);
+
+        string file = Path.Combine(source.Folder, "Layouts", "Show.td27layout");
+        File.WriteAllText(file, json.Replace(classId, new string('A', 32)));
+        var mismatched = source.List(out _).Single(x => x.name == "Show");
+        Fails<InvalidDataException>(() => source.StageInstrument("Show", mismatched.revision, staged));
+        foreach (string bad in new[] { json.Replace(digest, "../other"), json.Replace(classId, "bad"),
+            json.Replace("Test Drums", "C:/private"), json.Replace("\"classId\":", "\"output\":1,\"classId\":") })
+        {
+            File.WriteAllText(file, bad);
+            Check(source.List(out int skipped).Length == 1 && skipped == 1);
+        }
+        Check(!Directory.EnumerateFiles(temp.FullName, "*.part", SearchOption.AllDirectories).Any());
+        Console.WriteLine("PASS | synthetic VST3 integrity, deduplication, safe staging, layout portability and missing presets");
     }
 }

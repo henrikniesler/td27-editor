@@ -12,6 +12,8 @@
     <Compile Include="../../PreviewLibrary.cs" Link="PreviewLibrary.cs" />
     <Compile Include="../../LibraryFolder.cs" Link="LibraryFolder.cs" />
     <Compile Include="../../StudioStore.cs" Link="StudioStore.cs" />
+    <Compile Include="../../PortablePreset.cs" Link="PortablePreset.cs" />
+    <Compile Include="../../InstrumentProfiles.cs" Link="InstrumentProfiles.cs" />
     <PackageReference Include="NAudio.Wasapi" Version="[3.4.0]" />
   </ItemGroup>
 </Project>

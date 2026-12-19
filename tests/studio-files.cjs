@@ -6,10 +6,15 @@ const { File } = require('node:buffer')
 const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
+const active = { name: 'Live drums', classId: 'B'.repeat(32), digest: 'd'.repeat(64) }
+const saved = { name: 'Saved drums', classId: 'c'.repeat(32), digest: 'e'.repeat(64) }
+const missingId = 'f'.repeat(32)
+const localAudio = { volume: 27, latency: 12 }
 
 function fixture() {
   const records = new Map(),
     prefs = {},
+    calls = [],
     listeners = [],
     confirms = [],
     transfers = []
@@ -20,7 +25,8 @@ function fixture() {
   const get = (kind, name) => records.get(key(kind, name))
   const entries = () => [...records.values()].map((item) => ({ ...item.entry }))
   function host(m) {
-    assert.equal(m.cmd, 'studioFiles', 'loading a portable layout must never start a plug-in')
+    calls.push(structuredClone(m))
+    assert.equal(m.cmd, 'studioFiles', 'shared files cannot launch a plug-in directly')
     const reply = { type: 'studioReply', request: m.request }
     if (m.op === 'index') {
       reply.result = {
@@ -31,21 +37,46 @@ function fixture() {
         folderError: '',
       }
     } else {
-      assert(['kit', 'layout'].includes(m.kind))
-      const current = get(m.kind, m.name)
+      const kind = m.op === 'recall' ? 'layout' : m.kind
+      assert(['kit', 'layout'].includes(kind))
+      const current = get(kind, m.name)
       if ((current?.entry.revision ?? '') !== m.revision) {
         reply.error = 'File changed'
         reply.code = 'conflict'
+      } else if (m.op === 'save' && m.id === missingId) {
+        reply.error = 'Missing local preset'
+        reply.code = 'preset'
       } else if (m.op === 'save') {
         assert.equal(typeof m.json, 'string')
+        const data = JSON.parse(m.json)
+        const mode = m.mode ?? 'none'
+        if (m.kind === 'kit') assert.equal(mode, 'none')
+        else {
+          // Only the native side can attach an instrument to a clean layout.
+          assert.deepEqual(Object.keys(data).sort(), ['format', 'layout'])
+          assert.equal(data.format, 'TD27-Layout/1')
+          assert(['none', 'keep', 'live', 'local'].includes(mode))
+          assert(!data.layout.instrument)
+        }
+        if (mode === 'local') assert.match(m.id, /^[a-f0-9]{32}$/)
+        else assert(!m.id)
         const entry = {
           kind: m.kind,
           name: m.name,
           revision: (++version).toString(16).padStart(64, '0'),
           updated: Date.now(),
         }
-        records.set(key(m.kind, m.name), { entry, json: m.json })
-        reply.result = { ...entry }
+        if (mode !== 'none') {
+          const instrument = mode === 'live' ? active : mode === 'local' ? saved : current.entry.instrument
+          entry.instrument = { ...instrument }
+          data.format = 'TD27-Layout/2'
+          data.instrument = entry.instrument
+        }
+        records.set(key(m.kind, m.name), { entry, json: JSON.stringify(data) })
+        reply.result = structuredClone(entry)
+      } else if (m.op === 'recall') {
+        assert(current.entry.instrument)
+        reply.result = true
       } else {
         assert.equal(m.op, 'read')
         reply.result = current.json
@@ -67,6 +98,7 @@ function fixture() {
     classList: { contains: () => false },
   })
   const panels = { '#studioFiles': dialog(), '#layoutLibrary': dialog(), '#dialog': dialog() }
+  panels['[data-do=arrangeUndo]'] = {}
   const c = vm.createContext({
     console,
     structuredClone,
@@ -123,6 +155,7 @@ function fixture() {
     'layout',
     'arrange',
     'presets',
+    'live',
   ])
     script(name)
   run(`render=renderStatus=toast=()=>{}
@@ -131,6 +164,7 @@ function fixture() {
     S.kit=2
     prep()`)
   const { link, S } = run('({link,S})')
+  Object.assign(run('vi'), localAudio)
   link.send = link.request = () => assert.fail('Unexpected MIDI during local file operation')
   script('studio')
   const api = run('studioFiles')
@@ -139,6 +173,7 @@ function fixture() {
     link,
     S,
     prefs,
+    calls,
     panels,
     transfers,
     confirms,
@@ -205,7 +240,7 @@ async function importKits() {
 }
 
 async function layouts() {
-  const { api, run, get, entries, prefs } = fixture()
+  const { api, run, get, entries, prefs, calls } = fixture()
   await api.index()
   const before = structuredClone(run('db'))
   run(`layout=routingNormalize(positionedLayout(defaultLayout(5,5)))
@@ -264,7 +299,133 @@ async function layouts() {
   portable.json = JSON.stringify(extra)
   await assert.rejects(api.load(portable.entry))
   assert.deepEqual(structuredClone(run('db')), before)
+  checkRecalls(calls, [])
   console.log('PASS | layout geometry and splits, invalid routing, collision-safe import without VST links')
+}
+
+function checkRecalls(calls, entries) {
+  assert(
+    calls.every((m) => m.cmd === 'studioFiles'),
+    'no direct VST or MIDI requests',
+  )
+  // The host resolves only a shared name and revision. No path, class ID,
+  // state data or local preset handle comes back from the web view.
+  const recalls = calls.filter((m) => m.op === 'recall').map(({ cmd, request, lang, op, ...args }) => args)
+  assert.deepEqual(
+    recalls,
+    entries.map(({ name, revision }) => ({ name, revision, ...localAudio })),
+  )
+}
+
+async function linkedLayouts() {
+  const { api, run, calls, get } = fixture()
+  await assert.rejects(api.save('layout', 'Empty', '', null, 'live'))
+  await assert.rejects(api.save('layout', 'Empty', '', null, 'local'))
+  run('vi.state="ready";vi.name="Live drums"')
+  await assert.rejects(api.save('kit', 'Empty', '', null, 'live'))
+  assert.equal(calls.length, 0)
+  const first = await api.save('layout', 'Rehearsal', '', null, 'live')
+  assert.deepEqual(first.instrument, active)
+  assert.equal((await api.index()).entries[0].instrument.digest, active.digest)
+  run('vi.state="stopped";layout=positionedLayout(defaultLayout(3,3))')
+  assert(await api.load(first, false))
+  assert.equal(run('layout.nt'), 5)
+  run('window.usbStudio={state:{online:true}}')
+  assert(await api.load(first))
+  assert(run('vi.error'))
+  run('window.usbStudio.state.online=false')
+  checkRecalls(calls, [])
+  run('layout.rows[0].pos=[255,215,56]')
+  const changed = await api.save('layout', first.name, first.revision, null, 'keep')
+  assert.notEqual(changed.revision, first.revision)
+  assert.deepEqual(changed.instrument, first.instrument)
+  await assert.rejects(api.load(first))
+  checkRecalls(calls, [])
+  run('layout=positionedLayout(defaultLayout(3,3))')
+  assert(await api.load(changed))
+  assert.deepEqual(Array.from(run('layout.rows[0].pos')), [255, 215, 56])
+  checkRecalls(calls, [changed])
+  const item = get('layout', first.name),
+    original = item.json
+  for (const bad of [
+    { classId: 'invalid' },
+    { digest: 'invalid' },
+    { name: '' },
+    { digest: saved.digest },
+    { path: 'fake.vst3' },
+  ]) {
+    const data = JSON.parse(original)
+    Object.assign(data.instrument, bad)
+    item.json = JSON.stringify(data)
+    await assert.rejects(api.load(changed))
+  }
+  item.json = original
+  const plain = await api.save('layout', changed.name, changed.revision, null, 'none')
+  assert(!plain.instrument)
+  assert(await api.load(plain))
+  checkRecalls(calls, [changed])
+  console.log(
+    'PASS | active VST snapshot, keep on edit, stale and invalid metadata, layout-only load and detach',
+  )
+}
+
+async function linkedDrafts() {
+  const { api, run, calls } = fixture()
+  const source = {
+    name: 'Tour',
+    layout: run('positionedLayout(defaultLayout(3,3))'),
+    instrument: { name: 'Saved drums', id: 'a'.repeat(32) },
+  }
+  const selected = await api.save('layout', 'Tour', '', source, 'local')
+  assert.equal(calls.find((m) => m.op === 'save').id, source.instrument.id)
+  assert.deepEqual(selected.instrument, saved)
+  run('shelf={target:"map"};layoutRows=()=>{}')
+  assert(await api.load(selected))
+  assert.equal(run('layout.nt'), 5)
+  checkRecalls(calls, [])
+  run('editLayout("layoutSave")')
+  assert.equal(run('layout.nt'), 3)
+  checkRecalls(calls, [selected])
+  run(`shelf={target:'arrange'}; paintArrangement=()=>{}
+    layout=positionedLayout(defaultLayout(5,5))
+    arrangement={d:structuredClone(layout),z:1,history:[]}`)
+  assert(await api.load(selected))
+  checkRecalls(calls, [selected])
+  run('handleArrange("arrangeSave")')
+  assert.equal(run('layout.nt'), 3)
+  checkRecalls(calls, [selected, selected])
+  // A later save must not silently change which sound the open draft recalls.
+  run('shelf={target:"map"}')
+  assert(await api.load(selected))
+  await api.save('layout', selected.name, selected.revision, null, 'keep')
+  run('editLayout("layoutSave")')
+  await new Promise(setImmediate)
+  checkRecalls(calls, [selected, selected, selected])
+  assert.match(run('vi.error'), /File changed/)
+  console.log('PASS | linked layouts recall only when pad-map or arrangement drafts are applied')
+}
+
+async function migrateInstruments() {
+  const { api, calls, run, prefs, get } = fixture()
+  const layout = run('positionedLayout(defaultLayout(5,5))')
+  const original = JSON.stringify([
+    { name: 'Linked', layout, instrument: { name: 'Drums', id: 'a'.repeat(32) } },
+    { name: 'Absent', layout, instrument: { name: 'Missing', id: missingId } },
+    { name: 'Invalid', layout, instrument: { name: 'Invalid', id: 'bad' } },
+    { name: 'Plain', layout },
+  ])
+  prefs['studio.layoutPresets'] = original
+  const result = await api.importLayouts(true)
+  assert.equal(result.copied, 2)
+  assert.equal(result.unavailable, 2)
+  assert.deepEqual(get('layout', 'Linked').entry.instrument, saved)
+  assert(!get('layout', 'Plain').entry.instrument)
+  assert(!get('layout', 'Absent'))
+  assert(!calls.some((m) => m.name === 'Invalid'))
+  assert.equal(calls.find((m) => m.name === 'Linked').id, 'a'.repeat(32))
+  assert.equal(prefs['studio.layoutPresets'], original)
+  checkRecalls(calls, [])
+  console.log('PASS | opt-in linked layout import reports unavailable local presets without losing originals')
 }
 
 async function transfer() {
@@ -273,6 +434,9 @@ async function transfer() {
   await api.index()
   await api.save('kit', 'Source')
   const { entry, json } = get('kit', 'Source')
+  run('vi.state="ready";vi.name="Live drums"')
+  const linked = await api.save('layout', 'Source', '', null, 'live')
+  run('vi.state="stopped"')
   assert(!api.canTransfer())
   run(`S.live=true;liveKit=S.kit=99;db=hw=relocate(offline,2,99)
     link.opened=link.verified=true;link.revision=2
@@ -281,6 +445,7 @@ async function transfer() {
   assert.equal(await api.transfer(entry), false)
   link.arm = true
   assert(api.canTransfer())
+  assert.equal(await api.transfer(linked), false)
   run('liveKit=98')
   assert(!api.canTransfer())
   run('liveKit=99')
@@ -328,6 +493,7 @@ async function transfer() {
   assert(!link.arm && !link.busy)
   assert.deepEqual(structuredClone(run('db')), device)
   assert.deepEqual(device, structuredClone(run('relocate(offline,2,99)')))
+  checkRecalls(t.calls, [])
   console.log('PASS | guarded live transfer, stale session blocked, rescue and device readback')
 }
 
@@ -335,6 +501,9 @@ async function main() {
   await kits()
   await importKits()
   await layouts()
+  await linkedLayouts()
+  await linkedDrafts()
+  await migrateInstruments()
   await transfer()
 }
 main().catch((e) => {

@@ -9,7 +9,7 @@ internal sealed class StudioConflictException() : IOException(
 // and content revision. No path, plug-in state or audio is stored in the JSON.
 internal sealed class StudioStore(string root, bool isDefault)
 {
-    public sealed record Entry(string kind, string name, string revision, long updated);
+    public sealed record Entry(string kind, string name, string revision, long updated, SharedInstrument? instrument = null);
     sealed record Document(Entry Info, byte[] Bytes, DateTime Modified);
     readonly PreviewStore location = new(root, allowHardLinks: isDefault);
     static readonly UTF8Encoding Utf8 = new(false, true);
@@ -78,29 +78,35 @@ internal sealed class StudioStore(string root, bool isDefault)
         });
     }
 
-    static void Validate(string kind, byte[] bytes)
+    static SharedInstrument? Validate(string kind, byte[] bytes)
     {
         if (bytes.Length is < 1 or > MaxBytes) throw new InvalidDataException("Invalid document size.");
         if (kind == "kit")
         {
             PreviewStore.Validate(bytes, moduleOnly: false);
-            return;
+            return null;
         }
         try
         {
             using var json = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
             var value = json.RootElement;
-            if (value.ValueKind != JsonValueKind.Object || value.GetPropertyCount() != 2 ||
+            if (value.ValueKind != JsonValueKind.Object ||
                 !value.TryGetProperty("format", out var format) || format.ValueKind != JsonValueKind.String ||
-                !format.ValueEquals("TD27-Layout/1") || !value.TryGetProperty("layout", out var layout) || !PortableLayout(layout))
+                !value.TryGetProperty("layout", out var layout) || !PortableLayout(layout))
                 throw new InvalidDataException("Invalid portable TD-27 layout.");
+            if (format.ValueEquals("TD27-Layout/1") && value.GetPropertyCount() == 2) return null;
+            if (format.ValueEquals("TD27-Layout/2") && value.GetPropertyCount() == 3 &&
+                value.TryGetProperty("instrument", out var instrument))
+                return SharedInstrument.Parse(instrument);
+            throw new InvalidDataException("Invalid TD-27 layout version or instrument reference.");
         }
         catch (JsonException ex) { throw new InvalidDataException("Invalid TD-27 layout JSON.", ex); }
     }
 
-    string? Subfolder(string kind, bool create)
+    string? Subfolder(string kind, bool create) => StorageFolder(Kind(kind).folder, create);
+
+    string? StorageFolder(string folder, bool create)
     {
-        var (folder, _) = Kind(kind);
         if (create) location.EnsureFolder();
         else if (location.CheckedRoot(create: false) != Folder) return null;
         string path = Path.Combine(Folder, folder);
@@ -134,10 +140,11 @@ internal sealed class StudioStore(string root, bool isDefault)
         stream.ReadExactly(bytes);
         string revision = Revision(bytes);
         if (expected != null && revision != expected) throw new StudioConflictException();
-        try { Validate(kind, bytes); }
+        SharedInstrument? instrument;
+        try { instrument = Validate(kind, bytes); }
         catch (InvalidOperationException ex) { throw new InvalidDataException("Invalid document text.", ex); }
         DateTime stamp = File.GetLastWriteTimeUtc(stream.SafeFileHandle);
-        return new(new(kind, name, revision, new DateTimeOffset(stamp).ToUnixTimeMilliseconds()), bytes, stamp);
+        return new(new(kind, name, revision, new DateTimeOffset(stamp).ToUnixTimeMilliseconds(), instrument), bytes, stamp);
     }
 
     public Entry[] List(out int skipped)
@@ -180,15 +187,67 @@ internal sealed class StudioStore(string root, bool isDefault)
 
     public string Read(string kind, string name, string revision) => Utf8.GetString(Current(kind, name, revision).Bytes);
 
-    public Entry Save(string kind, string name, string revision, string json)
+    // The renderer can only supply plain layouts. A reference comes from a
+    // native capture or the existing, revision-checked document on disk.
+    static byte[] Plain(string kind, string name, string revision, string json)
     {
         ArgumentNullException.ThrowIfNull(revision);
         ValidateName(name);
         _ = Kind(kind);
         if (string.IsNullOrEmpty(json) || json.Length > MaxBytes) throw new InvalidDataException("Invalid document size.");
         var bytes = Utf8.GetBytes(json);
-        Validate(kind, bytes);
-        return Write(kind, name, revision, bytes, null);
+        if (Validate(kind, bytes) != null)
+            throw new InvalidDataException("A plain layout is required for saving.");
+        return bytes;
+    }
+
+    static byte[] Attach(byte[] plain, SharedInstrument instrument)
+    {
+        using var json = JsonDocument.Parse(plain);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            format = "TD27-Layout/2", layout = json.RootElement.GetProperty("layout"), instrument
+        });
+        if (bytes.Length > MaxBytes) throw new InvalidDataException("Invalid document size.");
+        return bytes;
+    }
+
+    string PresetPath(SharedInstrument instrument, bool create)
+    {
+        var dir = StorageFolder("Instruments", create) ?? throw new FileNotFoundException("Missing VST3 preset folder.");
+        return Path.Combine(dir, instrument.digest + ".vstpreset");
+    }
+
+    PortablePreset Verified(SharedInstrument instrument) =>
+        new(PresetPath(instrument, create: false), instrument.name, instrument);
+
+    public Entry Save(string kind, string name, string revision, string json) =>
+        Write(kind, name, revision, Plain(kind, name, revision, json), null);
+
+    public Entry SaveWithInstrument(string name, string revision, string json, string pluginName, string presetPath)
+    {
+        var bytes = Plain("layout", name, revision, json);
+        using var preset = new PortablePreset(presetPath, pluginName);
+        var instrument = preset.Instrument;
+        return Write("layout", name, revision, Attach(bytes, instrument), null, instrument,
+            () => preset.CopyTo(PresetPath(instrument, create: true), shared: true));
+    }
+
+    public Entry SaveKeepingInstrument(string name, string revision, string json)
+    {
+        var bytes = Plain("layout", name, revision, json);
+        var instrument = revision == "" ? null : Current("layout", name, revision).Info.instrument;
+        if (instrument != null) bytes = Attach(bytes, instrument);
+        return Write("layout", name, revision, bytes, null, instrument);
+    }
+
+    public SharedInstrument StageInstrument(string name, string revision, string destinationPath)
+    {
+        var instrument = Current("layout", name, revision).Info.instrument ??
+            throw new InvalidDataException("This layout has no instrument.");
+        using var preset = Verified(instrument);
+        preset.CopyTo(destinationPath, shared: false);
+        return instrument;
     }
 
     // Serialize revision checks and publication across editor processes on a
@@ -201,7 +260,8 @@ internal sealed class StudioStore(string root, bool isDefault)
         catch (IOException e) when ((e.HResult & 0xFFFF) is 32 or 33 or 80 or 183) { throw new StudioConflictException(); }
     }
 
-    Entry Write(string kind, string name, string revision, byte[] bytes, DateTime? modified)
+    Entry Write(string kind, string name, string revision, byte[] bytes, DateTime? modified,
+        SharedInstrument? instrument = null, Action? publishPreset = null)
     {
         string dir = Subfolder(kind, create: true)!;
         string filename = name + Kind(kind).extension;
@@ -227,8 +287,13 @@ internal sealed class StudioStore(string root, bool isDefault)
                 _ = Open(kind, existing, revision);
             }
             string path = existing ?? Path.Combine(dir, filename);
+            // Validate the target before publishing a preset. Publish JSON last,
+            // so an interrupted copy cannot create a dangling layout reference.
+            publishPreset?.Invoke();
+            // A sync provider may have replaced the target during a large copy.
+            if (publishPreset != null && existing != null) _ = Open(kind, existing, revision);
             File.Move(temp, path, overwrite: existing != null);
-            return new(kind, Path.GetFileNameWithoutExtension(path), Revision(bytes), updated);
+            return new(kind, Path.GetFileNameWithoutExtension(path), Revision(bytes), updated, instrument);
         }
         finally { File.Delete(temp); }
     }
@@ -244,7 +309,12 @@ internal sealed class StudioStore(string root, bool isDefault)
             var doc = source.Current(entry.kind, entry.name, entry.revision);
             try
             {
-                Write(entry.kind, entry.name, "", doc.Bytes, doc.Modified);
+                Write(entry.kind, entry.name, "", doc.Bytes, doc.Modified, entry.instrument, () =>
+                {
+                    if (entry.instrument == null) return;
+                    using var preset = source.Verified(entry.instrument);
+                    preset.CopyTo(PresetPath(entry.instrument, create: true), shared: true);
+                });
                 ++count;
             }
             catch (StudioConflictException) { } // Existing destination wins, even after an interrupted copy.

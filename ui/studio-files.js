@@ -24,6 +24,9 @@ function openStudioFiles(kind = 'kit', source = null) {
     name = '',
     status = '',
     error = false
+  let importing = false,
+    preferredVst = '',
+    loadVst = true
   const available = () => !!library.folder && !library.folderError
   const button = (action, label, cls = '', allowed = true) =>
     `<button type="button" data-studio="${action}" class="${cls}" ${allowed ? '' : 'disabled'}>${label}</button>`
@@ -51,7 +54,7 @@ function openStudioFiles(kind = 'kit', source = null) {
         <span tabindex="0" id="${choice ? 'studioFolderTarget' : 'studioFolder'}">${esc(data.folder || '—')}</span>
       </div>
       ${
-        choice
+        choice || importing
           ? ''
           : `<div class="row">
         ${button('chooseFolder', t('Choose folder…', 'Ordner wählen…'))}
@@ -88,6 +91,20 @@ function openStudioFiles(kind = 'kit', source = null) {
     </section>`
   }
 
+  function confirmImport() {
+    return `<section class="studioChange">
+      <h3>${t('Copy all saved local layouts?', 'Alle gespeicherten lokalen Aufbauten kopieren?')}</h3>
+      <p>${t('Existing names will be skipped. Audio and MIDI devices stay local.', 'Vorhandene Namen werden übersprungen. Audio- und MIDI-Geräte bleiben lokal.')}</p>
+      <label><input id="studioImportVst" type="checkbox">
+        ${t('Include linked VSTi presets', 'Verknüpfte VSTi-Presets mitkopieren')}</label>
+      <p>${t('If checked, layouts with unavailable presets will be skipped. Plug-ins and sound libraries must be installed separately on each PC.', 'Bei aktivierter Option werden Aufbauten mit fehlendem Preset übersprungen. Plug-ins und Soundbibliotheken müssen auf jedem PC installiert sein.')}</p>
+      <div class="row">
+        ${button('confirmImport', t('Copy layouts', 'Aufbauten kopieren'), 'primary')}
+        ${button('cancelImport', t('Cancel', 'Abbrechen'))}
+      </div>
+    </section>`
+  }
+
   function savePane() {
     const title = isKit() ? kitLabel() : source?.name || studioFiles.defaultName(kind, input())
     const help = isKit()
@@ -96,13 +113,19 @@ function openStudioFiles(kind = 'kit', source = null) {
           'Enthält Kit-Einstellungen und Verweise auf User-Samples. WAV-Dateien bleiben separat.',
         )
       : t(
-          'Pad positions and split inputs apply on the PC only. VSTi settings stay on this computer.',
-          'Pad-Positionen und geteilte Eingänge gelten nur am PC. VSTi-Einstellungen bleiben auf diesem Computer.',
+          'Pad positions and split inputs apply on the PC only. Audio and MIDI devices stay local.',
+          'Pad-Positionen und geteilte Eingänge gelten nur am PC. Audio- und MIDI-Geräte bleiben lokal.',
         )
     return `<section class="studioSource">
       <h3>${isKit() ? t('Current kit', 'Aktuelles Kit') : source ? t('Selected layout', 'Gewählter Aufbau') : t('Current layout', 'Aktueller Aufbau')}</h3>
       <div class="studioOrigin">${ico(isKit() ? 'kit' : 'move')}<b title="${esc(title)}">${esc(title)}</b></div>
       <p>${help}</p>
+      ${
+        isKit()
+          ? ''
+          : `<label for="studioVstMode">${t('VSTi preset to save', 'VSTi-Preset zum Speichern')}</label>
+        <select id="studioVstMode"></select>`
+      }
       <label for="studioName">${t('New file name', 'Neuer Dateiname')}</label>
       <input id="studioName" maxlength="80" autocomplete="off" spellcheck="false" value="${esc(name)}">
       ${button('save', ico('save', 16) + t('Save as new', 'Als neue Datei speichern'), 'primary', false)}
@@ -149,13 +172,59 @@ function openStudioFiles(kind = 'kit', source = null) {
         <input type="search" id="studioSearch" placeholder="${term}" aria-label="${term}" value="${esc(query)}">
       </div>
       <div id="studioList"></div>
-      <p>${esc(isKit() ? help : t('Loading replaces the working layout on this PC.', 'Laden ersetzt den aktuellen Aufbau auf diesem PC.'))}</p>
+      ${
+        isKit()
+          ? `<p>${esc(help)}</p>`
+          : `<div class="studioLoad">
+        <label hidden><input type="checkbox" id="studioLoadVst"><span></span></label>
+        <p>${t(
+          'Loading replaces the current layout. Install the same trusted VSTi and sounds on each PC. You may need to pair the plug-in on first load.',
+          'Laden ersetzt den aktuellen Aufbau. Auf jedem PC dasselbe vertrauenswürdige VSTi und die Sounds installieren. Beim ersten Laden ggf. das Plug-in zuordnen.',
+        )}</p>
+      </div>`
+      }
       <div class="studioButtons">
         ${button('update', t('Overwrite', 'Überschreiben'), '', false)}
         ${button('open', isKit() ? t('Open offline', 'Offline öffnen') : t('Load layout', 'Aufbau laden'), isKit() && S.live ? '' : 'primary', false)}
         ${isKit() ? button('transfer', t('Transfer to this slot', 'Auf diesen Platz übertragen'), 'warn', false) : ''}
       </div>
     </section>`
+  }
+
+  function showVstOptions() {
+    const options = []
+    const saved = selected?.instrument
+    if (source?.instrument?.id)
+      options.push(['local', t('Local layout', 'Lokaler Aufbau') + ' · ' + source.instrument.name])
+    if (vi.state === 'ready') options.push(['live', t('Active', 'Aktiv') + ' · ' + vi.name])
+    if (saved) options.push(['keep', t('Keep saved VSTi', 'VSTi beibehalten') + ' · ' + saved.name])
+    options.push(['none', t('Pads only', 'Nur Pads')])
+    const field = get('#studioVstMode')
+    field.replaceChildren(...options.map(([value, label]) => new Option(label, value)))
+    field.value = options.some(([value]) => value === preferredVst)
+      ? preferredVst
+      : preferredVst
+        ? 'none'
+        : options[0][0]
+    shown.plugin = vi.name
+    saveLabel()
+    const checkbox = get('#studioLoadVst')
+    checkbox.parentElement.hidden = !saved
+    checkbox.checked = !!saved && loadVst
+    checkbox.nextElementSibling.textContent = saved
+      ? t('Load VSTi preset', 'VSTi-Preset laden') + ' · ' + saved.name
+      : ''
+    checkbox.parentElement.title = checkbox.nextElementSibling.textContent
+  }
+
+  function saveLabel() {
+    const field = get('#studioVstMode')
+    field.title = field.selectedOptions[0].text
+    get('[data-studio=save]').innerHTML =
+      ico('save', 16) +
+      (field.value === 'keep'
+        ? t('Save new file · pads only', 'Neue Datei speichern · nur Pads')
+        : t('Save as new', 'Als neue Datei speichern'))
   }
 
   function enableActions() {
@@ -183,12 +252,13 @@ function openStudioFiles(kind = 'kit', source = null) {
       matches
         .map(
           (e, index) =>
-            `<button type="button" data-entry="${index}" aria-pressed="${e === selected}" title="${esc(e.name)}">
-        ${ico(isKit() ? 'kit' : 'move', 16)}<span>${esc(e.name)}</span><small>${esc(date.format(e.updated))}</small>
+            `<button type="button" data-entry="${index}" aria-pressed="${e === selected}" title="${esc(e.name + (e.instrument ? '\nVSTi · ' + e.instrument.name : ''))}">
+        ${ico(isKit() ? 'kit' : 'move', 16)}<span>${esc(e.name)}${e.instrument ? `<small>VSTi · ${esc(e.instrument.name)}</small>` : ''}</span><small>${esc(date.format(e.updated))}</small>
       </button>`,
         )
         .join('') || `<p>${empty}</p>`
     get('[data-entry][aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
+    if (!isKit()) showVstOptions()
     enableActions()
   }
 
@@ -197,23 +267,23 @@ function openStudioFiles(kind = 'kit', source = null) {
     panel.innerHTML = `<div class="dhead">
       <h2 id="studioTitle">${t('Kits & layouts', 'Kits & Aufbauten')}</h2>
       <div class="seg">
-        ${button('kit', ico('kit', 16) + 'Kits', isKit() ? 'active' : '', !choice && !layoutOnly)}
-        ${button('layout', ico('move', 16) + t('Layouts', 'Aufbauten'), isKit() ? '' : 'active', !choice)}
+        ${button('kit', ico('kit', 16) + 'Kits', isKit() ? 'active' : '', !choice && !importing && !layoutOnly)}
+        ${button('layout', ico('move', 16) + t('Layouts', 'Aufbauten'), isKit() ? '' : 'active', !choice && !importing)}
       </div>
       <div class="row">
-        ${button('refresh', ico('reload'), 'square', !choice)}
+        ${button('refresh', ico('reload'), 'square', !choice && !importing)}
         ${button('close', ico('close'), 'square')}
       </div>
     </div>
     ${folderArea()}
-    ${choice ? confirmFolder() : `<div class="studioContent">${savePane()}${filePane()}</div>`}
+    ${choice ? confirmFolder() : importing ? confirmImport() : `<div class="studioContent">${savePane()}${filePane()}</div>`}
     <div class="studioFoot">
       <div role="status" id="studioStatus"></div>
       <small>${t('For OneDrive, keep files on this device and refresh after sync.', 'Bei OneDrive Dateien auf diesem Gerät behalten und nach der Synchronisierung aktualisieren.')}</small>
     </div>`
     get('[data-studio=refresh]').title = t('Refresh folder', 'Ordner aktualisieren')
     get('[data-studio=close]').title = t('Close', 'Schließen')
-    if (!choice) list()
+    if (!choice && !importing) list()
     message(status, error)
   }
 
@@ -221,7 +291,7 @@ function openStudioFiles(kind = 'kit', source = null) {
     busy = true
     message(text)
     panel.setAttribute('aria-busy', 'true')
-    panel.querySelectorAll('button,input').forEach((el) => (el.disabled = true))
+    panel.querySelectorAll('button,input,select').forEach((el) => (el.disabled = true))
     const previous = shown
     try {
       const result = await work()
@@ -282,27 +352,73 @@ function openStudioFiles(kind = 'kit', source = null) {
   }
   function importLocal() {
     if (
+      isKit() &&
       !confirm(
-        isKit()
-          ? t(
-              'Copy all complete kits from the local offline workspace, even while connected? Existing names will be skipped.',
-              'Alle vollständigen Kits aus dem lokalen Offline-Arbeitsbereich kopieren, auch bei aktiver Verbindung? Bereits vorhandene Namen werden übersprungen.',
-            )
-          : t(
-              'Copy all saved local layouts? Existing names will be skipped. VSTi settings stay on this PC.',
-              'Alle lokal gespeicherten Aufbauten kopieren? Bereits vorhandene Namen werden übersprungen. VSTi-Einstellungen bleiben auf diesem PC.',
-            ),
+        t(
+          'Copy all complete kits from the local offline workspace, even while connected? Existing names will be skipped.',
+          'Alle vollständigen Kits aus dem lokalen Offline-Arbeitsbereich kopieren, auch bei aktiver Verbindung? Bereits vorhandene Namen werden übersprungen.',
+        ),
       )
     )
       return
+    const includeVst = !!get('#studioImportVst')?.checked
+    importing = false
     return request(t('Copying files…', 'Dateien kopieren…'), async () => {
-      const result = isKit() ? await studioFiles.importKits() : await studioFiles.importLayouts()
+      const result = isKit() ? await studioFiles.importKits() : await studioFiles.importLayouts(includeVst)
       query = ''
       await refresh()
       return (
-        result.copied + t(' copied', ' kopiert') + ' · ' + result.skipped + t(' skipped', ' übersprungen')
+        result.copied +
+        t(' copied', ' kopiert') +
+        ' · ' +
+        result.skipped +
+        t(' skipped', ' übersprungen') +
+        (result.unavailable
+          ? ' · ' + result.unavailable + t(' with missing VSTi presets', ' mit fehlendem VSTi-Preset')
+          : '')
       )
     })
+  }
+
+  function overwriteMessage(entry, mode) {
+    let text =
+      t(
+        'Replace this file with the current settings?',
+        'Diese Datei mit den aktuellen Einstellungen überschreiben?',
+      ) +
+      '\n' +
+      entry.name
+    if (isKit()) return text
+    const existing = entry.instrument?.name
+    if (mode === 'keep')
+      return (
+        text +
+        '\n\n' +
+        t('Keep the saved VSTi preset', 'Gespeichertes VSTi-Preset beibehalten') +
+        ' · ' +
+        existing
+      )
+    if (mode === 'none')
+      return existing
+        ? text +
+            '\n\n' +
+            t('This removes the saved VSTi preset', 'Das gespeicherte VSTi-Preset wird entfernt') +
+            ' · ' +
+            existing
+        : text
+    if (existing)
+      text +=
+        '\n\n' +
+        t('This replaces the saved VSTi preset', 'Das gespeicherte VSTi-Preset wird ersetzt') +
+        ' · ' +
+        existing
+    return (
+      text +
+      '\n' +
+      t('New VSTi preset', 'Neues VSTi-Preset') +
+      ' · ' +
+      get('#studioVstMode').selectedOptions[0].text
+    )
   }
 
   function perform(key) {
@@ -315,6 +431,16 @@ function openStudioFiles(kind = 'kit', source = null) {
     }
     if (key === 'useFolder') return changeFolder()
     if (choice) return
+    if (key === 'importLayouts' || key === 'cancelImport') {
+      importing = key === 'importLayouts'
+      message()
+      paint()
+      if (importing) get('#studioImportVst').focus()
+      else get('[data-studio=importLayouts]').focus()
+      return
+    }
+    if (key === 'confirmImport' || key === 'importKits') return importLocal()
+    if (importing) return
     if (key === 'kit' || key === 'layout') {
       if (key === kind) return
       kind = key
@@ -326,7 +452,6 @@ function openStudioFiles(kind = 'kit', source = null) {
     }
     if (key === 'refresh') return request(t('Reading folder…', 'Ordner lesen…'), refresh)
     if (key === 'chooseFolder' || key === 'defaultFolder') return chooseFolder(key === 'defaultFolder')
-    if (key === 'importLayouts' || key === 'importKits') return importLocal()
     if (isKit() && !matchesKit(shown)) {
       resetName()
       message(
@@ -342,25 +467,26 @@ function openStudioFiles(kind = 'kit', source = null) {
     if (key === 'save' || key === 'update') {
       if (!studioFiles.canSave(kind, input())) return paint()
       const replace = key === 'update'
-      if (
-        replace &&
-        (!entry ||
-          !confirm(
-            t(
-              'Replace this file with the current settings?',
-              'Diese Datei mit den aktuellen Einstellungen überschreiben?',
-            ) +
-              '\n' +
-              entry.name,
-          ))
-      )
-        return
+      const selection = get('#studioVstMode')?.value || 'none'
+      const mode = !replace && selection === 'keep' ? 'none' : selection
+      if (replace && (!entry || !confirm(overwriteMessage(entry, mode)))) return
+      if (mode === 'live' && (vi.state !== 'ready' || vi.name !== shown.plugin)) {
+        message(
+          t(
+            'Active VSTi changed. Check the preset before saving.',
+            'Aktives VSTi geändert. Preset vor dem Speichern prüfen.',
+          ),
+          true,
+        )
+        return paint()
+      }
       return request(t('Saving…', 'Speichern…'), async () => {
         selected = await studioFiles.save(
           kind,
           replace ? entry.name : name.trim(),
           replace ? entry.revision : '',
           input(),
+          mode,
         )
         query = ''
         const saved = selected.name
@@ -371,7 +497,8 @@ function openStudioFiles(kind = 'kit', source = null) {
     if (!entry) return
     if (key === 'open')
       return request(t('Opening…', 'Öffnen…'), async () => {
-        if ((await studioFiles.load(entry)) && !events.signal.aborted) panel.close()
+        if ((await studioFiles.load(entry, !!entry.instrument && loadVst)) && !events.signal.aborted)
+          panel.close()
       })
     if (key === 'transfer' && studioFiles.canTransfer())
       return request(t('Checking kit…', 'Kit prüfen…'), async () => {
@@ -388,8 +515,9 @@ function openStudioFiles(kind = 'kit', source = null) {
     if (!panel.open) events.abort()
   })
   listen('cancel', (e) => {
-    if (busy || choice) e.preventDefault()
+    if (busy || choice || importing) e.preventDefault()
     if (!busy && choice) perform('cancelFolder')
+    if (!busy && importing) perform('cancelImport')
   })
   listen('click', (e) => {
     e.stopPropagation()
@@ -400,6 +528,7 @@ function openStudioFiles(kind = 'kit', source = null) {
       get('[data-entry][aria-pressed=true]')?.setAttribute('aria-pressed', 'false')
       el.setAttribute('aria-pressed', 'true')
       message()
+      if (!isKit()) showVstOptions()
       return enableActions()
     }
     if (el.dataset.studio) perform(el.dataset.studio)
@@ -416,7 +545,15 @@ function openStudioFiles(kind = 'kit', source = null) {
       list()
     }
   })
-  listen('change', (e) => e.stopPropagation())
+  listen('change', (e) => {
+    e.stopPropagation()
+    if (busy) return
+    if (e.target.id === 'studioVstMode') {
+      preferredVst = e.target.value
+      message()
+      saveLabel()
+    } else if (e.target.id === 'studioLoadVst') loadVst = e.target.checked
+  })
   listen('keydown', (e) => {
     e.stopPropagation()
     if (e.isComposing || busy) return

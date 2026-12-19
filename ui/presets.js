@@ -109,6 +109,9 @@ function applyLayoutInstrument(selected) {
   if (!selected) return
   savePref('chosenLayout', selected.name)
   savePref('studioLayout', selected.shared ? { name: selected.name, layout: selected.layout } : null)
+  // Drafts are allowed to change until the user applies them. Only now may
+  // the host restore a preset from the exact selected shared file revision.
+  if (selected.shared && selected.sharedPreset) return studioFiles.recall(selected.sharedPreset)
   if (!selected.instrument) return
   // Even identical pad layouts can have completely different sounds.
   const id = selected.instrument.id

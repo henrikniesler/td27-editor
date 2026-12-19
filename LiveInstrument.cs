@@ -1,16 +1,17 @@
 using System.Text.Json;
+using Setup = InstrumentSetup;
 using NAudio.CoreAudioApi;
 
 // UI commands use indexes into a native list. A kit file can never specify
 // a module path. Discovery only enumerates names, without executing plug-ins.
-internal sealed class LiveInstrument : IDisposable
+internal sealed partial class LiveInstrument : IDisposable
 {
     readonly Form owner;
     readonly Action<object> reply;
     readonly InstrumentBridge bridge;
     readonly string store;
     // Neither the module path nor the VST3 state passes through the web view.
-    sealed record Setup(string Plugin, string Output, string? Input, int Latency, int Volume, string Host = "naudio");
+    readonly InstrumentProfiles profiles;
     Setup? active;
     readonly List<string> plugins = [];
     readonly List<(string Key, string Label)> outputs = [];
@@ -27,6 +28,7 @@ internal sealed class LiveInstrument : IDisposable
         this.reply = reply;
         this.store = store ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "TD27-KitStudio", "Instruments");
+        profiles = new(Path.Combine(this.store, "Profiles"));
         bridge = new InstrumentBridge(message =>
         {
             var token = Volatile.Read(ref generation);
@@ -41,6 +43,11 @@ internal sealed class LiveInstrument : IDisposable
                 }
                 var state = payload.GetProperty("state").GetString();
                 playing = state == "ready";
+                if (playing)
+                {
+                    RememberSetup(pendingApproval);
+                    ClearStaging();
+                }
                 if (state is "stopped" or "error") ReleaseInput();
                 reply(message);
             });
@@ -77,6 +84,11 @@ internal sealed class LiveInstrument : IDisposable
 
     void Discover(bool report = true)
     {
+#if TD27_HOST_TEST
+        // The integration test supplies the plug-in, with no hardware access.
+        outputs.Clear();
+        outputs.Add(("offline", "Offline"));
+#else
         plugins.RemoveAll(path => !Path.Exists(path));
         var common = Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles);
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -95,6 +107,7 @@ internal sealed class LiveInstrument : IDisposable
         catch (Exception) { /* Default output and ASIO remain available. */ }
         foreach (string driver in InstrumentEngine.AsioNames())
             outputs.Add(("asio:" + driver, "ASIO · " + driver));
+#endif
         if (report) ReportList();
     }
 
@@ -170,6 +183,7 @@ internal sealed class LiveInstrument : IDisposable
     void ReleaseInput()
     {
         ++generation;
+        ClearStaging();
         active = null;
         playing = false;
         running = false;
@@ -261,22 +275,27 @@ internal sealed class LiveInstrument : IDisposable
     {
         var prefix = Snapshot(request);
         var path = prefix + ".vstpreset";
-        var setup = JsonSerializer.Deserialize<Setup>(File.ReadAllBytes(prefix + ".json"));
+        var setup = ReadSetup(prefix);
         if (setup == null || !File.Exists(path) || !Path.IsPathFullyQualified(setup.Plugin) ||
             !setup.Plugin.EndsWith(".vst3", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException();
+        Restore(setup, path, connected);
+    }
+
+    bool Restore(Setup setup, string path, bool connected, InstrumentProfiles.Trust? approval = null)
+    {
         // Version 0.15 used the same VST3 preset format with a different host ID.
         // Keep the original snapshot intact. New saves record the current host.
         var host = setup.Host switch { "lab" => "native", null => "naudio", _ => setup.Host };
         if (host is not ("naudio" or "native") || (host == "native" && !InstrumentBridge.NativeAvailable))
         {
             reply(new { type = "vstRecallError", error = "host" });
-            return;
+            return false;
         }
         if (!Path.Exists(setup.Plugin))
         {
             reply(new { type = "vstRecallError", error = "plugin" });
-            return;
+            return false;
         }
         // Match devices by stable key / exact name, never a stale list index.
         Discover(false);
@@ -288,23 +307,30 @@ internal sealed class LiveInstrument : IDisposable
         if (output < 0)
         {
             reply(new { type = "vstRecallError", error = "output" });
-            return;
+            return false;
         }
         int latency = Math.Clamp(setup.Latency, 5, 200);
         int volume = active?.Volume == 0 ? 0 : Math.Clamp(setup.Volume, 0, 100);
         bool missingInput = !connected && setup.Input != null && input == -1;
         if (running) bridge.Stop();
         ReleaseInput();
+        if (approval != null)
+        {
+            stagedPath = path;
+            pendingApproval = approval;
+        }
         ReportList(plugin);
         reply(new { type = "vstRestore", plugin, output, input, latency, volume, missingInput, host });
         try
         {
             Start(JsonSerializer.SerializeToElement(new { plugin, output, input, latency, volume, host }), connected, path);
+            return true;
         }
         catch (Exception ex)
         {
             ReleaseInput();
             reply(new { type = "vst", state = "error", error = ex.Message });
+            return false;
         }
     }
 
@@ -337,7 +363,7 @@ internal sealed class LiveInstrument : IDisposable
                 case "vstCapture": _ = Capture(Read("request")); break;
                 case "vstLoadPreset": Recall(request, connected); break;
                 case "vstForget": Forget(Snapshot(request)); break;
-                case "vstStop": playing = false; bridge.Stop(); break;
+                case "vstStop": if (playing) RememberSetup(); playing = false; bridge.Stop(); break;
                 case "vstEditor": bridge.ShowEditor(); break;
                 case "vstPanic": bridge.Panic(); break;
                 case "vstGain":
@@ -363,6 +389,7 @@ internal sealed class LiveInstrument : IDisposable
     public void Dispose()
     {
         disposed = true;
+        if (playing) RememberSetup();
         ReleaseInput();
         bridge.Dispose();
     }

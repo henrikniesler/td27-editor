@@ -50,7 +50,8 @@ internal sealed class StudioLibrary(string defaultPath, string? settingsPath)
 
 // Never accept a folder path from the renderer. The native picker issues a
 // single-use token. Every read or replacement also checks the file revision.
-internal sealed class StudioBridge(Action<object> reply, bool test, Form owner)
+internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, LiveInstrument instrument,
+    Func<bool> connected, Func<bool> usbBusy)
 {
     static readonly string local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TD27-KitStudio");
     readonly StudioLibrary library = new(
@@ -60,6 +61,7 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner)
 
     internal static string Explain(Exception e, bool de) => e switch
     {
+        PresetUnavailableException => e.Message,
         StudioConflictException => de
             ? "Name belegt oder Datei geändert. Bitte aktualisieren oder einen neuen Namen wählen."
             : "Name in use or file changed. Refresh or choose another name.",
@@ -90,6 +92,9 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner)
             object? result;
             string Text(string key) => data.GetProperty(key).GetString() ?? "";
             string op = Text("op");
+            string mode = data.TryGetProperty("mode", out var value) ? value.GetString() ?? "none" : "none";
+            if (op == "save" && mode != "none" && (Text("kind") != "layout" || mode is not ("live" or "local" or "keep")))
+                throw new InvalidDataException();
             if (op == "pick")
             {
                 bool reset = data.GetProperty("useDefault").GetBoolean();
@@ -102,6 +107,19 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner)
 #endif
                 result = library.Propose(chosen, reset);
             }
+            else if (op == "recall" || (op == "save" && mode is "live" or "local"))
+            {
+                if (test) throw new PresetUnavailableException("Test mode");
+                if (op == "recall")
+                {
+                    int Number(string key, int fallback) =>
+                        data.TryGetProperty(key, out var item) && item.TryGetInt32(out int n) ? n : fallback;
+                    result = await instrument.RecallShared(library.Store, Text("name"), Text("revision"),
+                        connected, usbBusy, Number("volume", 35), Number("latency", 20), de);
+                }
+                else result = await instrument.SharePreset(library.Store, Text("name"), Text("revision"),
+                    Text("json"), data, mode == "live", de);
+            }
             else
             {
                 result = await Task.Run<object>(() => op switch
@@ -109,6 +127,7 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner)
                     "index" => library.Index(de),
                     "change" => library.Change(Text("token"), data.GetProperty("copy").GetBoolean()),
                     "read" => library.Store.Read(Text("kind"), Text("name"), Text("revision")),
+                    "save" when mode == "keep" => library.Store.SaveKeepingInstrument(Text("name"), Text("revision"), Text("json")),
                     "save" => library.Store.Save(Text("kind"), Text("name"), Text("revision"), Text("json")),
                     _ => throw new InvalidOperationException(),
                 });
@@ -117,7 +136,8 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner)
         }
         catch (Exception e)
         {
-            var code = e switch { StudioConflictException => "conflict", ArgumentException => "name", _ => "file" };
+            var code = e switch { StudioConflictException => "conflict", PresetUnavailableException => "preset",
+                ArgumentException => "name", _ => "file" };
             if (!owner.IsDisposed) reply(new { type = "studioReply", request, error = Explain(e, de), code });
         }
         finally { if (started) Working = false; }

@@ -110,9 +110,14 @@
   color: #cad4dc;
   margin-bottom: -5px;
 }
-.studioSource input {
+.studioSource input,
+#studioVstMode {
   width: 100%;
   font-size: 14px;
+}
+#studioVstMode {
+  font-size: 13px;
+  text-overflow: ellipsis;
 }
 .studioTools {
   justify-content: space-between;
@@ -149,6 +154,12 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+#studioList button span small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 3px;
+}
 #studioList button[aria-pressed='true'] {
   border-color: #854a34;
   background: #392721;
@@ -168,10 +179,23 @@
 .studioButtons [data-studio='update'] {
   margin-right: auto;
 }
-.studioChange label {
+.studioChange label,
+.studioLoad label:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   cursor: pointer;
 }
-#studioCopyMissing {
+.studioLoad label {
+  margin-bottom: 6px;
+}
+.studioLoad span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#studioFiles input[type='checkbox'] {
+  flex: 0 0 16px;
   width: 16px;
   height: 16px;
   accent-color: var(--accent);

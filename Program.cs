@@ -44,7 +44,7 @@ sealed class EditorForm : Form
     {
         instrument = new LiveInstrument(this, Reply);
         audio = new UsbAudio(Reply, test, this);
-        files = new StudioBridge(Reply, test, this);
+        files = new StudioBridge(Reply, test, this, instrument, () => port != null, () => audio.Active);
         Text = "TD-27 Editor    ·    Kit Studio"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(16, 19, 23); StartPosition = FormStartPosition.CenterScreen;
         var s = Screen.PrimaryScreen!.WorkingArea;
