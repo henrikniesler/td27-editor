@@ -1,11 +1,13 @@
 'use strict'
-let wiringOpen = false
+let wiringOpen = false,
+  rearOpen = false
 function wiringTabs() {
   const n = routingPairs.filter((z) => routingSplit(draft, z)).length
   return (
     '<div class="wireTabs row">' +
-    btn('padmap', ico('kit', 16) + 'Pads', '', wiringOpen ? 'plain' : 'lit') +
+    btn('padmap', ico('kit', 16) + 'Pads', '', wiringOpen || rearOpen ? 'plain' : 'lit') +
     btn('wiring', ico('mix', 16) + t('Inputs', 'Eingänge') + ' · 2× Mono', '', wiringOpen ? 'lit' : 'plain') +
+    btn('rear', ico('rear', 16) + t('Rear panel', 'Rückseite'), '', rearOpen ? 'lit' : 'plain') +
     '<span class="space"></span><small>' +
     n +
     ' ' +

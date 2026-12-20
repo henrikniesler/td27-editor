@@ -616,6 +616,7 @@ window.groove = (() => {
       ${mode ? stopButton() : button('listen', t('Start MIDI test', 'MIDI-Test starten'), 'wave', 'primary', !window.usbStudio?.state.running)}
       ${button('inspect', t('Analyze groove', 'Groove analysieren'), 'mix', '', !mode && clip)}
       ${sensitivityButton()}
+      ${button('calibrate', t('Auto setup', 'Automatisch einmessen'), 'sound')}
       <span class="space"></span>
       <small>${fromClip ? 'Groove' : mode ? t('Listening for hits…', 'Warte auf Schläge…') : t('MIDI input', 'MIDI-Eingang')}</small>
       ${button('clear', t('Clear', 'Leeren'), 'trash', 'plain')}
@@ -804,6 +805,9 @@ window.groove = (() => {
         break
       case 'sensitivity':
         window.sensitivity?.open(btn.dataset.sensZone === undefined ? S.z : +btn.dataset.sensZone)
+        break
+      case 'calibrate':
+        window.padCalibration?.open()
         break
       case 'defaults':
         setLimits()

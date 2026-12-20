@@ -63,11 +63,34 @@ internal sealed class StudioStore(string root, bool isDefault)
             item.TryGetInt32(out value) && value is >= 0 and <= 6;
     }
 
+    static bool PortableCables(JsonElement cables, HashSet<int> splits)
+    {
+        if (cables.ValueKind != JsonValueKind.Object) return false;
+        var usb = new HashSet<string>();
+        foreach (var cable in cables.EnumerateObject())
+        {
+            if (cable.Name is not ("0" or "1" or "3" or "5" or "7" or "9" or "11" or "13" or "15" or "18" or "20" or "22") ||
+                splits.Contains(int.Parse(cable.Name)) || cable.Value.ValueKind != JsonValueKind.String) return false;
+            string? mode = cable.Value.GetString();
+            if (mode is "mono" or "stereo") continue;
+            if (mode is not ("usb1" or "usb2" or "usb3") || !usb.Add(mode)) return false;
+        }
+        return true;
+    }
+
     static bool PortableLayout(JsonElement data)
     {
         if (data.ValueKind != JsonValueKind.Object || !Count(data, "nt", out int toms) ||
             !Count(data, "nc", out int cymbals) || !data.TryGetProperty("rows", out var rows) ||
             rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != toms + cymbals) return false;
+        var splits = new HashSet<int>();
+        if (data.TryGetProperty("splits", out var pairs))
+        {
+            if (pairs.ValueKind != JsonValueKind.Array) return false;
+            foreach (var pair in pairs.EnumerateArray())
+                if (pair.ValueKind != JsonValueKind.Number || !pair.TryGetInt32(out int head) ||
+                    head is not (3 or 5 or 7 or 11 or 13 or 18 or 20 or 22) || !splits.Add(head)) return false;
+        }
         foreach (var row in rows.EnumerateArray())
         {
             if (row.ValueKind != JsonValueKind.Object ||
@@ -77,15 +100,16 @@ internal sealed class StudioStore(string root, bool isDefault)
                 !zone.TryGetInt32(out int z) || z is < 0 or > 23 ||
                 row.EnumerateObject().Any(p => p.Name is not ("name" or "z" or "pos")) ||
                 (row.TryGetProperty("pos", out var position) && !Point(position))) return false;
+            // Legacy layouts encode a split by assigning a pad to the rim.
+            if (z is 4 or 6 or 8 or 12 or 14 or 19 or 21 or 23) splits.Add(z - 1);
         }
         return data.EnumerateObject().All(p => p.Name switch
         {
-            "nt" or "nc" or "rows" => true,
+            "nt" or "nc" or "rows" or "splits" => true,
             "left" or "graphite" => p.Value.ValueKind is JsonValueKind.True or JsonValueKind.False,
             "fixed" => p.Value.ValueKind == JsonValueKind.Object &&
                 p.Value.EnumerateObject().All(f => f.Name is "0" or "1" or "9" && Point(f.Value)),
-            "splits" => p.Value.ValueKind == JsonValueKind.Array && p.Value.EnumerateArray().All(n =>
-                n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out int z) && z is >= 0 and <= 23),
+            "cables" => PortableCables(p.Value, splits),
             _ => false
         });
     }

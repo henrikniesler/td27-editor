@@ -245,6 +245,7 @@ async function layouts() {
   const before = structuredClone(run('db'))
   run(`layout=routingNormalize(positionedLayout(defaultLayout(5,5)))
     layout.left=true; layout.graphite=false; layout.splits=[3,20]
+    layout.cables={0:'mono',1:'usb1',9:'usb2',15:'usb3',22:'stereo'}
     layout.rows[0].name='Floor';layout.rows[0].pos=[321,177,66];layout.fixed[1]=[248,399,82]
     if(!validLayout(layout))throw Error('fixture')`)
   const active = structuredClone(run('layout'))
@@ -256,6 +257,11 @@ async function layouts() {
   assert.deepEqual(structuredClone(run('layout')), active)
   assert.deepEqual(structuredClone(run('db')), before)
   const bad = JSON.parse(stage.json)
+  for (const cables of [{1:'usb1',9:'usb1'}, {3:'mono'}, {20:'usb2'}, {22:'unknown'}]) {
+    stage.json = JSON.stringify({ ...bad, layout: { ...bad.layout, cables } })
+    await assert.rejects(api.load(stage.entry))
+    assert.deepEqual(structuredClone(run('layout')), active)
+  }
   bad.layout.rows[1].z = bad.layout.rows[0].z
   stage.json = JSON.stringify(bad)
   await assert.rejects(api.load(stage.entry))

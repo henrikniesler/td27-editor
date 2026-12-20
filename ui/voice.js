@@ -2,7 +2,8 @@
 // A prompt describes the pad currently awaiting a strike. It follows the
 // step identity, never the number of times the dialog has been repainted.
 const padVoice = (() => {
-  let serial = 0
+  let serial = 0,
+    guided = null
   const prefs = () => {
     const saved = pref('learnVoice', null)
     return {
@@ -58,13 +59,14 @@ const padVoice = (() => {
     $('#learnPrivacy').hidden = !!msg
   }
   function reply(m) {
-    const v = learnSession?.voice
+    const v = guided || learnSession?.voice
     if (!v || !v.id || m.id !== v.id) return
-    if (m.status === 'ok') return status('')
+    const report = v.notify || status
+    if (m.status === 'ok') return report('')
     clearTimeout(v.timer)
     v.id = 0
     const lang = language(v) === 'de' ? t('German', 'Deutsch') : t('English', 'Englisch')
-    status(
+    report(
       m.status === 'missing'
         ? t('Windows voice missing for ', 'Keine Windows-Stimme für ') +
             lang +
@@ -76,7 +78,9 @@ const padVoice = (() => {
     )
   }
   function stop(q) {
-    const v = q?.voice
+    silence(q?.voice)
+  }
+  function silence(v) {
     if (!v) return
     clearTimeout(v.timer)
     v.last = null
@@ -90,9 +94,8 @@ const padVoice = (() => {
   function speak(q, repeat = false) {
     const v = q.voice
     clearTimeout(v.timer)
-    if (!v.options.enabled || learnSession !== q) return
+    if (guided || !v.options.enabled || learnSession !== q) return
     const id = (v.id = ++serial)
-    const data = { id, lang: language(v), text: prompt(q, repeat), volume: v.options.volume }
     // One reminder if the player missed a cue. No loop during breaks.
     if (!repeat && q.all && !q.all.review) {
       v.timer = setTimeout(() => {
@@ -100,9 +103,13 @@ const padVoice = (() => {
           speak(q, true)
       }, 8000)
     }
+    sendCue(v, prompt(q, repeat))
+  }
+  function sendCue(v, text) {
+    const id = v.id
     try {
       if (!window.chrome?.webview) return reply({ id, status: 'error' })
-      sendHost('learnSpeak', data)
+      sendHost('learnSpeak', { id, lang: language(v), text, volume: v.options.volume })
     } catch {
       reply({ id, status: 'error' })
     }
@@ -110,7 +117,7 @@ const padVoice = (() => {
   function sync(q) {
     const v = q.voice,
       run = q.all
-    if (!v) return
+    if (!v || guided) return
     if (!run) {
       if (v.last) stop(q)
       return
@@ -122,7 +129,43 @@ const padVoice = (() => {
     v.last = { run, z: q.z, review: run.review, issue: q.issue }
     speak(q)
   }
+  // SAPI has one replaceable cue. A previous run's late timer or cleanup
+  // must never announce over, or silence, a newer calibration or pad learn.
+  function guide(notify = () => {}) {
+    silence(guided)
+    stop(learnSession)
+    const options = prefs()
+    const v = (guided = { options, notify, id: 0 })
+    return {
+      options,
+      set({ enabled, lang, volume }) {
+        if (guided !== v) return
+        if (typeof enabled === 'boolean') options.enabled = enabled
+        if (['auto', 'de', 'en'].includes(lang)) options.lang = lang
+        if (Number.isInteger(volume)) options.volume = clamp(volume, 1, 100)
+        if (!options.enabled || lang !== undefined) silence(v)
+        savePref('learnVoice', options)
+      },
+      name: (d, z, de) => spokenPad({ d, z }, de),
+      say(en, de) {
+        if (guided !== v || !options.enabled) return
+        const text = language(v) === 'de' ? de : en
+        v.id = ++serial
+        sendCue(v, text.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim())
+      },
+      stop() {
+        if (guided === v) silence(v)
+      },
+      dispose() {
+        if (guided !== v) return
+        silence(v)
+        guided = null
+      },
+    }
+  }
   function mount(q) {
+    silence(guided)
+    guided = null
     const v = (q.voice = { options: prefs(), id: 0 })
     const o = v.options
     const title = t('Voice prompts', 'Sprachausgabe')
@@ -201,5 +244,5 @@ const padVoice = (() => {
       if (q.all && o.enabled) speak(q, true)
     }
   }
-  return { mount, sync, stop, reply }
+  return { mount, sync, stop, reply, guide }
 })()

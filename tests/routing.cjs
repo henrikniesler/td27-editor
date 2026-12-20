@@ -26,12 +26,15 @@ const {
   appendPad,
   removePad,
   sameLayout,
+  portableLayout,
+  cableSet,
+  cableMode,
   starts,
   phys,
 } = vm.runInContext(
   `({ routingHeads, routingPairs, routingValid, routingNormalize, routingSplit, routingMode,
       routingMove, routingZones, routingFree, validLayout, defaultLayout, positionedLayout,
-      appendPad, removePad, sameLayout, starts, phys })`,
+      appendPad, removePad, sameLayout, portableLayout, cableSet, cableMode, starts, phys })`,
   ctx,
 )
 const equal = (a, b) => assert.deepEqual(structuredClone(a), structuredClone(b))
@@ -199,3 +202,57 @@ assert.equal(move(extended, 1, '3').error, 'invalid')
 assert.equal(mode(extended, 3, 1).error, 'invalid')
 equal(extended, original)
 console.log('PASS | 49 legacy layouts, 170 moves, split/merge, explicit swaps, ride protection, validation')
+
+// Cable information can be incomplete. A vacant socket can have a cable.
+const wired = rack(1, 0)
+const plain = structuredClone(wired)
+assert.ok(sameLayout(wired, { ...wired, cables: {} }))
+assert.ok(!('cables' in portableLayout({ ...wired, cables: {} })))
+for (const h of [0, 1, 9, ...heads]) {
+  assert.equal(cableMode(wired, h), '')
+  for (const type of ['mono', 'stereo', 'usb1', 'usb2', 'usb3']) {
+    assert.ok(cableSet(wired, h, type))
+    assert.equal(cableMode(wired, h), type)
+    assert.ok(cableSet(wired, h, type))
+    check(wired)
+  }
+  assert.ok(cableSet(wired, h, ''))
+  equal(wired, plain)
+}
+assert.ok(cableSet(wired, 22, 'usb2'))
+assert.ok(cableSet(wired, 1, 'usb1'))
+assert.ok(cableSet(wired, 0, 'mono'))
+assert.ok(cableSet(wired, 3, 'stereo'))
+assert.ok(!sameLayout(wired, plain))
+const saved = portableLayout(wired)
+assert.ok(sameLayout(wired, saved))
+assert.equal(JSON.stringify(saved.cables), '{"0":"mono","1":"usb1","3":"stereo","22":"usb2"}')
+assert.ok(!cableSet(wired, 1, 'usb2'))
+for (const bad of [2, 4, 8, 10, 14, 16, 17, 21, 24, 3.2, '3', '03', null])
+  assert.ok(!cableSet(wired, bad, 'mono'))
+for (const bad of ['usb4', 'USB1', 'split', 'analog', null, [], {}, 0, undefined])
+  assert.ok(!cableSet(wired, 3, bad))
+equal(portableLayout(wired), saved)
+const swappedCable = apply(move(wired, 0, 22))
+equal(swappedCable.cables, saved.cables)
+const paired = apply(mode(wired, 22, true))
+assert.equal(cableMode(paired, 22), 'split')
+assert.ok(!('22' in paired.cables))
+assert.ok(!cableSet(paired, 22, 'mono'))
+assert.ok(!cableSet(paired, 22, 'usb2'))
+assert.ok(cableSet(paired, 15, 'usb2'))
+assert.equal(cableMode(apply(mode(paired, 22, false)), 22), '')
+assert.ok(cableSet(wired, 1, ''))
+assert.equal(saved.cables[1], 'usb1')
+assert.equal(cableMode(extended, 20), 'split')
+for (const cables of [[], null, 2, 'stereo', { 2: 'mono' }, { '01': 'stereo' }, { 1: '' },
+  { 1: 'split' }, { 1: 'usb0' }, { 1: 'usb1', 9: 'usb1' }, { 20: 'mono' }, { 20: 'usb1' }]) {
+  assert.equal(validLayout({ ...extended, cables }), false)
+  assert.equal(validLayout({ ...normalize(extended), cables }), false)
+}
+const marked = normalize(full)
+assert.ok(cableSet(marked, 20, 'usb1'))
+assert.equal(appendPad(marked, false), 19)
+check(marked)
+assert.equal(cableMode(marked, 20), 'usb1')
+console.log('PASS | rear panel cables, split overrides, vacant inputs, USB conflicts and layout round trips')

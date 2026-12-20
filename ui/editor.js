@@ -126,6 +126,7 @@ const resetHistory = () => {
   S.solo.clear()
 }
 function changeContext(k, tab) {
+  if (k !== S.kit) window.padCalibration?.close()
   if (k !== S.kit) window.sensitivity?.close()
   if (k !== S.kit || S.live) window.kitHistory?.close?.()
   if (k !== S.kit) {
@@ -514,6 +515,7 @@ async function loadKit(i, program = false, step = -1) {
     window.kitInstruments?.follow()
 }
 function closeLink() {
+  window.padCalibration?.close()
   window.sensitivity?.close()
   window.kitHistory?.close?.()
   window.groove?.stop()
@@ -532,6 +534,7 @@ function closeLink() {
   changeContext(S.kit, 'kit')
 }
 async function connected() {
+  window.padCalibration?.close()
   window.sensitivity?.close()
   window.groove?.stop()
   window.stage?.close()
@@ -604,10 +607,12 @@ link.onEdit = (a, v) => {
   let o = a - b.addr
   if (eq(db[b.addr].slice(o, o + v.length), v)) return
   put(db[b.addr], o, v)
+  window.moduleDisplay?.refresh()
   if (learnSession && b.addr === K().m) resetLearnHit()
   if (S.tab !== 'samples') queueRender()
 }
 function followKit(i) {
+  if (i !== liveKit) window.padCalibration?.close()
   if (i !== liveKit) window.sensitivity?.close()
   if (learnSession && i !== liveKit) endPadLearn()
   liveKit = i
@@ -627,6 +632,11 @@ link.onVoice = (b) => {
     return
   }
   if ((b[0] & 240) !== 144 || b.length !== 3 || !b[2] || !okBytes(b.slice(1))) return
+  window.padCalibration?.midi(b[1], b[0] & 15, b[2])
+  if (S.live && link.opened && link.verified) {
+    window.moduleDisplay?.midi(b[1], b[0] & 15, b[2])
+    window.rearPanel?.midi(b[1], b[0] & 15)
+  }
   if (learnSession) {
     captureLearnHit(b[1], b[0] & 15, b[2])
     return

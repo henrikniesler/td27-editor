@@ -32,8 +32,23 @@ internal static class StudioStoreTests
             const string layout = """
                 {"format":"TD27-Layout/1","layout":{"nt":1,"nc":1,"left":false,"graphite":true,
                 "fixed":{"0":[10,20,50],"1":[47,62,54],"9":[50,35,42]},"splits":[3],
+                "cables":{"0":"mono","1":"usb1","9":"usb2","15":"usb3","22":"stereo"},
                 "rows":[{"name":"Tom 1","z":3,"pos":[2,4,50]},{"name":"Becken","z":4,"pos":[4,8,90]}]}}
                 """;
+            foreach (string invalid in new[] {
+                layout.Replace("\"usb2\"", "\"usb1\""), layout.Replace("\"usb1\"", "\"usb4\""),
+                layout.Replace("\"mono\"", "\"split\""), layout.Replace("\"mono\"", "null"),
+                layout.Replace("\"22\":", "\"02\":"), layout.Replace("\"22\":", "\"23\":"),
+                layout.Replace("\"22\":", "\"3\":"), layout.Replace("[3]", "[3,22]"),
+                layout.Replace("\"splits\":[3],", "").Replace("\"22\":", "\"3\":"),
+                """{"format":"TD27-Layout/1","layout":{"nt":0,"nc":0,"rows":[],"cables":[]}}""" })
+                Fails<InvalidDataException>(() => desktop.Save("layout", "X", "", invalid));
+            const string legacy = """
+                {"format":"TD27-Layout/1","layout":{"nt":1,"nc":0,"rows":[{"name":"Tom 1","z":4}]}}
+                """;
+            var old = new StudioStore(temp.CreateSubdirectory("Legacy").FullName, false);
+            var imported = old.Save("layout", "Legacy", "", legacy);
+            Check(old.Read("layout", "Legacy", imported.revision) == legacy);
             foreach (string invalid in new[] { "", ".", "..", " test", "bad.", "a/b", @"a\b", @"C:\file", "a:b",
                 "a?", "foo*", "NUL", "a\nb", "con.Ini", "PRN .2", "Com1", "LPT¹", "CONOUT$", "X\u202Etxt", new string('x', 81) })
                 Fails<ArgumentException>(() => StudioStore.ValidateName(invalid));
@@ -257,6 +272,7 @@ internal static class StudioStoreTests
         string state = Path.Combine(folder, digest + ".vstpreset");
         string json = source.Read(item.kind, item.name, item.revision);
         Check(json.Contains("TD27-Layout/2") && json.Contains(classId) && json.Contains(digest));
+        Check(json.Contains("\"cables\":") && json.Contains("\"15\":\"usb3\""));
         Check(!json.Contains(local) && !json.Contains("capture.vstpreset") && File.ReadAllBytes(state).SequenceEqual(fixture));
         Fails<InvalidDataException>(() => source.Save("layout", "Foreign", "", json));
         Fails<InvalidDataException>(() => source.SaveWithInstrument("Foreign", "", json, expected.name, capture));

@@ -94,6 +94,7 @@ function selectedBase(z = S.z) {
 }
 function showLayout() {
   wiringOpen = false
+  rearOpen = false
   draftPreset = null
   draft = structuredClone(layout)
   modal(t('Kit layout', 'Kit-Aufbau'), '<div id="layoutPanel"></div>', 'layoutBox')
@@ -102,6 +103,8 @@ function showLayout() {
 function layoutRows() {
   let root = $('#layoutPanel')
   dlg.classList.toggle('wiringBox', wiringOpen)
+  dlg.classList.toggle('rearBox', rearOpen)
+  if (rearOpen) return rearPanel.paint()
   if (wiringOpen) return paintWiring()
   root.innerHTML =
     wiringTabs() +
@@ -179,10 +182,12 @@ function remap(i, z) {
 }
 function editLayout(a, i) {
   if (a === 'layout') showLayout()
-  if (a === 'wiring' || a === 'padmap') {
+  if (a === 'wiring' || a === 'padmap' || a === 'rear') {
     // Record the cable choice even when its last pad is removed later.
     draft = routingNormalize(draft)
     wiringOpen = a === 'wiring'
+    rearOpen = a === 'rear'
+    if (rearOpen) rearPanel.reset()
     layoutRows()
   }
   if (a === 'learn') return openPadLearn(i)

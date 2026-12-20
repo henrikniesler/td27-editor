@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.32.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.33.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -17,6 +17,34 @@ Open **Tools** next to **Library**. On a small screen, use the orange two-row ic
 - **Kit versions** saves named snapshots and up to 30 automatic ones per slot in this PC's editor profile. Nearby edits are grouped. Use **Restore** to save the current state and load an earlier version offline. Download a version as a `.td27kit` for another PC. Back up set lists, WAVs and plug-in presets separately.
 - **Groove recorder** takes MIDI from the connected module or the host's selected input. Start recording, play the first hit and stop on the next downbeat. Minimize to play screen pads or edit while looping. Adjust length and speed. Save and reopen `.td27groove` files or export `.mid`. A take holds up to 10 minutes or 100,000 events. Offline playback uses detected zones on the selected kit and skips ambiguous hits. A running VSTi receives the original MIDI notes, velocities, pressure and CC 4, 16 and 17. Loop playback sends no notes to the module.
 - **Trigger analysis** shows velocity by pad, including split zones. Play one pad at a time. Repeats within 25 ms and much weaker hits on a second pad within 12 ms are clues. Intentional flams and simultaneous hits can look similar.
+
+### Find a pad on the TD-27
+
+1. Open **Kit layout → Rear panel**. Click a pad or a trigger jack. A uniquely mapped incoming hit highlights the corresponding input in this layout. A focused cable selector pauses hit following. Click a pad to resume.
+2. The diagram faces the rear of the unit. **AUX 3, AUX 2, AUX 1, CRASH 2** take separate cables. The **DB-25** harness plugs into the underside. Match the labels on the harness. A three-zone analog ride uses RD and RDB. An analog hi-hat can use HH and HHC. See the [Roland rear panel diagram](https://static.roland.com/assets/media/pdf/TD-27_Reference_eng02_W.pdf#page=10).
+3. Record the connection at each input. **Mono · TS** and **Stereo · TRS** describe plugs. Playable zones depend on the pad and cable. **Unspecified** leaves the cable type open. **2× Mono** shows A (tip, head/bow) and B (ring, rim/edge). Use a compatible trigger splitter. Assign the two pads separately under **Inputs**. The extended template puts Tom 5 and Cymbal 5 on AUX 2 as an example.
+4. For a digital pad, select its physical **Digital 1–3** socket. A crossed-out analog connection should stay unused. Set the corresponding assignment on the TD-27. The editor cannot sense the cable or change the hardware routing. Select **Apply layout**. Update the named layout or save it in Studio Files for the other PC. Use version 0.33 or later on both PCs for cable types.
+
+![Example rear panel with a split AUX 2 input](docs/rear.png)
+
+### Watch the active kit while editing
+
+Click **Live display** on the status bar. Drag the title or focus it and use the arrow keys. Expand for a larger readout. Pin to reopen it on startup. The panel follows the connected module's active kit even while you browse another slot. It shows the last received kit name, kit tempo or Global, kit level, pad, zone, MIDI note, channel and velocity. An ambiguous note stays unassigned. The meter shows MIDI velocity.
+
+Enable **Program Change TX** and **Transmit Edit Data** on the TD-27 for feedback on kit changes and edits. The panel listens passively. Values can stay at the last reading if the module sends no update. Roland's [MIDI implementation](https://static.roland.com/assets/media/pdf/TD-27_MIDI_Imple_eng04_W.pdf#page=11) does not document LCD images, menus or cursor positions.
+
+![Expanded live display with simulated incoming MIDI](docs/live-display.png)
+
+### Calibrate sensitivity with voice guidance
+
+1. Open **Tools → Trigger analysis → Auto setup**. Select the pads and check **Voice**, language and volume. **Listen** tests the local Windows voice. Offline, use **Start practice** and tap **Space** to simulate hits. Practice never changes module or project settings.
+2. Connect via MIDI and check pad assignments first. For digital pads, confirm the registration number in the module's recognition order. It may differ from the physical USB socket. If unsure, deselect the pad. Roland recommends editing digital triggers at the module. See [TrigDigital](https://static.roland.com/assets/media/pdf/TD-27_MIDI_Imple_eng04_W.pdf#page=12).
+3. A connected run starts in measurement mode. To write, make a complete SD backup, select **Adjust automatically** and confirm before playing. This changes sensitivity for **all kits using the active trigger bank**. Threshold, curve and rim gain stay unchanged.
+4. Wait for the pad name, then play five strong, evenly spaced single strokes. Use your normal hard accent. Follow the next cue. Three quick kicks skip a different input. Pausing keeps the current take. After a change, play another five hits for verification. Both sides of a splitter are checked together. The editor adjusts a shared input only when both sides agree.
+5. The editor retries very weak or uneven takes once. Two hits at 127 suggest lowering sensitivity. A median below 110 with a second-highest hit below 119 suggests raising it. Corrections are capped at two 0.5 steps per input, each with a readback. Review flagged inputs and test quiet strokes afterward.
+6. **Stop** keeps changes already sent. Use **Restore last run** on the same PC, module, kit and bank to restore the most recent run that attempted a change. Check the original assignments. After a lost connection, interrupted write or unexpected value, check the module before continuing. Hardware verification is pending.
+
+![Control take on a simulated digital snare](docs/calibration.png)
 
 ### Adjust a pad while playing
 
@@ -296,7 +324,7 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.32.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.33.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
 **Versionshistorie zwischen Zuhause und Proberaum abgleichen**
 
@@ -314,6 +342,28 @@ Wenn du eine lokale Kopie löschst oder die Grenze von 30 automatischen Ständen
 - **Kit-Versionen** bewahrt auf diesem PC benannte Stände und bis zu 30 automatische Sicherungen pro Kit auf. Zeitlich nahe Änderungen werden gruppiert. Vor dem Wiederherstellen sichert der Editor den aktuellen Stand. Eine Version lässt sich als `.td27kit` exportieren. WAVs, Setlisten und Plug-in-Presets separat sichern.
 - **Groove-Recorder** nimmt am verbundenen Modul oder VSTi-Eingang auf. Aufnahme starten, spielen und auf der nächsten Eins stoppen. Zum Bearbeiten oder Anklicken der Pads minimieren. Länge und Tempo sind einstellbar. Als `.td27groove` speichern und wieder öffnen oder als `.mid` exportieren. Maximal zehn Minuten oder 100.000 Ereignisse. Offline nutzt der Loop die erkannten Zonen des gewählten Kits. Unklare Schläge werden ausgelassen. Ein laufendes VSTi erhält die ursprünglichen Noten, Anschlagstärken, Aftertouch und CC 4, 16 und 17. Die Wiedergabe sendet keine Noten ans Modul.
 - **Trigger-Analyse** zeigt die Anschlagstärke je Pad, auch bei geteilten Eingängen. Spiele die Pads einzeln. Wiederholungen innerhalb von 25 ms und deutlich schwächere Treffer auf einem zweiten Pad innerhalb von 12 ms sind Hinweise. Auch Flams und gleichzeitige Schläge können so aussehen.
+
+**Ein Pad am TD-27 finden**
+
+1. **Kit-Aufbau → Rückseite** öffnen. Pad oder Triggerbuchse anklicken. Ein eindeutiger MIDI-Schlag markiert den Eingang im Aufbau. Solange du eine Anschlussart auswählst, bleibt die Markierung stehen. Mit einem Klick aufs Pad folgt sie wieder deinen Schlägen.
+2. Von hinten gesehen liegen **AUX 3, AUX 2, AUX 1 und CRASH 2** nebeneinander. Der **DB-25-Kabelbaum** sitzt unten. Die Kürzel entsprechen den Kabelschildern. Ein analoges Drei-Zonen-Ride nutzt RD und RDB, eine analoge Hi-Hat je nach Modell HH und HHC. Siehe [Rolands Anschlussplan](https://static.roland.com/assets/media/pdf/TD-27_Reference_eng02_W.pdf#page=10).
+3. Die Anschlussart pro Eingang eintragen. **Mono · TS** und **Stereo · TRS** beschreiben die Stecker. Wie viele Zonen spielbar sind, hängt vom Pad ab. Bei unbekannter Verkabelung **Offen** belassen. **2× Mono** zeigt A (Spitze, Head/Bow) und B (Ring, Rim/Edge). Passenden Trigger-Splitter verwenden und die Pads unter **Eingänge** zuweisen. Im erweiterten Beispielaufbau liegen Tom 5 und Becken 5 auf AUX 2.
+4. Für digitale Pads die verwendete Buchse **Digital 1–3** wählen. Den durchgestrichenen analogen Anschluss frei lassen. Die Zuordnung auch am TD-27 einstellen. Der Editor kann den Stecker nicht erkennen. **Aufbau übernehmen** und den benannten Aufbau aktualisieren oder als Studio-Datei speichern. Für die Anschlussarten auf beiden PCs mindestens Version 0.33 nutzen.
+
+**Aktives Kit beim Bearbeiten im Blick behalten**
+
+In der Statusleiste **Live-Anzeige** anklicken. Am Titel verschieben, bei Bedarf vergrößern und fürs nächste Öffnen anheften. Auch beim Blättern im Editor siehst du die zuletzt empfangenen Daten des aktiven Modul-Kits. Dazu gehören Kitname, Kit-Tempo oder Global, Kitpegel, Pad, Zone, MIDI-Note, Kanal und Anschlagstärke. Bei mehrdeutigen Noten bleibt das Pad offen. Der Balken zeigt die MIDI-Anschlagstärke.
+
+Für Kitwechsel und Parameteränderungen am TD-27 **Program Change TX** und **Transmit Edit Data** einschalten. Ohne Rückmeldung bleiben die zuletzt gelesenen Werte stehen. Rolands [MIDI-Dokumentation](https://static.roland.com/assets/media/pdf/TD-27_MIDI_Imple_eng04_W.pdf#page=11) enthält keine Übertragung von LCD-Bild, Menüs oder Cursorposition.
+
+**Empfindlichkeit mit Sprachführung einmessen**
+
+1. **Werkzeuge → Trigger-Analyse → Automatisch einmessen** öffnen. Pads auswählen, **Ansagen**, Sprache und Lautstärke prüfen. **Anhören** testet die lokale Windows-Stimme. Offline mit **Probelauf starten** und der **Leertaste** üben. Dabei bleiben Modul und Projekt unverändert.
+2. Über MIDI verbinden und die Pad-Zuordnung prüfen. Für digitale Pads die Registriernummer in der Erkennungsreihenfolge am Modul prüfen. Sie kann von der USB-Buchsennummer abweichen. Bei Unsicherheit das Pad abwählen. Roland empfiehlt die Einstellung digitaler Trigger direkt am Modul. Siehe [TrigDigital](https://static.roland.com/assets/media/pdf/TD-27_MIDI_Imple_eng04_W.pdf#page=12).
+3. Mit verbundenem TD-27 wird zunächst nur gemessen. Zum Schreiben zuerst ein vollständiges SD-Backup anlegen, **Automatisch einstellen** aktivieren und vor dem Spielen bestätigen. Die Empfindlichkeit gilt für **alle Kits der aktiven Trigger-Bank**. Schwelle, Kurve und Rim Gain bleiben unverändert.
+4. Den Padnamen abwarten, dann fünf kräftige, gleichmäßige Einzelschläge spielen. Nimm die Stärke deiner üblichen Akzente. Dreimal schnell die Kick überspringt einen anderen Eingang. Nach jeder Korrektur folgen fünf Kontrollschläge. Am Splitter misst der Editor beide Pads und ändert den gemeinsamen Wert nur, wenn beide dieselbe Korrektur brauchen.
+5. Bei sehr schwachen oder ungleichmäßigen Schlägen fordert der Editor eine Wiederholung an. Ab zwei Treffern mit 127 empfiehlt er weniger Empfindlichkeit. Liegt der Median unter 110 und der zweithöchste Wert unter 119, empfiehlt er mehr. Pro Eingang gibt es höchstens zwei Schritte um jeweils 0,5 mit Rücklesen. Markierte Eingänge und leise Schläge anschließend prüfen.
+6. **Stopp** lässt bereits gesendete Änderungen bestehen. **Ausgangswerte zurückholen** stellt auf diesem PC am selben Modul, Kit und derselben Bank die Ausgangswerte des letzten Schreibversuchs wieder her. Ursprüngliche Zuordnung prüfen. Nach einem Verbindungsabbruch oder unerwarteten Werten zuerst das Modul kontrollieren. Der Test am echten TD-27 steht noch aus.
 
 **Empfindlichkeit beim Spielen einstellen**
 
@@ -460,6 +510,9 @@ dotnet build TD27.csproj
 node tests/protocol.cjs
 node tests/groove.cjs
 node tests/sensitivity.cjs
+node tests/calibration-plan.cjs
+node tests/calibration-midi.cjs
+node tests/module-display.cjs
 node tests/soundcheck.cjs
 node tests/kit-tools.cjs
 node tests/songs.cjs

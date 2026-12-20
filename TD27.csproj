@@ -10,7 +10,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <RootNamespace>TD27</RootNamespace>
     <AssemblyName>TD-27 Editor</AssemblyName>
-    <Version>0.32.0</Version>
+    <Version>0.33.0</Version>
     <Product>TD-27 Editor</Product>
     <Description>Independent bilingual USB MIDI editor for TD-27</Description>
     <ApplicationIcon>app.ico</ApplicationIcon>

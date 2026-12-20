@@ -80,12 +80,14 @@ source.fixed = { 0: [359, 103, 95], 1: [248, 399, 82], 9: [118, 301, 80] }
 source.rows[0].name = 'Floor'
 source.rows[0].pos = [321, 177, 66]
 source.rows[0].z = 4
+source.cables = { 0: 'mono', 1: 'usb1', 9: 'usb2', 15: 'usb3', 22: 'stereo' }
 const first = { name: 'Bühne', layout: structuredClone(source) }
 assert.equal(changePresets('save', -1, '  Bühne  ', source), true)
 assert.deepEqual(read(), [first])
 assert.deepEqual(JSON.parse(data.get(key)), [first])
 source.rows[0].pos[2] = 45
 source.fixed[9][0] = 140
+source.cables[0] = 'stereo'
 const loaded = readPresets()
 loaded[0].layout.rows[0].name = 'Changed'
 loaded[0].layout.fixed[1][2] = 60

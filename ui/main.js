@@ -385,6 +385,7 @@ async function act(a, x, e) {
   if (link.busy) return
   if (learnSession) return learnAction(a, j)
   if (a === 'tools') return editorTools.open()
+  if (a === 'display') return window.moduleDisplay.toggle()
   if (a === 'tool') return editorTools.run(x)
   if (a === 'songEdit') return songs.edit(j)
   if (a === 'usb') {
@@ -472,6 +473,7 @@ async function act(a, x, e) {
       break
     }
     case 'layout':
+    case 'rear':
     case 'wiring':
     case 'padmap':
     case 'layoutSave':
@@ -772,7 +774,7 @@ document.addEventListener('change', (e) => {
 })
 document.addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]:not(#dialog)')) return
-  if (e.key !== 'Escape' && e.target.closest('#grooveTransport')) return
+  if (e.key !== 'Escape' && e.target.closest('#grooveTransport,[aria-controls="moduleDisplay"]')) return
   if (dlg.open) {
     if (e.key === 'Enter' && e.target.id === 'newName') dlg.querySelector('[data-do="nameDo"]').click()
     return

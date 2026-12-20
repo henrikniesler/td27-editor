@@ -4,6 +4,8 @@
 // digital pad assignments and trigger settings on the module untouched.
 const routingHeads = Object.freeze([3, 5, 7, 11, 13, 15, 18, 20, 22])
 const routingPairs = Object.freeze(routingHeads.filter((z) => z !== 15))
+const routingCableHeads = Object.freeze([0, 1, 9, ...routingHeads])
+const routingCableModes = Object.freeze(['mono', 'stereo', 'usb1', 'usb2', 'usb3'])
 
 // An old layout has no splits array. Even a lone rim in one of those layouts
 // signifies a split. New layouts can also retain an empty or head-only split.
@@ -12,6 +14,26 @@ function routingSplit(d, z) {
   if (head === undefined) return false
   if (d.splits !== undefined) return Array.isArray(d.splits) && d.splits.includes(head)
   return d.rows.some((r) => r.z === head + 1)
+}
+
+// Cables belong to physical inputs, even while a socket has no layout row.
+// Both sides of a splitter share one connection, inferred from routing.
+function cableMode(d, h) {
+  if (!routingCableHeads.includes(h)) return ''
+  return routingSplit(d, h) ? 'split' : (d.cables?.[h] ?? '')
+}
+function cableSet(d, h, mode) {
+  if (!routingCableHeads.includes(h) || !routingValid(d)) return false
+  const cables = { ...d.cables }
+  if (mode === '') delete cables[h]
+  else {
+    if (!routingCableModes.includes(mode) || routingSplit(d, h)) return false
+    if (mode.startsWith('usb') && cables[h] !== mode && Object.values(cables).includes(mode)) return false
+    cables[h] = mode
+  }
+  if (Object.keys(cables).length) d.cables = cables
+  else delete d.cables
+  return true
 }
 
 // Additional routing check for validLayout. Names may be temporarily blank
@@ -29,6 +51,16 @@ function routingValid(d) {
     used.add(z)
     if (routingHeads.includes(z) || z === 16 || z === 17) continue
     if (!Number.isInteger(z) || !routingPairs.includes(z - 1) || !routingSplit(d, z)) return false
+  }
+  if (d.cables !== undefined) {
+    if (Object.prototype.toString.call(d.cables) !== '[object Object]') return false
+    const usb = new Set()
+    for (const [key, mode] of Object.entries(d.cables)) {
+      const h = Number(key)
+      if (String(h) !== key || !routingCableHeads.includes(h) || routingSplit(d, h)) return false
+      if (!routingCableModes.includes(mode) || usb.has(mode)) return false
+      if (mode.startsWith('usb')) usb.add(mode)
+    }
   }
   return true
 }
@@ -59,7 +91,8 @@ function routingFree(d, preferred = [], allowSplit = false) {
   if (allowSplit !== true) return null
   // For explicit expansion beyond the current capacity. The caller must
   // enable the corresponding split before inserting the new row.
-  const rims = routingPairs.map((z) => z + 1)
+  // Only an explicit split may replace a known cable.
+  const rims = routingPairs.filter((h) => !cableMode(d, h)).map((h) => h + 1)
   return [...preferred, ...rims].find((z) => rims.includes(z) && !used.has(z)) ?? null
 }
 
@@ -70,6 +103,7 @@ function routingMode(d, head, split) {
   if (!split && index !== -1 && d.rows.some((r) => r.z === head))
     return { ok: false, error: 'merge', index }
   const layout = routingNormalize(d)
+  if (split && layout.cables?.[head]) cableSet(layout, head, '')
   layout.splits = routingPairs.filter((z) => (z === head ? split : layout.splits.includes(z)))
   // If only the second pad remains, promote it to the whole input.
   if (!split && index !== -1) layout.rows[index].z = head

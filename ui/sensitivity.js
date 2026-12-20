@@ -49,7 +49,7 @@ const triggerAdjustment = (() => {
     if (!valid(a, bytes)) throw stale()
     return { bank, a, bytes }
   }
-  async function send(snapshot, draft, check) {
+  async function send(snapshot, draft, check, beforeWrite) {
     // Preflight against the module, not a possibly stale System tab.
     const { z, digital, bank, a, bytes } = snapshot
     const changed = changes(a, bytes, draft)
@@ -58,6 +58,7 @@ const triggerAdjustment = (() => {
       const current = await read(z, digital, check)
       check()
       if (current.bank !== bank || current.a !== a || !eq(current.bytes, expected)) throw stale()
+      beforeWrite?.()
       link.write(a, o, [draft[o]])
       expected[o] = draft[o]
       await delay(65)
@@ -285,6 +286,16 @@ window.sensitivity = (() => {
     const ctx = state
     if (!ctx || ctx.pending || link.busy || ctx.listen) return
     const { z, digital, live, snapshot, draft } = ctx
+    if (live && !digital && cableMode(layout, starts[phys(z)]).startsWith('usb')) {
+      controls()
+      return message(
+        t(
+          'USB pad in layout. Select its digital registration on the TD-27 first.',
+          'USB-Pad im Aufbau. Zuerst seine digitale Registriernummer vom TD-27 wählen.',
+        ),
+        true,
+      )
+    }
     if (write && (!snapshot || eq(snapshot.bytes, draft) || (live && !link.arm))) return
     if (
       write &&

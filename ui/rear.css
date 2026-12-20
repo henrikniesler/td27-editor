@@ -1,0 +1,238 @@
+.layoutBox.rearBox {
+  width: min(1100px, 96vw);
+  max-height: 97vh;
+}
+.rearBox .content {
+  padding: 12px 18px;
+}
+.rearGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(230px, 23vw, 282px);
+  gap: 18px;
+}
+#rearInputs {
+  min-width: 0;
+}
+#rearMap {
+  position: relative;
+  width: 100%;
+  margin-bottom: 10px;
+}
+#rearMap svg {
+  display: block;
+  width: 100%;
+  filter: drop-shadow(0 3px 4px #0005);
+}
+#rearMap svg text {
+  font:
+    650 13px 'Segoe UI',
+    sans-serif;
+  fill: #d4d7dd;
+  text-anchor: middle;
+}
+#rearMap .rearModel {
+  font:
+    bold 23px 'Segoe UI',
+    sans-serif;
+  fill: #9097a1;
+}
+#rearMap .rearSocket {
+  position: absolute;
+  background: transparent;
+  border-radius: 100%;
+  padding: 0;
+  border: 2px solid transparent;
+}
+#rearMap [data-port^='usb'] {
+  border-radius: 5px;
+}
+#rearMap .wired {
+  border-color: #71dcb7;
+}
+#rearMap .rearSocket:hover,
+#rearMap .rearSocket:focus-visible,
+#rearMap .rearSocket[aria-pressed='true'] {
+  border-color: #ffa16e;
+  background: #ff794530;
+  box-shadow:
+    0 0 14px #ff703c77,
+    inset 0 0 6px #ff703c60;
+}
+.rearRow {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.rearGrid .rearCard {
+  flex-flow: column;
+  align-items: stretch;
+  padding: 7px 10px;
+  gap: 4px;
+  text-align: left;
+  background: #222931;
+}
+.rearCard > span {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: #b8c5d3;
+}
+.rearCard small {
+  font-size: 11px;
+}
+.rearCard strong {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rearCard.free strong {
+  color: #8e9ba8;
+  font-weight: 400;
+}
+.rearCard.dual small,
+.rearCard.digital b {
+  color: #75e0bd;
+}
+.rearCard.digital small {
+  text-decoration: line-through;
+}
+.rearCard[aria-pressed='true'] {
+  background: #35261f;
+  border-color: #db7248;
+}
+.rearCard[aria-pressed='true'] b,
+#rearLoom.picked,
+#rearLoom.picked small {
+  color: #ffa270;
+}
+.rearCaption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  color: #b9c9d6;
+}
+.rearCaption > span,
+#rearDetail > small {
+  font-size: 11px;
+  letter-spacing: 1.2px;
+  font-weight: 650;
+}
+.rearCaption small {
+  font-size: 12px;
+  color: #a6b5c3;
+}
+.rearCaption:after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+#rearDetail {
+  padding: 18px;
+  background: #151a20;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-width: 0;
+}
+#rearDetail > small {
+  color: var(--hot);
+}
+#rearDetail h2 {
+  margin: 5px 0 12px;
+  font-size: 26px;
+}
+#rearDetail label {
+  display: block;
+  color: #bbc8d5;
+  font-size: 13px;
+  margin: 17px 0 8px;
+}
+#rearDetail select {
+  display: block;
+  color: #fff;
+  width: 100%;
+  margin-top: 5px;
+  font-size: 14px;
+}
+#rearDetail p {
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 6px 0 14px;
+}
+.rearPad {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid #38404a;
+  padding: 7px 0;
+  gap: 4px;
+}
+.rearPad b {
+  overflow-wrap: anywhere;
+}
+.rearPad span {
+  color: #86e1c0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.rearPad.struck b {
+  color: #ffac76;
+}
+.rearBox footer {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 12px;
+  gap: 10px;
+}
+#rearStatus {
+  color: #bdcada;
+}
+#rearStatus.warn {
+  color: var(--hot);
+}
+@media (max-height: 730px), (max-width: 1070px) {
+  .rearBox .content,
+  .rearBox .dhead {
+    padding: 9px 14px;
+  }
+  .rearBox .wireTabs {
+    padding-bottom: 6px;
+    margin-bottom: 8px;
+  }
+  #rearMap {
+    margin: 0 auto;
+    width: min(100%, 104vh);
+  }
+  .rearGrid {
+    gap: 12px;
+  }
+  .rearGrid .rearCard {
+    padding: 5px 7px;
+    gap: 2px;
+    font-size: 13px;
+  }
+  .rearBox footer {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+  #rearDetail {
+    padding: 12px;
+  }
+  #rearDetail p {
+    font-size: 12px;
+  }
+  .rearCaption {
+    height: 27px;
+  }
+}
+@media (max-width: 1010px) {
+  .rearCard > span,
+  .rearCard small {
+    font-size: 10px;
+  }
+  .wireTabs small {
+    max-width: 130px;
+  }
+}

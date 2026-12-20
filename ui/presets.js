@@ -63,7 +63,7 @@ function changePresets(action, index, name, source, instrument) {
 // Rebuild the portable fields in a fixed order, including legacy split
 // assignments. Plug-in references never belong in the shared pad layout.
 function portableLayout(d) {
-  const { nt, nc, left, graphite, fixed, rows, splits } = routingNormalize(positionedLayout(d))
+  const { nt, nc, left, graphite, fixed, rows, splits, cables } = routingNormalize(positionedLayout(d))
   return {
     nt,
     nc,
@@ -72,6 +72,7 @@ function portableLayout(d) {
     graphite: !!graphite,
     fixed,
     splits,
+    ...(cables && Object.keys(cables).length ? { cables } : {}),
   }
 }
 function sameLayout(a, b) {

@@ -1,0 +1,322 @@
+#groove .gControls:has([data-g='calibrate']) {
+  flex-wrap: wrap;
+}
+#calibration {
+  width: min(1090px, 96vw);
+  max-height: 95dvh;
+  overflow: hidden;
+}
+#calibration[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+#calibration
+  :is(
+    .dhead,
+    footer,
+    .calSpeech,
+    #calActions,
+    .calInput,
+    .calInput label,
+    .calSpeech label,
+    .calOpt,
+    .calDemo label
+  ) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#calibration .dhead {
+  flex-wrap: wrap;
+  padding: 13px 18px;
+}
+.calSpeech {
+  margin-left: auto;
+  font-size: 13px;
+}
+#calibration input {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+#calibration input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  flex: none;
+  margin: 0;
+}
+#calibration label {
+  cursor: pointer;
+}
+.calSpeech output {
+  min-width: 34px;
+}
+.calSpeech input[type='range'] {
+  width: 90px;
+}
+#calPage {
+  min-height: 0;
+  overflow: auto;
+}
+.calSetup,
+.calRun {
+  display: grid;
+  height: min(530px, 64dvh);
+  min-height: 350px;
+  grid-template-columns: minmax(0, 1fr) 355px;
+}
+.calSetup {
+  grid-template-columns: 320px minmax(0, 1fr);
+}
+#calibration aside {
+  padding: 24px;
+  overflow: auto;
+  background: #181e24;
+}
+.calSetup aside {
+  border-right: 1px solid var(--line);
+}
+.calRun aside {
+  border-left: 1px solid var(--line);
+}
+.calEyebrow {
+  color: var(--hot);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+#calibration h3 {
+  margin: 8px 0;
+  font-size: 23px;
+  line-height: 1.15;
+}
+#calibration p {
+  color: #bbcad5;
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 12px 0;
+}
+#calibration .calOpt {
+  color: #ffb693;
+  font-weight: 600;
+  border-top: 1px solid #35404b;
+  padding-top: 16px;
+  margin-top: 16px;
+}
+.calConfig {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.calConfig .row {
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.calInputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  overflow: auto;
+  align-content: start;
+  padding: 14px;
+}
+.calInput {
+  padding: 10px 12px;
+  border: 1px solid #364451;
+  background: #222a31;
+  border-radius: 7px;
+  min-width: 0;
+}
+.calInput:has(input:not(:checked)) {
+  opacity: 0.64;
+  background: #141a20;
+}
+.calInput label {
+  flex: 1;
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.calInput small,
+.calResult small {
+  display: block;
+  color: #aabfce;
+  font-weight: 400;
+  font-size: 12px;
+  margin-top: 3px;
+}
+.calInput select,
+.calInput b {
+  font-size: 13px;
+  min-width: 98px;
+  padding: 6px 8px;
+}
+.calInput b {
+  color: #7de5c6;
+  text-align: center;
+}
+#calibration footer {
+  border-top: 1px solid var(--line);
+  background: #20272f;
+  flex-wrap: wrap;
+  padding: 14px 20px;
+}
+#calActions {
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+#calStatus {
+  flex: 1;
+  min-width: 225px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: #c0d0dc;
+}
+#calVoiceStatus:empty {
+  display: none;
+}
+#calVoiceStatus {
+  font-size: 13px;
+  flex-basis: 100%;
+}
+#calibration .calWarn,
+#calVoiceStatus {
+  color: #ffb189;
+}
+#calibration .calGood {
+  color: #81e7c1;
+}
+#calKit [data-zone] {
+  filter: brightness(0.58);
+}
+#calKit [data-zone].calDone {
+  filter: brightness(0.93);
+}
+#calKit .calDone span {
+  background: #163b31;
+  border: 1px solid #57c8a9;
+  color: #99f5db;
+}
+#calKit [data-zone].picked {
+  outline: 4px solid var(--hot);
+  filter: none;
+  z-index: 20;
+}
+#calKit .picked span {
+  background: var(--hot);
+  font-size: 16px;
+  color: #101419;
+}
+#calibration #calName {
+  font-size: clamp(34px, 3.8vw, 52px);
+  overflow-wrap: anywhere;
+}
+#calInput,
+#calBank {
+  font-size: 13px;
+  color: #b1c2cf;
+}
+#calStrokes {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 7px;
+  margin: 18px 0 9px;
+}
+#calStrokes div {
+  min-height: 74px;
+  border-radius: 7px;
+  position: relative;
+  overflow: hidden;
+  background: #10171e;
+  display: grid;
+  place-items: center;
+}
+#calStrokes i {
+  background: linear-gradient(#287963, #19564a);
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+}
+#calStrokes b {
+  z-index: 1;
+  font-size: 22px;
+}
+#calHits {
+  color: #87e8cb;
+  font-weight: 600;
+  font-size: 17px;
+  margin-bottom: 12px;
+}
+#calCurrent {
+  font-size: 16px;
+}
+.calDemo {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.calDemo label {
+  justify-content: space-between;
+  font-size: 13px;
+}
+.calDemo button {
+  width: 100%;
+  margin-top: 8px;
+}
+.calReview {
+  padding: 10px 22px 18px;
+}
+.calResult {
+  display: grid;
+  grid-template-columns: 1.1fr 1.35fr 1fr 1.1fr;
+  gap: 14px;
+  align-items: center;
+  padding: 11px 6px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.calResult > div:nth-child(2) small {
+  font-size: 14px;
+  color: #d6e0e9;
+}
+.calResult > span {
+  font-size: 16px;
+  font-weight: 600;
+}
+.calHeader {
+  position: sticky;
+  top: 0;
+  background: #1b2026;
+  color: #adc2d1;
+  font-size: 12px;
+}
+@media (max-width: 1000px), (max-height: 730px) {
+  .calSetup {
+    grid-template-columns: 284px minmax(0, 1fr);
+  }
+  #calibration aside {
+    padding: 15px;
+  }
+  #calibration p {
+    font-size: 13px;
+    margin: 9px 0;
+  }
+  .calInputs {
+    gap: 6px;
+    padding: 8px;
+  }
+  .calInput {
+    padding: 7px 9px;
+  }
+  #calStrokes div {
+    min-height: 53px;
+  }
+  #calibration footer {
+    padding: 10px 14px;
+  }
+  #calProgress {
+    margin: 8px 0;
+  }
+}
