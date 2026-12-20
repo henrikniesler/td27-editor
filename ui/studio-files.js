@@ -75,8 +75,8 @@ function openStudioFiles(kind = 'kit', source = null) {
     return `<section class="studioChange">
       <h3>${t('Switch folders for kits, layouts and set lists?', 'Ordner für Kits, Aufbauten und Setlisten wechseln?')}</h3>
       <p>${t(
-        'Existing files stay in place. The recording folder in USB Audio is separate.',
-        'Bisherige Dateien bleiben erhalten. Der Aufnahmeordner unter USB Audio bleibt unabhängig davon.',
+        'Existing files stay in place. History sync pauses until enabled in Kit versions. The USB Audio recording folder stays separate.',
+        'Bisherige Dateien bleiben erhalten. Den Abgleich unter Kit-Versionen neu aktivieren. Der Aufnahmeordner unter USB Audio bleibt unabhängig.',
       )}</p>
       ${
         available() && library.entries.length

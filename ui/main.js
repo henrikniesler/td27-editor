@@ -823,3 +823,4 @@ try {
 }
 render()
 window.kitInstruments?.refresh()
+window.kitHistory?.start()

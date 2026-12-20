@@ -126,6 +126,7 @@ const resetHistory = () => {
   S.solo.clear()
 }
 function changeContext(k, tab) {
+  if (k !== S.kit || S.live) window.kitHistory?.close?.()
   if (k !== S.kit) {
     resetHistory()
     S.kit = k
@@ -512,6 +513,7 @@ async function loadKit(i, program = false, step = -1) {
     window.kitInstruments?.follow()
 }
 function closeLink() {
+  window.kitHistory?.close?.()
   window.groove?.stop()
   window.stage?.close()
   window.kitInstruments?.cancel()

@@ -179,22 +179,142 @@ internal sealed class StudioStore(string root, bool isDefault)
         return Directory.EnumerateFiles(dir).FirstOrDefault(f => NameKey(Path.GetFileName(f)) == wanted);
     }
 
-    static Document Open(string kind, string path, string? expected = null)
+    static byte[] ReadLocal(string path, out DateTime stamp)
     {
-        string name = Path.GetFileNameWithoutExtension(path);
-        ValidateDocumentName(kind, name);
         PreviewStore.CheckLocal(path);
         using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         if (stream.Length is < 1 or > MaxBytes) throw new InvalidDataException("Invalid document size.");
         byte[] bytes = new byte[stream.Length];
         stream.ReadExactly(bytes);
+        stamp = File.GetLastWriteTimeUtc(stream.SafeFileHandle);
+        return bytes;
+    }
+
+    static Document Open(string kind, string path, string? expected = null)
+    {
+        string name = Path.GetFileNameWithoutExtension(path);
+        ValidateDocumentName(kind, name);
+        byte[] bytes = ReadLocal(path, out DateTime stamp);
         string revision = Revision(bytes);
         if (expected != null && revision != expected) throw new StudioConflictException();
         SharedInstrument? instrument;
         try { instrument = Validate(kind, name, bytes); }
         catch (InvalidOperationException ex) { throw new InvalidDataException("Invalid document text.", ex); }
-        DateTime stamp = File.GetLastWriteTimeUtc(stream.SafeFileHandle);
         return new(new(kind, name, revision, new DateTimeOffset(stamp).ToUnixTimeMilliseconds(), instrument), bytes, stamp);
+    }
+
+    // History is an opt-in archive. Keep it separate from the editable
+    // documents, normal library scans and the folder migration command.
+    public sealed record VersionEntry(string revision, long time, string name, string reason, string title);
+    const string VersionFolder = "KitVersions", VersionExtension = ".td27version";
+
+    static string VersionPrefix(int slot)
+    {
+        if (slot is < 0 or > 99) throw new ArgumentOutOfRangeException(nameof(slot));
+        return (slot + 1).ToString("D3", System.Globalization.CultureInfo.InvariantCulture) + "-";
+    }
+
+    static string VersionName(int slot, string revision)
+    {
+        if (revision is not { Length: 64 } || !revision.All(char.IsAsciiHexDigitLower))
+            throw new InvalidDataException("Invalid kit version reference.");
+        return VersionPrefix(slot) + revision + VersionExtension;
+    }
+
+    static VersionEntry ParseVersion(int slot, byte[] bytes)
+    {
+        if (bytes.Length is < 1 or > MaxBytes) throw new InvalidDataException("Invalid kit version size.");
+        try
+        {
+            using var json = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 5, AllowDuplicateProperties = false });
+            var value = json.RootElement;
+            if (value.ValueKind != JsonValueKind.Object || value.GetPropertyCount() != 5 ||
+                !value.TryGetProperty("format", out var format) || !format.ValueEquals("TD27-KitVersion/1") ||
+                !value.TryGetProperty("time", out var time) || !time.TryGetInt64(out long ms) || ms is < 0 or > 8640000000000000 ||
+                !value.TryGetProperty("name", out var label) || label.GetString() is not { Length: <= 72 } name || name.Any(char.IsControl) ||
+                !value.TryGetProperty("reason", out var why) || why.GetString() is not string reason ||
+                reason is not ("manual" or "edit" or "copy" or "compare" or "reset" or "load" or "project" or "restore") ||
+                (reason == "manual" ? string.IsNullOrWhiteSpace(name) : name.Length != 0) ||
+                !value.TryGetProperty("kit", out var kit) || PreviewStore.Validate(Utf8.GetBytes(kit.GetRawText()), moduleOnly: false) != slot)
+                throw new InvalidDataException("Invalid kit version.");
+
+            // Same 12 single-byte characters as textAt(kit.c) in the editor.
+            string address = ((4 << 21) + slot * 32768).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var common = kit.GetProperty("blocks").GetProperty(address);
+            var title = new string(common.EnumerateArray().Take(12).Select(ch => (char)ch.GetByte())
+                .Select(ch => char.IsControl(ch) ? ' ' : ch).ToArray()).Trim();
+            return new(Revision(bytes), ms, name, reason, title);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            throw new InvalidDataException("Invalid kit version JSON.", ex);
+        }
+    }
+
+    static VersionEntry OpenVersion(int slot, string path, out byte[] bytes)
+    {
+        bytes = ReadLocal(path, out _);
+        var entry = ParseVersion(slot, bytes);
+        if (Path.GetFileName(path) != VersionName(slot, entry.revision))
+            throw new InvalidDataException("The saved kit version has changed.");
+        return entry;
+    }
+
+    public VersionEntry[] Versions(int slot, out int skipped)
+    {
+        string prefix = VersionPrefix(slot);
+        skipped = 0;
+        var dir = StorageFolder(VersionFolder, create: false);
+        if (dir == null) return [];
+        var result = new List<VersionEntry>();
+        foreach (string path in Directory.EnumerateFiles(dir, prefix + "*" + VersionExtension))
+        {
+            try { result.Add(OpenVersion(slot, path, out _)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+            {
+                skipped++;
+            }
+        }
+        return result.OrderByDescending(row => row.time).ThenBy(row => row.revision, StringComparer.Ordinal).ToArray();
+    }
+
+    public string ReadVersion(int slot, string revision)
+    {
+        string file = VersionName(slot, revision);
+        var dir = StorageFolder(VersionFolder, create: false) ?? throw new FileNotFoundException("Missing kit version.");
+        OpenVersion(slot, Path.Combine(dir, file), out var bytes);
+        return Utf8.GetString(bytes);
+    }
+
+    public VersionEntry SaveVersion(int slot, string json)
+    {
+        if (string.IsNullOrEmpty(json) || json.Length > MaxBytes) throw new InvalidDataException("Invalid kit version size.");
+        var bytes = Utf8.GetBytes(json);
+        var entry = ParseVersion(slot, bytes);
+        string file = VersionName(slot, entry.revision);
+        string dir = StorageFolder(VersionFolder, create: true)!;
+        string path = Path.Combine(dir, file);
+        // A retry or another PC publishing the same bytes is a no-op.
+        // Never replace a different or unavailable file with the same name.
+        if (!File.Exists(path))
+        {
+            string temp = Path.Combine(dir, ".td27-" + Guid.NewGuid().ToString("N") + ".part");
+            var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            try
+            {
+                using (stream)
+                {
+                    stream.Write(bytes);
+                    stream.Flush(true);
+                }
+                try { File.Move(temp, path, overwrite: false); return entry; }
+                catch (IOException) when (File.Exists(path)) { }
+            }
+            finally { File.Delete(temp); }
+        }
+        if (!ReadLocal(path, out _).AsSpan().SequenceEqual(bytes))
+            throw new InvalidDataException("The saved kit version has changed.");
+        return entry;
     }
 
     public Entry[] List(out int skipped) => Scan(["kit", "layout", "slot", "setlist"], out skipped);

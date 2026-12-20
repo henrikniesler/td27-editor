@@ -1,5 +1,5 @@
 'use strict'
-// Explicit snapshots only. Editing a local slot never writes a shared file.
+// Kit and layout files are explicit snapshots. History mirroring is opt-in.
 // The host owns folder selection and file operations, never the MIDI connection.
 const studioFiles = (() => {
   let serial = 0
@@ -32,7 +32,11 @@ const studioFiles = (() => {
   }
   const index = () => rpc('index').then(showLibrary)
   const pick = (useDefault = false) => rpc('pick', { useDefault })
-  const change = (token, copy = false) => rpc('change', { token, copy }).then(showLibrary)
+  const change = (token, copy = false) =>
+    rpc('change', { token, copy }).then((view) => {
+      window.kitHistory?.folderChanged?.(view.folder)
+      return showLibrary(view)
+    })
   const read = ({ kind, name, revision }) => rpc('read', { kind, name, revision })
   const cleanName = (s) =>
     String(s)
@@ -295,6 +299,10 @@ const studioFiles = (() => {
     return true
   }
   return {
+    historyFolder: () => rpc('historyFolder'),
+    historyList: (folder, slot) => rpc('historyList', { folder, slot }),
+    historySave: (folder, slot, json) => rpc('historySave', { folder, slot, json }),
+    historyRead: (folder, slot, revision) => rpc('historyRead', { folder, slot, revision }),
     soundcheck: (names) => rpc('soundcheck', { names }),
     setLists: () => rpc('setlists'),
     saveSetList: (name, revision, data) => write('setlist', name, revision, data),

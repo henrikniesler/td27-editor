@@ -101,8 +101,84 @@ internal static class StudioStoreTests
             Console.WriteLine("PASS | portable kits and layouts, Unicode, isolation, migration, timestamps and competing revisions");
             SharedPresets(temp, layout, snapshot);
             SetLists(temp);
+            Versions(temp, snapshot);
         }
         finally { temp.Delete(recursive: true); }
+    }
+
+    static void Versions(DirectoryInfo temp, string snapshot)
+    {
+        var pc = new StudioStore(temp.CreateSubdirectory("VersionsPC").FullName, false);
+        var laptop = new StudioStore(temp.CreateSubdirectory("VersionsLaptop").FullName, false);
+        var offline = new StudioStore(Path.Combine(temp.FullName, "MissingVersions"), false);
+        const string label = "Live / Bühne 🥁";
+        const string meta = """{"format":"TD27-KitVersion/1","time":1786000000001,"name":"Live / Bühne 🥁","reason":"manual","kit":""";
+        string manual = meta + snapshot.Replace("[1,0,0,0,", "[76,105,118,101,") + "}";
+        string auto = manual.Replace("manual", "edit").Replace(label, "").Replace("1786000000001", "1786000000002");
+        string other = manual.Replace("module", "file");
+        string expected = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(manual)));
+        string dir = Path.Combine(pc.Folder, "KitVersions");
+        Check(pc.Versions(0, out int skipped).Length == 0 && skipped == 0);
+        Fails<FileNotFoundException>(() => pc.ReadVersion(0, expected));
+        Fails<DirectoryNotFoundException>(() => offline.SaveVersion(0, manual));
+        Fails<DirectoryNotFoundException>(() => offline.Versions(0, out _));
+        Check(!Directory.Exists(offline.Folder));
+        foreach (var invalid in new[] { -1, 100 })
+            Fails<ArgumentOutOfRangeException>(() => pc.Versions(invalid, out _));
+        foreach (var revision in new[] { "", "../escape", expected.ToUpperInvariant(), new string('g', 64) })
+            Fails<InvalidDataException>(() => pc.ReadVersion(0, revision));
+        foreach (string bad in new[] { "{}", "[", snapshot, manual.Replace("KitVersion/1", "KitVersion/2"),
+            manual.Replace(label, ""), manual.Replace(label, new string('x', 73)), manual.Replace(label, @"\u0000"),
+            manual.Replace("manual", "other"), manual.Replace("manual", "copy"),
+            manual.Replace("1786000000001", "-1"), manual.Replace("1786000000001", "1.5"),
+            manual.Replace("1786000000001", "9000000000000000"),
+            manual.Replace("\"time\":", "\"time\":1,\"time\":"),
+            manual.Replace("\"name\":", "\"path\":\"private\",\"name\":"),
+            manual.Replace("\"slot\":0", "\"slot\":0,\"slot\":0"),
+            manual.Replace("[76,105,118,101,", "[128,105,118,101,"),
+            manual.Replace("8388608", "8388609"), manual.Replace("module", "other") })
+            Fails<InvalidDataException>(() => pc.SaveVersion(0, bad));
+        Fails<InvalidDataException>(() => pc.SaveVersion(1, manual));
+        Check(!Directory.Exists(dir));
+
+        var first = pc.SaveVersion(0, manual);
+        string path = Path.Combine(dir, "001-" + expected + ".td27version");
+        Check(first == new StudioStore.VersionEntry(expected, 1786000000001, label, "manual", "Live"));
+        Check(File.ReadAllText(path) == manual);
+        var date = new DateTime(2024, 6, 8, 12, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, date);
+        Check(pc.SaveVersion(0, manual) == first && File.GetLastWriteTimeUtc(path) == date);
+        Check(pc.List(out skipped).Length == 0 && skipped == 0 && laptop.CopyMissingFrom(pc) == 0);
+        Check(!Directory.Exists(Path.Combine(laptop.Folder, "KitVersions")));
+
+        // Simulate file sync. Equal display names and timestamps may refer to independent edits.
+        var second = laptop.SaveVersion(0, other);
+        var remote = Directory.CreateDirectory(Path.Combine(laptop.Folder, "KitVersions")).FullName;
+        File.Copy(path, Path.Combine(remote, Path.GetFileName(path)));
+        Check(laptop.ReadVersion(0, expected) == manual && first.revision != second.revision);
+        Check(laptop.ReadVersion(0, second.revision) == other);
+        Parallel.For(0, 4, _ => new StudioStore(laptop.Folder, false).SaveVersion(0, auto));
+        var rows = laptop.Versions(0, out skipped);
+        Check(rows.Length == 3 && skipped == 0 && rows[0].reason == "edit" && rows[0].name == "");
+        Check(laptop.Versions(99, out skipped).Length == 0 && skipped == 0);
+        Check(!Directory.EnumerateFiles(remote, "*.part").Any());
+
+        // An external overwrite, conflict copy or wrong-slot file cannot be restored.
+        File.WriteAllText(path, other);
+        Fails<InvalidDataException>(() => pc.ReadVersion(0, expected));
+        Fails<InvalidDataException>(() => pc.SaveVersion(0, manual));
+        Check(File.ReadAllText(path) == other);
+        File.WriteAllText(Path.Combine(dir, "001-" + expected + "-HOME.td27version"), manual);
+        File.WriteAllText(Path.Combine(dir, "002-" + expected + ".td27version"), manual);
+        Check(pc.Versions(0, out skipped).Length == 0 && skipped == 2);
+        Check(pc.Versions(1, out skipped).Length == 0 && skipped == 1);
+        Fails<InvalidDataException>(() => pc.ReadVersion(1, expected));
+        File.Delete(path);
+        Fails<FileNotFoundException>(() => pc.ReadVersion(0, expected));
+        Check(pc.SaveVersion(0, manual) == first);
+        Check(pc.Versions(0, out skipped).Single() == first && skipped == 1);
+        Console.WriteLine("PASS | two-PC version history, Unicode, immutable retries, simultaneous writes, damaged files and folder isolation");
     }
 
     static void SetLists(DirectoryInfo temp)

@@ -31,7 +31,7 @@ const editorTools = (() => {
       'versions',
       'undo',
       t('Kit versions', 'Kit-Versionen'),
-      t('Save and restore local versions', 'Lokale Stände sichern und laden'),
+      t('Local versions and folder sync', 'Lokale Stände und Ordnerabgleich'),
     ],
     [
       'songs',

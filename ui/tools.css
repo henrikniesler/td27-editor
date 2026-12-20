@@ -78,6 +78,81 @@
 .versionRow button {
   flex: none;
 }
+.versionSync {
+  margin-bottom: 16px;
+  padding: 14px;
+  background: #141a20;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.versionForm[hidden],
+.versionSync [hidden] {
+  display: none;
+}
+.versionSync .row {
+  flex-wrap: wrap;
+}
+.versionSync .row strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.versionSync .row strong svg {
+  color: var(--hot);
+}
+.versionSync small,
+.versionOrigin,
+.versionNotice {
+  color: #b5c3d1;
+  font-size: 12px;
+}
+#versionPath,
+#versionTarget {
+  margin: 8px 0 5px;
+  color: #d5dde5;
+  font-size: 13px;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+#versionChoice {
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+}
+#versionChoice .row {
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+#versionChoice label {
+  color: #b5c3d1;
+}
+#versionChoice input {
+  accent-color: var(--accent);
+}
+.versionSync .synced,
+.versionOrigin.synced {
+  color: #72dfb0;
+}
+.versionNotice {
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.versionWarning {
+  color: #ffb58c;
+}
+.versionOrigin {
+  min-width: 72px;
+  text-align: right;
+}
+.versionSpacer {
+  width: 32px;
+}
+.versionsList {
+  margin-bottom: 14px;
+}
+.versionRow > div > strong {
+  user-select: text;
+}
 .checkOpts {
   flex-wrap: wrap;
   gap: 14px;

@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.30.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.31.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -17,6 +17,17 @@ Open **Tools** next to **Library**. On a small screen, use the orange two-row ic
 - **Kit versions** saves named snapshots and up to 30 automatic ones per slot in this PC's editor profile. Nearby edits are grouped. Use **Restore** to save the current state and load an earlier version offline. Download a version as a `.td27kit` for another PC. Back up set lists, WAVs and plug-in presets separately.
 - **Groove recorder** takes MIDI from the connected module or the host's selected input. Start recording, play the first hit and stop on the next downbeat. Minimize to play screen pads or edit while looping. Adjust length and speed. Save and reopen `.td27groove` files or export `.mid`. A take holds up to 10 minutes or 100,000 events. Offline playback uses detected zones on the selected kit and skips ambiguous hits. A running VSTi receives the original MIDI notes, velocities, pressure and CC 4, 16 and 17. Loop playback sends no notes to the module.
 - **Trigger analysis** shows velocity by pad, including split zones. Play one pad at a time. Repeats within 25 ms and much weaker hits on a second pad within 12 ms are clues. Intentional flams and simultaneous hits can look similar.
+
+### Share kit history between home and rehearsal
+
+1. Open **Tools → Kit versions** on your home PC. If your Studio folder is already in OneDrive, choose **Sync history**. Otherwise use **Choose folder…**, select your synced Studio folder and confirm **Use folder and sync**. This changes the folder for kits, layouts, set lists and VSTi presets as well. You can copy missing Studio files. A folder change elsewhere pauses history sync.
+2. The first sync includes existing named and automatic snapshots for **all** kit numbers on this PC. New checkpoints are saved locally and then published in the background. Every version gets a separate file in `KitVersions`. Versions with the same name can coexist. Only the kit settings and version details travel with the file.
+3. Wait for OneDrive and repeat setup on the laptop, choosing the same synced folder. For offline use, select **Always keep on this device** for `KitVersions` in Explorer. Open the same kit number and **Kit versions**. **Refresh** picks up new files and retries pending uploads. “Local + folder” confirms the local folder copy. Check OneDrive for transfer status.
+4. **Restore** backs up the current kit and restores the selected version offline. With a module connected you can browse and export a `.td27kit` file. Disconnect to restore. A sync never changes the active kit or writes to the module.
+
+The shared folder keeps its copies when local history rolls over or you remove a local version. The 30-snapshot limit applies to automatic local versions. Pending uploads survive that limit and retry on restart. The folder archive can grow over time.
+
+![Kit versions from this PC and the shared folder](docs/versions.png)
 
 ### Prepare a set
 
@@ -266,7 +277,16 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.30.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.31.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+
+**Versionshistorie zwischen Zuhause und Proberaum abgleichen**
+
+1. Am Heim-PC **Werkzeuge → Kit-Versionen** öffnen. Liegt der Studio-Ordner schon in OneDrive, **Verlauf abgleichen** wählen. Sonst über **Ordner wählen…** den OneDrive-Ordner auswählen und **Ordner nutzen und abgleichen** bestätigen. Der Ordner gilt auch für Kits, Aufbauten, Setlisten und VSTi-Presets. Fehlende Studio-Dateien kannst du mitkopieren. Bei einem Ordnerwechsel an anderer Stelle pausiert der Verlaufsabgleich.
+2. Beim ersten Mal übernimmt der Editor die noch vorhandenen benannten und automatischen Stände **aller Kitnummern** von diesem PC. Neue Sicherungen landen zuerst lokal und dann automatisch als einzelne Dateien im Unterordner `KitVersions`. Gleichnamige Stände bleiben getrennt. WAVs und VSTi-Presets separat sichern.
+3. OneDrive fertig synchronisieren lassen. Am Laptop denselben synchronisierten Ordner auswählen und den Abgleich ebenfalls einschalten. Für den Proberaum im Explorer bei `KitVersions` **Immer auf diesem Gerät behalten** wählen. Dieselbe Kitnummer und **Kit-Versionen** öffnen. **Aktualisieren** liest neue Dateien ein und holt ausstehende Sicherungen nach. „Lokal + Ordner“ bestätigt die Kopie auf diesem Rechner. Den Übertragungsstatus zeigt OneDrive.
+4. **Wiederherstellen** sichert das aktuelle Kit und lädt den gewählten Stand offline. Bei angeschlossenem Modul kannst du die Versionen ansehen und als `.td27kit` exportieren. Zum Wiederherstellen die Verbindung trennen. Der Abgleich wechselt kein Kit und schreibt nichts ins Modul.
+
+Wenn du eine lokale Kopie löschst oder die Grenze von 30 automatischen Ständen erreichst, bleiben die Ordnerkopien erhalten. Noch ausstehende Sicherungen bleiben bis zum Abgleich lokal erhalten und werden beim Neustart erneut versucht. Das Archiv im Ordner kann daher wachsen.
 
 **Werkzeuge** findest du neben der Bibliothek. Auf kleinen Bildschirmen ist es das orange Symbol mit den zwei übereinanderliegenden Balken.
 
@@ -406,6 +426,7 @@ node tests/groove.cjs
 node tests/kit-tools.cjs
 node tests/songs.cjs
 node tests/stage.cjs
+node tests/version-sync.cjs
 node tests/transfer.cjs
 node tests/studio-files.cjs
 node tests/kit-instruments.cjs

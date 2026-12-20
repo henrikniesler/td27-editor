@@ -84,13 +84,37 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, 
     public async void Command(JsonElement data, bool capturing)
     {
         long request = 0;
-        bool de = false, started = false;
+        bool de = false, started = false, writingVersion = false;
         try
         {
             request = data.GetProperty("request").GetInt64();
             de = data.TryGetProperty("lang", out var lang) && lang.ValueEquals("de");
             string Text(string key) => data.GetProperty(key).GetString() ?? "";
             string op = Text("op");
+            if (op == "historyFolder")
+            {
+                var location = new { folder = library.Folder, isDefault = library.IsDefault };
+                if (!owner.IsDisposed) reply(new { type = "studioReply", request, result = location });
+                return;
+            }
+            if (op is "historyList" or "historySave" or "historyRead")
+            {
+                // This is an equality check against the native picker, never a path
+                // to open. A queued upload cannot follow a later folder change.
+                var store = library.Store;
+                if (Text("folder") != store.Folder) throw new InvalidOperationException();
+                int slot = data.GetProperty("slot").GetInt32();
+                writingVersion = op == "historySave";
+                object history = await Task.Run<object>(() =>
+                {
+                    if (op == "historySave") return store.SaveVersion(slot, Text("json"));
+                    if (op == "historyRead") return store.ReadVersion(slot, Text("revision"));
+                    var entries = store.Versions(slot, out int skipped);
+                    return new { entries, skipped };
+                });
+                if (!owner.IsDisposed) reply(new { type = "studioReply", request, result = history });
+                return;
+            }
             // Obsolete kit changes can cancel staging, even during a read or
             // the first-use prompt. Never interrupt a manual layout recall.
             if (op == "cancelSlot")
@@ -196,6 +220,7 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, 
         catch (Exception e)
         {
             var code = e switch { StudioConflictException => "conflict", PresetUnavailableException => "preset",
+                InvalidDataException when writingVersion => "invalid",
                 ArgumentException => "name", _ => "file" };
             if (!owner.IsDisposed) reply(new { type = "studioReply", request, error = Explain(e, de), code });
         }

@@ -398,7 +398,7 @@ window.songs = (() => {
         <h3>${t('Use this folder for kits, layouts, set lists and VSTi presets?', 'Diesen Ordner für Kits, Aufbauten, Setlisten und VSTi-Presets verwenden?')}</h3>
         <div class="studioPath"><span id="songTarget" tabindex="0"></span></div>
         <label><input id="songCopy" type="checkbox">
-          ${t('Copy missing files from the current folder. Existing files are kept.', 'Fehlende Dateien aus dem aktuellen Ordner kopieren. Vorhandene Dateien bleiben erhalten.')}</label>
+          ${t('Copy missing Studio files. Reactivate history sync separately in Kit versions.', 'Fehlende Studio-Dateien kopieren. Verlaufsabgleich unter Kit-Versionen neu aktivieren.')}</label>
         <div class="row">${action('use', t('Use folder', 'Ordner verwenden'), 'primary')}${action('cancel', t('Cancel', 'Abbrechen'))}</div>
       </section>
       <div class="studioContent">
