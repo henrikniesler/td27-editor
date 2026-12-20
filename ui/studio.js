@@ -264,11 +264,20 @@ const studioFiles = (() => {
       return false
     check()
     if (S.live || link.opened || draftOpen()) return false
+    if (complete(db, S.kit) && window.kitHistory) {
+      if (!(await window.kitHistory.checkpoint(S.kit, 'load'))) return false
+      check()
+      if (S.live || link.opened || draftOpen()) return false
+    }
     closePresets()
     compare = null
+    const previousSource = S.source
     S.source = data.source === 'demo' ? 'demo' : 'file'
     S.tab = 'kit'
-    commit(Object.entries(map).map(([a, b]) => [+a, 0, b]))
+    if (commit(Object.entries(map).map(([a, b]) => [+a, 0, b])) === false) {
+      S.source = previousSource
+      return false
+    }
     return true
   }
   async function transfer(entry) {
@@ -286,6 +295,10 @@ const studioFiles = (() => {
     return true
   }
   return {
+    soundcheck: (names) => rpc('soundcheck', { names }),
+    setLists: () => rpc('setlists'),
+    saveSetList: (name, revision, data) => write('setlist', name, revision, data),
+    readSetList: ({ name, revision }) => read({ kind: 'setlist', name, revision }),
     slots: (name) => rpc('slots', name ? { name } : {}),
     saveSlot: (name, revision) => rpc('saveSlot', { name, revision }),
     removeSlot: ({ name, revision }) => rpc('removeSlot', { name, revision }),

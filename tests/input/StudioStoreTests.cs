@@ -100,8 +100,46 @@ internal static class StudioStoreTests
             Check(!File.Exists(kitPath));
             Console.WriteLine("PASS | portable kits and layouts, Unicode, isolation, migration, timestamps and competing revisions");
             SharedPresets(temp, layout, snapshot);
+            SetLists(temp);
         }
         finally { temp.Delete(recursive: true); }
+    }
+
+    static void SetLists(DirectoryInfo temp)
+    {
+        var source = new StudioStore(temp.CreateSubdirectory("SetsPC").FullName, false);
+        var target = new StudioStore(temp.CreateSubdirectory("SetsLaptop").FullName, false);
+        const string row = """{"kit":0,"title":"Zoë 🎵","bpm":0,"notes":"Klick\nZwei Takte"}""";
+        static string Show(string rows) => """{"format":"TD27-SetList/1","name":"Live","steps":[""" + rows + "]}";
+        string full = Show(string.Join(",", Enumerable.Repeat(row, 32)));
+        string last = Show(row.Replace(":0,", ":99,").Replace("bpm\":99", "bpm\":300"));
+        string valid = Show(row);
+        foreach (var bad in new[] { Show(""), Show(string.Join(",", Enumerable.Repeat(row, 33))),
+            valid.Replace("List/1", "List/2"), valid.Replace("Live", ""), valid.Replace("Live", "Über"),
+            valid.Replace("Live", "1234567890123"), valid.Replace("Live", " Live"),
+            valid.Replace("Zoë", new string('x', 97)), valid.Replace("Zwei", new string('x', 769)),
+            valid.Replace("Zoë", @"\n"), valid.Replace("Klick", @"\u0000"),
+            valid.Replace("\"kit\":0", "\"kit\":100"), valid.Replace("\"kit\":0", "\"kit\":-1"),
+            valid.Replace("\"bpm\":0", "\"bpm\":19"), valid.Replace("\"bpm\":0", "\"bpm\":301"),
+            valid.Replace("\"bpm\":0", "\"bpm\":60.5"), valid.Replace("\"bpm\":0", "\"bpm\":\"92\""),
+            valid.Replace("\"kit\"", "\"kit\":0,\"kit\""), valid.Replace("\"title\"", "\"instrument\""),
+            valid.Replace("\"name\"", "\"path\":\"private\",\"name\"") })
+            Fails<InvalidDataException>(() => source.Save("setlist", "Show", "", bad));
+
+        var first = source.Save("setlist", "Bühne", "", full);
+        Check(first.instrument == null && source.SetLists(out int skipped).Single() == first && skipped == 0);
+        string dir = Path.Combine(source.Folder, "SetLists");
+        Check(File.ReadAllText(Path.Combine(dir, "Bühne.td27set")) == full);
+        File.WriteAllText(Path.Combine(dir, "broken.td27set"), Show(""));
+        Check(source.List(out skipped).Single() == first && skipped == 1);
+        Check(target.CopyMissingFrom(source) == 1 && target.SetLists(out skipped).Single() == first && skipped == 0);
+        Fails<StudioConflictException>(() => source.Save("setlist", "BÜHNE", "", last));
+        var updated = source.Save("setlist", first.name, first.revision, last);
+        Fails<StudioConflictException>(() => source.Save("setlist", first.name, first.revision, valid));
+        Fails<StudioConflictException>(() => source.Read("setlist", first.name, first.revision));
+        Check(source.Read("setlist", first.name, updated.revision) == last);
+        Check(target.CopyMissingFrom(source) == 0 && target.Read("setlist", first.name, first.revision) == full);
+        Console.WriteLine("PASS | set lists, repeated kits, Unicode cues, validation, migration and revision conflicts");
     }
 
     static void SharedPresets(DirectoryInfo temp, string plain, string snapshot)

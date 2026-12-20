@@ -515,6 +515,14 @@ function instrumentEvent(m) {
     toast(t('Could not remove the old VSTi file.', 'Alte VSTi-Datei konnte nicht gelöscht werden.'))
     return
   }
+  if (m.type === 'vstMidi') {
+    if (vi.state !== 'ready') return
+    const b = m.bytes
+    if (window.stage?.midi(b)) return
+    window.groove?.midi(b)
+    if ((b[0] & 240) !== 144 || !b[2]) return
+    m = { type: 'vstIn', note: b[1], velocity: b[2], channel: b[0] & 15 }
+  }
   if (m.type === 'vstIn') {
     if (vi.state !== 'ready') return
     const z = matchHit(db, K(), m.note, m.channel)
@@ -523,7 +531,7 @@ function instrumentEvent(m) {
         S.auto &&
         S.tab === 'kit' &&
         S.z !== z &&
-        !dlg.open &&
+        !document.querySelector('dialog[open]') &&
         !$('#layoutLibrary').open &&
         !document.activeElement?.matches('input,select')
       ) {

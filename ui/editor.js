@@ -112,10 +112,11 @@ function prep() {
 }
 function autosave() {
   if (S.live) return
-  if (!savePref('offline', db))
-    toast(t('Storage full. Export a project file.', 'Speicher voll. Projekt als Datei sichern.'))
+  const saved = savePref('offline', db)
+  if (!saved) toast(t('Storage full. Export a project file.', 'Speicher voll. Projekt als Datei sichern.'))
   savePref('slot', S.kit)
   savePref('source', S.source)
+  return saved
 }
 const resetHistory = () => {
   undo = []
@@ -221,8 +222,11 @@ async function importFile(file) {
     let map = relocate(data, slot, S.kit)
     if (!confirm(warn + t('Replace this local kit? ', 'Dieses lokale Kit ersetzen? ') + fileName(S.kit)))
       return
+    const target = S.kit
+    if (!(await kitHistory.checkpoint(target, 'load')) || S.live || S.kit !== target || link.busy) return
     compare = null
-    commit(Object.entries(map).map(([a, b]) => [Number(a), 0, b]))
+    if (!commit(Object.entries(map).map(([a, b]) => [Number(a), 0, b]))) return
+    S.source = source
   } else {
     if (
       !confirm(
@@ -234,13 +238,14 @@ async function importFile(file) {
       )
     )
       return
+    if (!(await kitHistory.beforeProject()) || S.live || link.busy) return
+    if (!savePref('offline', data)) return toast(t('Storage full', 'Speicher voll'))
     offline = db = data
     S.source = source
     resetHistory()
     changeContext(slot, 'kit')
   }
-  autosave()
-  toast(t('Imported offline', 'Offline importiert'))
+  if (autosave()) toast(t('Imported offline', 'Offline importiert'))
 }
 function protectedEdit() {
   if (link.busy) return true
@@ -250,8 +255,9 @@ function protectedEdit() {
   }
   return false
 }
-function applyChanges(changes, track = true) {
-  if (protectedEdit()) return false
+function applyChanges(changes, track = true, songEdit, back = false) {
+  // Song-only edits have no module address, even for a live, read-only list.
+  if ((changes.length || !songEdit) && protectedEdit()) return false
   for (let [a, o, data] of changes)
     if (
       !db[a] ||
@@ -262,32 +268,56 @@ function applyChanges(changes, track = true) {
       a === 0
     )
       throw Error('Invalid edit')
-  let history = []
-  for (const [a, o, data] of changes) {
-    let b = db[a],
-      old = b.slice(o, o + data.length)
-    if (eq(old, data)) continue
-    if (S.live) link.write(a, o, data)
-    put(b, o, data)
-    history.push({ a, o, old, next: data.slice() })
+  let history = [],
+    captured = false
+  if (songEdit && !window.songs.apply(songEdit, back)) return false
+  try {
+    for (const [a, o, data] of changes) {
+      let b = db[a],
+        old = b.slice(o, o + data.length)
+      if (eq(old, data)) continue
+      if (S.live) link.write(a, o, data)
+      else if (!captured && K().all.includes(a)) {
+        window.kitHistory?.beforeEdit()
+        captured = true
+      }
+      put(b, o, data)
+      history.push({ a, o, old, next: data.slice() })
+    }
+    if (!S.live && changes.length && !autosave()) {
+      for (const { a, o, old } of history.reverse()) put(db[a], o, old)
+      if (songEdit) window.songs.rollback(songEdit, back)
+      return false
+    }
+  } catch (e) {
+    if (songEdit) window.songs.rollback(songEdit, back)
+    throw e
   }
-  if (history.length && track) {
-    undo.push({ history, kit: S.kit, tab: S.tab })
+  if ((history.length || songEdit) && track) {
+    undo.push({ history, kit: S.kit, tab: S.tab, songEdit })
     if (undo.length > 80) undo.shift()
     redo = []
   }
-  if (!S.live) autosave()
   return true
 }
-function commit(changes) {
-  applyChanges(changes)
+function commit(changes, songEdit) {
+  if (
+    !songEdit &&
+    changes.length === 1 &&
+    changes[0][0] === sets[S.set] &&
+    changes[0][1] === 0 &&
+    changes[0][2].length === 24
+  )
+    songEdit = window.songs?.rename(textAt(changes[0][2], 12, 2))
+  const applied = applyChanges(changes, true, songEdit)
   render()
+  return applied
 }
 function historyStep(back) {
   let src = back ? undo : redo,
     dst = back ? redo : undo,
     item = src.at(-1)
-  if (!item || protectedEdit()) return
+  if (!item || (item.history.length && protectedEdit())) return
   if (
     item.history.some((h) => !db[h.a] || !eq(db[h.a].slice(h.o, h.o + h.next.length), back ? h.next : h.old))
   )
@@ -298,6 +328,8 @@ function historyStep(back) {
     applyChanges(
       item.history.map((h) => [h.a, h.o, back ? h.old : h.next]),
       false,
+      item.songEdit,
+      back,
     )
   ) {
     src.pop()
@@ -357,6 +389,7 @@ function compareAB() {
     )
   } else {
     let b = subset(db, K().all)
+    window.kitHistory?.beforeEdit()
     Object.assign(db, compare.blocks)
     compare = { blocks: b, side: compare.side === 'A' ? 'B' : 'A' }
     undo = []
@@ -412,13 +445,25 @@ async function loadKit(i, program = false, step = -1) {
   if (!kits[i] || link.busy) return
   const player = window.setPlayer
   const position = player?.position(i, step) ?? -1
-  const setPlayback = position >= 0 && player.enabled && window.kitInstruments?.enabled
+  const setPlayback =
+    position >= 0 && (player.enabled || window.stage?.active) && window.kitInstruments?.enabled
   const switching = i !== S.kit || (setPlayback && !player.started)
   if (switching) window.kitInstruments?.cancel()
-  let tab = S.tab === 'set' && position >= 0 ? 'set' : ['samples', 'set'].includes(S.tab) ? 'kit' : S.tab
+  let tab =
+    window.stage?.active || (S.tab === 'set' && position >= 0)
+      ? 'set'
+      : ['samples', 'set'].includes(S.tab)
+        ? 'kit'
+        : S.tab
   function selected() {
     player?.select(position, i)
     changeContext(i, tab)
+  }
+  // Two songs can share a kit. Advancing just the cue should not retrigger
+  // the active module kit or start another full SysEx read during a song.
+  if (S.live && step >= 0 && position >= 0 && player.started && !switching && liveKit === i) {
+    selected()
+    return
   }
   if (!S.live) {
     selected()
@@ -467,6 +512,8 @@ async function loadKit(i, program = false, step = -1) {
     window.kitInstruments?.follow()
 }
 function closeLink() {
+  window.groove?.stop()
+  window.stage?.close()
   window.kitInstruments?.cancel()
   if (learnSession) endPadLearn()
   guard++
@@ -481,6 +528,8 @@ function closeLink() {
   changeContext(S.kit, 'kit')
 }
 async function connected() {
+  window.groove?.stop()
+  window.stage?.close()
   window.kitInstruments?.cancel()
   await busy(t('Checking TD-27', 'Prüfe TD-27'), async () => {
     try {
@@ -565,6 +614,8 @@ function followKit(i) {
   else renderStatus()
 }
 link.onVoice = (b) => {
+  if (window.stage?.midi(b)) return
+  window.groove?.midi(b)
   if ((b[0] & 240) === 192 && (b[0] & 15) === link.ch && b[1] < 100) {
     followKit(b[1])
     return
@@ -583,7 +634,7 @@ link.onVoice = (b) => {
     S.auto &&
     S.z !== z &&
     ['kit', 'mix', 'fx', 'sys'].includes(S.tab) &&
-    !$('dialog').open &&
+    !document.querySelector('dialog[open]') &&
     !$('#usbPanel')?.open &&
     !$('#layoutLibrary')?.open &&
     !document.activeElement?.matches('input,select')
@@ -644,6 +695,7 @@ function layerGain(c, velocity, l) {
   )
 }
 function audition(z = S.z, velocity = S.velocity) {
+  window.groove?.hit(z, velocity)
   const k = K(),
     p = phys(z)
   flash(p, velocity, z)
@@ -676,8 +728,11 @@ function audition(z = S.z, velocity = S.velocity) {
   if (recorded?.masks[z]) {
     if (!captureZoneAudible(db, k, z, velocity)) return
     // Both layers, pan and effects are already in the module's stereo mix.
-    return window.playKitTake({ kit: recorded, zone: z, velocity }).catch(() =>
-      toast(t('Recording unavailable. Refresh USB Audio.', 'Aufnahme fehlt. USB Audio aktualisieren.')))
+    return window
+      .playKitTake({ kit: recorded, zone: z, velocity })
+      .catch(() =>
+        toast(t('Recording unavailable. Refresh USB Audio.', 'Aufnahme fehlt. USB Audio aktualisieren.')),
+      )
   }
   let c = db[k.common[z]]
   for (let l = 0; l <= Number(c[7] === 1); l++) {

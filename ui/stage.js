@@ -1,0 +1,215 @@
+'use strict'
+window.stage = (() => {
+  const panel = $('#stage')
+  const steps = () => stepsOf(db[sets[S.set]])
+  const stored = pref('stageSwitch', null)
+  let binding =
+    Array.isArray(stored) &&
+    stored.length === 2 &&
+    Number.isInteger(stored[0]) &&
+    [144, 176].includes(stored[0] & 240) &&
+    Number.isInteger(stored[1]) &&
+    stored[1] >= 0 &&
+    stored[1] < 128
+      ? stored
+      : null
+  let learning = false,
+    down = false,
+    last = -Infinity,
+    warning = '',
+    painting,
+    moving = false
+  function info(index) {
+    const slot = steps()[index]
+    if (slot === undefined) return null
+    const song = songs.get(index),
+      common = db[kits[slot].c]
+    return {
+      title: song.title || titleOf(slot),
+      notes: song.notes,
+      kit: 'Kit ' + padNum(slot + 1) + (song.title ? ' · ' + titleOf(slot) : ''),
+      tempo: song.bpm || (common ? val(common, 46, 4) : 0) || '—',
+    }
+  }
+  function paint() {
+    if (!panel.open) return
+    const index = setPlayer.index,
+      list = steps(),
+      current = info(index),
+      next = info(index + 1)
+    const readOnly = S.live && !link.arm
+    const error = warning || kitInstruments.error
+    const hint = learning
+      ? t(
+          'Hit a dedicated note or press the footswitch once.',
+          'Separate Note anschlagen oder Fußschalter einmal drücken.',
+        )
+      : binding
+        ? 'CH ' + ((binding[0] & 15) + 1) + ' · ' + (binding[0] >= 176 ? 'CC ' : 'Note ') + binding[1]
+        : t('Space or → to advance', 'Weiter mit Leertaste oder →')
+    const state = [
+      S.live
+        ? readOnly
+          ? t('Read only · PC switch only', 'Lesemodus · Wechsel nur am PC')
+          : t('TD-27 · Program Change', 'TD-27 · Programmwechsel')
+        : 'Offline',
+      S.busy || (setPlayer.enabled || vi.tail ? setPlayer.message() : vi.state === 'ready' ? 'VSTi' : ''),
+    ]
+      .filter(Boolean)
+      .join('   /   ')
+    const view = `
+      <div class="stageTop">
+        <strong>${esc(textAt(db[sets[S.set]], 12, 2))} <b>${padNum(index + 1, 2)} / ${padNum(list.length, 2)}</b></strong>
+        <span class="space"></span>
+        <span class="stageHint">${esc(hint)}</span>
+        <button data-stage="learn" class="${learning ? 'lit' : ''}">${learning ? t('Cancel', 'Abbrechen') : t('Learn MIDI', 'MIDI lernen')}</button>
+        ${binding && !learning ? `<button data-stage="clear" title="${t('Forget switch', 'Schalter entfernen')}">${ico('trash')}</button>` : ''}
+        <button data-stage="exit">Esc ${ico('close')}</button>
+      </div>
+      <div class="stageNow">
+        <div><small>${current ? esc(current.kit) : t('Ready', 'Bereit')}</small>
+          <div class="stageSong">${esc(current?.title || (next ? t('Press Start', 'Start drücken') : t('Empty list', 'Leere Liste')))}</div>
+          <div class="stageNotes">${esc(current?.notes || '')}</div></div>
+        <div class="stageBpm">${current?.tempo ?? '—'}<small>BPM</small></div>
+      </div>
+      <div class="stageNext"><div><small>${t('Next', 'Danach')}${next ? '  /  ' + esc(next.kit) : ''}</small>
+        <strong>${next ? esc(next.title) : t('End of set list', 'Ende der Setliste')}</strong></div>
+        <b>${next ? next.tempo + ' BPM' : ''}</b></div>
+      <div class="stageStatus" role="status">${esc(state)} ${error ? `<span>${esc(error)}</span>` : ''}</div>
+      <div class="stageControls">
+        <button data-stage="prev" ${learning || index < 1 || link.busy || moving ? 'disabled' : ''}>${ico('left', 28)} ${t('Previous', 'Zurück')}</button>
+        <button data-stage="next" class="primary" ${learning || !next || link.busy || moving ? 'disabled' : ''}>${current ? t('Next', 'Weiter') : 'Start'} ${ico('right', 28)}</button>
+      </div>`
+    if (painting === view) return
+    painting = view
+    const focus = document.activeElement?.dataset.stage
+    const scroll = panel.querySelector('.stageNow')?.scrollTop || 0
+    const same = panel.dataset.stepIndex === String(index)
+    panel.innerHTML = view
+    panel.dataset.stepIndex = index
+    if (same) panel.querySelector('.stageNow').scrollTop = scroll
+    const button = [...panel.querySelectorAll('button')].find((el) => el.dataset.stage === focus)
+    if (button && !button.disabled) button.focus({ preventScroll: true })
+    else panel.focus({ preventScroll: true })
+  }
+  async function go(delta) {
+    if (!panel.open || learning || moving || link.busy) return
+    const target = setPlayer.index + delta
+    if (steps()[target] === undefined || (setPlayer.index < 0 && delta < 0)) return
+    moving = true
+    warning = ''
+    paint()
+    try {
+      await setPlayer.play(target)
+      if (setPlayer.index !== target)
+        warning = t('Selection failed. Check MIDI.', 'Wechsel fehlgeschlagen. MIDI prüfen.')
+    } catch (e) {
+      warning = e.message
+    } finally {
+      moving = false
+      paint()
+    }
+  }
+  function assign(value) {
+    binding = value
+    sendHost('vstStageKey', { binding })
+    learning = false
+    warning = savePref('stageSwitch', value)
+      ? ''
+      : t('Switch saved for this session only.', 'Schalter nur für diese Sitzung gespeichert.')
+    paint()
+  }
+  function midi(b) {
+    if (!panel.open || b.length !== 3 || !okBytes(b.slice(1))) return false
+    const type = b[0] & 240,
+      cc = type === 176
+    if (!cc && type !== 144 && type !== 128) return false
+    const pressed = cc ? b[2] >= 64 : type === 144 && b[2] > 0
+    const status = type === 128 ? b[0] + 16 : b[0]
+    const now = performance.now()
+    if (learning) {
+      // Ignore common continuous drum controllers, especially hi-hat motion.
+      if (pressed && (!cc || (b[1] < 120 && ![4, 16, 17].includes(b[1])))) {
+        down = true
+        last = now
+        assign([status, b[1]])
+      }
+      return true
+    }
+    if (!binding || status !== binding[0] || b[1] !== binding[1]) return false
+    // Pads can omit note-off. CC pedals must be released before the next press.
+    if (pressed && (!cc || !down) && now - last >= 250) {
+      last = now
+      go(1)
+    }
+    down = pressed
+    return true
+  }
+  function close() {
+    if (!panel.open) return
+    panel.close()
+    sendHost('stageFullscreen', { value: false })
+    learning = false
+  }
+  panel.oncancel = (e) => {
+    e.preventDefault()
+    close()
+  }
+  panel.onclick = (e) => {
+    switch (e.target.closest('button')?.dataset.stage) {
+      case 'learn':
+        learning = !learning
+        paint()
+        break
+      case 'clear':
+        assign(null)
+        break
+      case 'exit':
+        close()
+        break
+      case 'next':
+        go(1)
+        break
+      case 'prev':
+        go(-1)
+        break
+    }
+  }
+  panel.onkeydown = (e) => {
+    e.stopPropagation()
+    if (e.altKey || e.ctrlKey || e.metaKey) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      if (learning) {
+        learning = false
+        paint()
+      } else close()
+      return
+    }
+    const next = [' ', 'PageDown', 'ArrowRight'].includes(e.key)
+    if (next || ['PageUp', 'ArrowLeft'].includes(e.key)) {
+      e.preventDefault()
+      if (!e.repeat) go(next ? 1 : -1)
+    }
+  }
+  function open() {
+    if (window.groove?.active || window.usbStudio?.state.running)
+      return toast(t('Stop recording or playback first.', 'Zuerst Aufnahme oder Wiedergabe stoppen.'))
+    learning = down = false
+    last = -Infinity
+    painting = warning = ''
+    panel.showModal()
+    sendHost('stageFullscreen', { value: true })
+    sendHost('vstStageKey', { binding })
+    paint()
+  }
+  return {
+    open,
+    close,
+    paint,
+    midi,
+    get active() {
+      return panel.open
+    },
+  }
+})()

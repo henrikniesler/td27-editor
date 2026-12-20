@@ -20,6 +20,7 @@ internal sealed class StudioStore(string root, bool isDefault)
     {
         "kit" => ("Kits", ".td27kit"),
         "layout" => ("Layouts", ".td27layout"),
+        "setlist" => ("SetLists", ".td27set"),
         "slot" => ("KitPresets", ".td27vsti"),
         _ => throw new ArgumentException("Unknown document kind.", nameof(kind))
     };
@@ -89,6 +90,29 @@ internal sealed class StudioStore(string root, bool isDefault)
         });
     }
 
+    // Kit references are zero-based, just like the editor's set-list steps.
+    // The TD-27 name is ASCII. Song titles and stage notes may be Unicode.
+    static bool PortableSetList(JsonElement data)
+    {
+        static bool Number(JsonElement row, string key, int min, int max, bool allowZero = false) =>
+            row.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.Number &&
+            item.TryGetInt32(out int n) && ((allowZero && n == 0) || (n >= min && n <= max));
+        static bool Text(JsonElement row, string key, int limit, bool lines = false) =>
+            row.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.String &&
+            item.GetString() is { } s && s.Length <= limit &&
+            s.All(c => !char.IsControl(c) || (lines && c is '\n' or '\t'));
+
+        return data.GetPropertyCount() == 3 &&
+            data.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String &&
+            name.GetString() is { Length: > 0 and <= 12 } title && title.Trim() == title &&
+            title.All(c => c is >= ' ' and <= '~') &&
+            data.TryGetProperty("steps", out var steps) && steps.ValueKind == JsonValueKind.Array &&
+            steps.GetArrayLength() is > 0 and <= 32 && steps.EnumerateArray().All(row =>
+                row.ValueKind == JsonValueKind.Object && row.GetPropertyCount() == 4 &&
+                Number(row, "kit", 0, 99) && Number(row, "bpm", 20, 300, allowZero: true) &&
+                Text(row, "title", 96) && Text(row, "notes", 768, lines: true));
+    }
+
     static SharedInstrument? Validate(string kind, string name, byte[] bytes)
     {
         if (bytes.Length is < 1 or > MaxBytes) throw new InvalidDataException("Invalid document size.");
@@ -104,6 +128,12 @@ internal sealed class StudioStore(string root, bool isDefault)
             if (value.ValueKind != JsonValueKind.Object ||
                 !value.TryGetProperty("format", out var format) || format.ValueKind != JsonValueKind.String)
                 throw new InvalidDataException("Invalid document format.");
+            if (kind == "setlist")
+            {
+                if (!format.ValueEquals("TD27-SetList/1") || !PortableSetList(value))
+                    throw new InvalidDataException("Invalid set list or song details.");
+                return null;
+            }
             if (kind == "slot")
             {
                 if (!format.ValueEquals("TD27-KitPreset/1") || value.GetPropertyCount() != 3 ||
@@ -167,7 +197,8 @@ internal sealed class StudioStore(string root, bool isDefault)
         return new(new(kind, name, revision, new DateTimeOffset(stamp).ToUnixTimeMilliseconds(), instrument), bytes, stamp);
     }
 
-    public Entry[] List(out int skipped) => Scan(["kit", "layout", "slot"], out skipped);
+    public Entry[] List(out int skipped) => Scan(["kit", "layout", "slot", "setlist"], out skipped);
+    public Entry[] SetLists(out int skipped) => Scan(["setlist"], out skipped);
 
     // Kit changes only need the small binding files, never all kits or plug-in binaries.
     public Entry[] Slots(out int skipped) => Scan(["slot"], out skipped);
@@ -226,7 +257,7 @@ internal sealed class StudioStore(string root, bool isDefault)
 
     public string Read(string kind, string name, string revision) => Utf8.GetString(Current(kind, name, revision).Bytes);
 
-    // The renderer can only supply plain layouts or kits. Preset references
+    // The renderer can only supply plain layouts, kits or set lists. Preset references
     // come from native captures or revision-checked documents on disk.
     static byte[] Plain(string kind, string name, string revision, string json)
     {
@@ -258,7 +289,7 @@ internal sealed class StudioStore(string root, bool isDefault)
         return Path.Combine(dir, instrument.digest + ".vstpreset");
     }
 
-    PortablePreset Verified(SharedInstrument instrument) =>
+    internal PortablePreset Verified(SharedInstrument instrument) =>
         new(PresetPath(instrument, create: false), instrument.name, instrument);
 
     public Entry Save(string kind, string name, string revision, string json) =>

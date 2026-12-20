@@ -22,15 +22,15 @@ internal static class LibraryPicker
 internal sealed class StudioLibrary(string defaultPath, string? settingsPath)
     : LibraryFolder<StudioStore>(defaultPath, settingsPath, (path, local) => new(path, local))
 {
-    static object Scan(StudioStore store, bool isDefault, int copied = 0)
+    static object Scan(StudioStore store, bool isDefault, int copied = 0, bool listsOnly = false)
     {
-        var entries = store.List(out int skipped);
+        var entries = listsOnly ? store.SetLists(out int skipped) : store.List(out skipped);
         return new { folder = store.Folder, isDefault, entries, skipped, copied, folderError = "" };
     }
 
-    public object Index(bool de)
+    public object Index(bool de, bool listsOnly = false)
     {
-        try { return Scan(Store, IsDefault); }
+        try { return Scan(Store, IsDefault, listsOnly: listsOnly); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or
                                       ArgumentException or NotSupportedException)
         {
@@ -99,6 +99,15 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, 
                 if (!owner.IsDisposed) reply(new { type = "studioReply", request, result = true });
                 return;
             }
+            if (op == "soundcheck")
+            {
+                var list = data.GetProperty("names");
+                if (list.GetArrayLength() is < 1 or > 32) throw new InvalidDataException();
+                var names = list.EnumerateArray().Select(v => v.GetString() ?? "").Distinct().ToArray();
+                var reports = await instrument.CheckSlots(library.Store, names);
+                if (!owner.IsDisposed) reply(new { type = "studioReply", request, result = reports });
+                return;
+            }
             if (op == "slots")
             {
                 var store = library.Store;
@@ -140,7 +149,7 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, 
                 string? chosen = null;
                 if (!reset && !test)
                     chosen = await LibraryPicker.Choose(owner, library.Folder,
-                        de ? "Ordner für Kits und Aufbauten wählen" : "Choose the folder for kits and layouts");
+                        de ? "Ordner für Kits, Aufbauten und Setlisten wählen" : "Choose the folder for kits, layouts and set lists");
 #if DEBUG
                 if (test && !reset && Directory.Exists("test-shared")) chosen = Path.GetFullPath("test-shared");
 #endif
@@ -173,6 +182,7 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, 
                 result = await Task.Run<object>(() => op switch
                 {
                     "index" => library.Index(de),
+                    "setlists" => library.Index(de, listsOnly: true),
                     "change" => library.Change(Text("token"), data.GetProperty("copy").GetBoolean()),
                     "read" => library.Store.Read(Text("kind"), Text("name"), Text("revision")),
                     "removeSlot" => library.Store.RemoveSlot(Text("name"), Text("revision")),

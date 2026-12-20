@@ -18,6 +18,7 @@ internal sealed partial class LiveInstrument : IDisposable
     string[] inputs = [];
     MidiPort? performance;
     volatile bool manualInput, playing;
+    volatile int stageKey = -1;
     int generation;
     bool running, disposed;
     public bool IsRunning => running;
@@ -161,7 +162,24 @@ internal sealed partial class LiveInstrument : IDisposable
     // Called on the WinMM worker, independently of WebView painting or SysEx reads.
     public void FromEditor(byte[] packet)
     {
-        if (playing && !manualInput && Playable(packet)) bridge.Send(packet);
+        if (playing && !manualInput && Playable(packet) && !Reserved(packet)) bridge.Send(packet);
+    }
+    // Reserve only the learned note or pedal on its channel while on stage.
+    // Pass releases through so a note or sustain held on entry can still end.
+    bool Reserved(byte[] packet) => packet.Length == 3 && packet[2] > 0 &&
+        ((packet[0] << 8) | packet[1]) == stageKey;
+    public void ClearStageKey() => stageKey = -1;
+    void SetStageKey(JsonElement key)
+    {
+        ClearStageKey();
+        if (key.ValueKind != JsonValueKind.Array || key.GetArrayLength() != 2 ||
+            !key[0].TryGetByte(out var status) || !key[1].TryGetByte(out var data)) return;
+        if ((status & 0xF0) switch
+        {
+            0x90 => data < 128,
+            0xB0 => data < 120 && data is not (4 or 16 or 17),
+            _ => false,
+        }) stageKey = (status << 8) | data;
     }
     static bool Playable(byte[] packet) =>
         packet.Length is 2 or 3 && packet[0] is >= 0x80 and < 0xC0 or >= 0xD0 and < 0xF0;
@@ -213,13 +231,12 @@ internal sealed partial class LiveInstrument : IDisposable
             performance = new MidiPort(packet =>
             {
                 if (!manualInput || !playing || !Playable(packet)) return;
-                bridge.Send(packet);
-                if (packet[0] is >= 0x90 and <= 0x9F && packet.Length == 3 && packet[2] != 0)
-                    Post(() =>
-                    {
-                        if (token == generation && manualInput)
-                            reply(new { type = "vstIn", channel = packet[0] & 15, note = packet[1], velocity = packet[2] });
-                    });
+                if (!Reserved(packet)) bridge.Send(packet);
+                Post(() =>
+                {
+                    if (token == generation && manualInput)
+                        reply(new { type = "vstMidi", bytes = packet.Select(b => (int)b).ToArray() });
+                });
             }, error => Post(() =>
             {
                 if (token != generation || !manualInput) return;
@@ -345,6 +362,19 @@ internal sealed partial class LiveInstrument : IDisposable
             bridge.Send([(byte)(0x80 + channel), (byte)note, 0]);
     }
 
+    // Recorded files can drive the instrument, never the hardware MIDI port.
+    internal static bool GroovePacket(byte[] packet)
+    {
+        if (packet.Length is not (2 or 3) || packet.Skip(1).Any(b => b > 127)) return false;
+        return (packet[0] & 0xF0) switch
+        {
+            0x80 or 0x90 or 0xA0 => packet.Length == 3,
+            0xB0 => packet.Length == 3 && packet[1] is 4 or 16 or 17,
+            0xD0 => packet.Length == 2,
+            _ => false,
+        };
+    }
+
     public void Command(string cmd, JsonElement request, bool connected, bool usbActive = false)
     {
         try
@@ -355,6 +385,7 @@ internal sealed partial class LiveInstrument : IDisposable
             switch (cmd)
             {
                 case "vstList": if (running) ReportList(); else Discover(); break;
+                case "vstStageKey": SetStageKey(request.GetProperty("binding")); break;
                 case "vstBrowse": Post(Browse); break;
                 case "vstStart": Start(request, connected); break;
                 case "vstStartPreset":
@@ -373,6 +404,12 @@ internal sealed partial class LiveInstrument : IDisposable
                     bridge.SetVolume(volume);
                     break;
                 case "vstHit": Hit(Read("note"), Read("channel"), Read("velocity")); break;
+                case "vstGroove":
+                    var bytes = request.GetProperty("bytes");
+                    if (!playing || bytes.GetArrayLength() is not (2 or 3)) break;
+                    var packet = bytes.EnumerateArray().Select(v => v.GetByte()).ToArray();
+                    if (GroovePacket(packet)) bridge.Send(packet);
+                    break;
             }
         }
         catch (Exception ex)

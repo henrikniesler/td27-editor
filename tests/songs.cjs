@@ -1,0 +1,280 @@
+'use strict'
+// Exercise the editor's real history, storage, song forms and studio RPC with
+// two synthetic workspaces. No native picker, MIDI device or cloud is needed.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const vm = require('node:vm')
+const saved = new Map()
+const requests = []
+let version = 0
+const src = (file) => fs.readFileSync(path.join(__dirname, '../ui', file + '.js'), 'utf8')
+
+function user(prefs = {}) {
+  const panel = new EventTarget()
+  const controls = new Map()
+  const find = (id) => {
+    if (!controls.has(id))
+      controls.set(id, {
+        focus() {},
+        select() {},
+        replaceChildren(...opts) {
+          this.options = opts
+        },
+        classList: { toggle() {} },
+        validity: { valid: true },
+        value: '',
+      })
+    return controls.get(id)
+  }
+  Object.assign(panel, {
+    open: false,
+    showModal() {
+      this.open = true
+    },
+    close() {
+      this.open = false
+      this.dispatchEvent(new Event('close'))
+    },
+    querySelector: find,
+    setAttribute() {},
+    removeAttribute() {},
+  })
+  let listener,
+    folder = 'OneDrive'
+  const state = { full: '', confirm: true, prefs, panel, find }
+  const host = {
+    addEventListener(type, cb) {
+      listener = cb
+    },
+    postMessage(m) {
+      requests.push(structuredClone(m))
+      assert.equal(m.cmd, 'studioFiles')
+      const msg = { type: 'studioReply', request: m.request }
+      if (m.op === 'setlists')
+        msg.result = { folder, entries: [...saved.values()].map((item) => ({ ...item.entry })) }
+      else if (m.op === 'pick') msg.result = { folder: 'Band', token: 'one-time' }
+      else if (m.op === 'change') {
+        assert.equal(m.token, 'one-time')
+        assert.equal(m.copy, true)
+        assert(!('folder' in m))
+        folder = 'Band'
+        msg.result = { folder, entries: [], copied: 1 }
+      } else {
+        const item = saved.get(m.name)
+        assert.equal(m.kind, 'setlist')
+        if ((item?.entry.revision ?? '') !== m.revision) {
+          msg.error = 'File changed'
+          msg.code = 'conflict'
+        } else if (m.op === 'save') {
+          assert.equal(m.mode, 'none')
+          msg.result = { kind: m.kind, name: m.name, revision: String(++version), updated: Date.now() }
+          saved.set(m.name, { entry: msg.result, json: m.json })
+        } else {
+          assert.equal(m.op, 'read')
+          msg.result = item.json
+          state.onRead?.()
+        }
+      }
+      queueMicrotask(() => listener({ data: msg }))
+    },
+  }
+  const context = vm.createContext({
+    AbortController,
+    queueMicrotask,
+    console,
+    Option: class {
+      constructor(text, value) {
+        Object.assign(this, { text, value })
+      }
+    },
+    document: { querySelector: (q) => (q === '#songs' ? panel : null) },
+    chrome: { webview: host },
+    localStorage: {
+      getItem: (key) => prefs[key] ?? null,
+      setItem(key, v) {
+        if (key === state.full) throw Error('Storage full')
+        prefs[key] = v
+      },
+    },
+    confirm: () => state.confirm,
+  })
+  context.window = context
+  const run = (text) => vm.runInContext(text, context)
+  for (const file of ['names', 'params', 'engine', 'visual', 'editor', 'studio', 'songs']) run(src(file))
+  const main = src('main')
+  run(main.slice(main.indexOf('function listEdit('), main.indexOf('function monitor(')))
+  run(`window.render = window.toast = ()=>{}
+       S.tab='set'
+       db[sets[0]] ??= setData('Live',[0,0,99])
+       link.write=link.send=()=>{throw Error('Unexpected MIDI write')}`)
+  function edit(i, title, bpm = '', notes = '') {
+    context.songs.edit(i)
+    assert(panel.open)
+    find('#songTitle').value = title
+    find('#songBpm').value = String(bpm)
+    find('#songNotes').value = notes
+    panel.dispatchEvent(new Event('submit', { cancelable: true }))
+  }
+  function select(index) {
+    const files = find('#songFiles')
+    files.selectedIndex = index
+    files.onchange()
+  }
+  async function click(id) {
+    const e = new Event('click')
+    Object.defineProperty(e, 'target', { value: { closest: () => ({ dataset: { song: id } }) } })
+    panel.dispatchEvent(e)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  return Object.assign(state, {
+    run,
+    edit,
+    select,
+    click,
+    songs: context.songs,
+    get: (i) => structuredClone(context.songs.get(i)),
+  })
+}
+
+async function test() {
+  const { run, edit, get, songs, panel, find, prefs, click } = user()
+  edit(0, 'Intro', 112, 'Kick\nZwei Takte')
+  edit(1, 'Überall 🎵', 145, '<b>Solo</b>')
+  edit(2, 'Finale', 300)
+  assert(!panel.open)
+  assert.deepEqual(get(0), { title: 'Intro', bpm: 112, notes: 'Kick\nZwei Takte' })
+  run('listEdit(arr=>arr.splice(0,0,arr.splice(1,1)[0]),1,0)')
+  assert.equal(get(0).title, 'Überall 🎵')
+  run('historyStep(true)')
+  assert.equal(get(0).title, 'Intro')
+  run('historyStep(false)')
+  assert.equal(get(0).title, 'Überall 🎵')
+  run('listEdit(arr=>arr.splice(2,0,arr.splice(0,1)[0]),0,2)')
+  assert.equal(get(2).title, 'Überall 🎵')
+  run('listEdit(arr=>arr.splice(1,1),1)')
+  assert.equal(get(1).title, 'Überall 🎵')
+  run('listEdit(arr=>arr.push(99))')
+  assert.equal(get(2).title, '')
+  run('historyStep(true);historyStep(true)')
+  assert.equal(get(1).title, 'Finale')
+  run('commit([[sets[0],0,encodeName("Festival",12,2)]])')
+  assert.equal(get(0).title, 'Intro')
+  assert.deepEqual(user({ ...prefs }).get(2), get(2))
+  run('historyStep(true)')
+  assert.equal(get(1).title, 'Finale')
+  edit(1, 'Invalid', 301)
+  assert(panel.open)
+  panel.close()
+  assert.equal(get(1).title, 'Finale')
+  console.log(
+    'PASS | per-step Unicode song cues, duplicate kits, reorder, append, delete, rename, restart and history',
+  )
+
+  await songs.open()
+  find('#songFileName').value = 'Bühne'
+  await click('new')
+  assert.equal(saved.size, 1)
+  const file = saved.get('Bühne')
+  const payload = JSON.parse(file.json)
+  assert.deepEqual(Object.keys(payload).sort(), ['format', 'name', 'steps'])
+  assert.deepEqual(
+    payload.steps.map((s) => s.kit),
+    [0, 99, 0],
+  )
+  assert.equal(payload.steps[2].notes, '<b>Solo</b>')
+  file.entry.revision = 'other'
+  await click('overwrite')
+  assert.equal(find('#songStatus').textContent, 'File changed')
+  assert.equal(saved.get('Bühne').entry.revision, 'other')
+  assert.equal(find('[data-song="overwrite"]').disabled, true)
+  panel.close()
+
+  const laptop = user()
+  laptop.run('S.lang="de"')
+  await laptop.songs.open()
+  assert.match(laptop.panel.innerHTML, /Setlisten abgleichen/)
+  laptop.select(0)
+  laptop.confirm = false
+  await laptop.click('open')
+  assert.equal(laptop.get(2).title, '')
+  laptop.confirm = true
+  file.json = JSON.stringify({ ...payload, path: 'untrusted' })
+  await laptop.click('open')
+  assert.equal(laptop.get(2).title, '')
+  file.json = JSON.stringify({ ...payload, steps: [{ ...payload.steps[0], kit: 100 }] })
+  await laptop.click('open')
+  assert.equal(laptop.get(0).title, '')
+  file.json = JSON.stringify(payload)
+  laptop.full = 'studio.offline'
+  await laptop.click('open')
+  assert.equal(laptop.get(0).title, '')
+  assert(laptop.panel.open)
+  laptop.full = ''
+  await laptop.click('open')
+  assert(!laptop.panel.open)
+  assert.deepEqual(laptop.get(2), get(2))
+  laptop.run('historyStep(true)')
+  assert.equal(laptop.get(2).title, '')
+  laptop.run('historyStep(false)')
+  assert.deepEqual(laptop.get(2), get(2))
+  await laptop.songs.open()
+  laptop.select(0)
+  laptop.onRead = () => laptop.run('guard++')
+  await laptop.click('open')
+  assert(laptop.panel.open)
+  assert.match(laptop.find('#songStatus').textContent, /geändert/)
+  laptop.panel.close()
+  laptop.onRead = null
+  console.log(
+    'PASS | cross-PC save/load, stale revision, closed session, invalid documents, cancellation and storage rollback',
+  )
+
+  laptop.run(
+    'S.live=true; link.opened=true; link.arm=false; db=hw; hw[sets[0]]=setData("Other",[0,99,0]);resetHistory()',
+  )
+  assert.equal(laptop.get(2).title, '')
+  laptop.edit(0, 'Live only', 20)
+  assert.equal(laptop.get(0).title, 'Live only')
+  laptop.run('historyStep(true)')
+  assert.equal(laptop.get(0).title, '')
+  laptop.run('historyStep(false)')
+  assert.equal(laptop.get(0).title, 'Live only')
+  await laptop.songs.open()
+  laptop.select(0)
+  await laptop.click('open')
+  assert(laptop.panel.open)
+  assert.equal(laptop.get(0).title, 'Live only')
+  laptop.panel.close()
+  const restarted = user({ ...laptop.prefs })
+  restarted.edit(0, 'Offline change')
+  restarted.run('S.live=true;db=hw;hw[sets[0]]=setData("Other",[0,99,0])')
+  assert.equal(restarted.get(0).title, 'Live only')
+  laptop.run('hw[sets[0]]=offline[sets[0]].slice()')
+  assert.deepEqual(laptop.get(2), get(2))
+  laptop.edit(0, 'Intro 2')
+  await laptop.songs.open()
+  laptop.select(0)
+  await laptop.click('open')
+  assert(!laptop.panel.open)
+  assert.deepEqual(laptop.get(0), get(0))
+  assert(requests.every((m) => ['read', 'save', 'setlists'].includes(m.op)))
+  console.log(
+    'PASS | independent live and offline orders, read-only matching-list recall with no MIDI or host commands',
+  )
+  await songs.open()
+  await click('choose')
+  await click('cancel')
+  assert.equal(find('#songFolder').textContent, 'OneDrive')
+  assert(!requests.some((r) => r.op === 'change'))
+  await click('choose')
+  find('#songCopy').checked = true
+  await click('use')
+  assert.equal(find('#songFolder').textContent, 'Band')
+  assert.equal(requests.filter((r) => r.op === 'change').length, 1)
+  console.log('PASS | native folder picker token, cancellation, optional migration and refresh')
+}
+test().catch((err) => {
+  console.error(err)
+  process.exitCode = 1
+})

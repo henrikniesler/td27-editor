@@ -1,0 +1,269 @@
+.toolLaunch {
+  color: #ffad86;
+}
+#tools,
+#versions,
+#soundcheck {
+  width: min(820px, 94vw);
+  max-height: 93vh;
+}
+.toolGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 20px;
+}
+.toolGrid button {
+  text-align: left;
+  justify-content: flex-start;
+  gap: 16px;
+  padding: 20px 16px;
+  white-space: normal;
+  background: #20262e;
+}
+.toolGrid button > svg:first-child {
+  color: var(--hot);
+  flex: none;
+}
+.toolGrid button > svg:last-child {
+  color: var(--muted);
+  margin-left: auto;
+  flex: none;
+}
+.toolGrid strong {
+  font-size: 16px;
+}
+.toolGrid small,
+.versionRow small,
+.checkRow small,
+.step strong small {
+  display: block;
+  margin-top: 3px;
+  color: #b0becb;
+}
+.step strong,
+.step strong small,
+.workspace article .head h3 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.step strong small {
+  font-size: 12px;
+  max-width: 100%;
+}
+.step button,
+.workspace .head button {
+  flex: none;
+}
+.versionForm,
+.versionRow,
+.checkOpts,
+.checkOpts label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.versionForm input,
+.versionRow > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.versionRow {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.versionRow button {
+  flex: none;
+}
+.checkOpts {
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.checkOpts label {
+  cursor: pointer;
+  gap: 5px;
+}
+.checkOpts input {
+  accent-color: var(--accent);
+}
+.checkOpts button:first-of-type {
+  margin-left: auto;
+}
+.checkSummary {
+  font-weight: 600;
+  padding: 10px 0 16px;
+}
+.checkList {
+  user-select: text;
+}
+.checkRow {
+  display: grid;
+  grid-template-columns: 32px 1fr auto;
+  gap: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.checkRow > b {
+  color: var(--muted);
+  text-align: center;
+}
+.checkRow > b:last-child {
+  color: #74e6ae;
+}
+.checkWarning > b:last-child,
+.checkWarning > div div {
+  color: #ffb58c;
+}
+.checkWarning > div div {
+  margin-top: 5px;
+  font-size: 13px;
+}
+#stage {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  background: #0b0f13;
+  padding: 2.5vh 3vw 3.6vh;
+  border: none;
+  border-radius: 0;
+  margin: 0;
+  outline: none;
+}
+#stage[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+  gap: 2.3vh;
+}
+.stageTop,
+.stageNow,
+.stageNext,
+.stageControls {
+  display: flex;
+  align-items: center;
+  gap: 1vw;
+}
+.stageTop strong {
+  font-size: clamp(16px, 1.65vw, 36px);
+}
+.stageTop strong b {
+  color: var(--hot);
+  margin-left: 1vw;
+}
+.stageTop button,
+.stageHint {
+  font-size: clamp(14px, 1.2vw, 26px);
+}
+.stageHint,
+.stageStatus {
+  color: #bdcad6;
+}
+.stageNow,
+.stageNext {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3vw;
+  align-items: safe center;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-top: 1px solid #485058;
+  padding: 2.5vh 0;
+}
+#stage small {
+  display: block;
+  color: #b4c3ce;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+  font-size: clamp(16px, 1.6vw, 46px);
+}
+.stageSong {
+  font-size: clamp(44px, min(7.6vw, 12vh), 210px);
+  font-weight: 700;
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  margin: 1.8vh 0;
+}
+.stageNotes {
+  white-space: pre-wrap;
+  font-size: clamp(22px, 2.1vw, 65px);
+  color: #ffcc97;
+  margin-top: 2vh;
+}
+.stageBpm {
+  text-align: center;
+  font-size: min(11vw, 20vh);
+  font-weight: 700;
+  color: var(--hot);
+  line-height: 1;
+}
+.stageBpm small {
+  margin-top: 1.4vh;
+}
+.stageNext {
+  max-height: 21vh;
+  padding: 2vh 0 0;
+}
+.stageNext strong {
+  font-size: clamp(26px, 3vw, 86px);
+  font-weight: 550;
+  line-height: 1.2;
+  display: block;
+  margin-top: 0.5vh;
+}
+.stageNext b {
+  font-size: 2.2vw;
+  color: #d5dde5;
+}
+.stageStatus {
+  font-size: clamp(16px, 1.45vw, 36px);
+  overflow-wrap: anywhere;
+}
+.stageStatus span {
+  color: var(--hot);
+}
+.stageControls button {
+  height: 14vh;
+  font-size: clamp(23px, 2.65vw, 70px);
+  gap: 1.5vw;
+  flex: 1;
+}
+.stageControls .primary {
+  flex: 2.2;
+}
+@media (max-width: 1230px) {
+  #bar {
+    gap: 5px;
+    padding-inline: 12px;
+  }
+  #bar .toolLaunch {
+    padding-inline: 8px;
+  }
+  .workspace .step {
+    gap: 10px;
+  }
+  .stageHint {
+    max-width: 33vw;
+  }
+}
+@media (max-width: 1070px) {
+  #bar > .split,
+  #bar .toolLaunch span {
+    display: none;
+  }
+  #bar .kitname {
+    min-width: 100px;
+    max-width: 130px;
+  }
+  #bar .kitname > * {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  #bar button:not(.square) {
+    padding-inline: 7px;
+  }
+}

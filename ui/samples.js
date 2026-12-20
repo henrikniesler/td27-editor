@@ -42,6 +42,11 @@
     }
   })()
 
+  window.td27SampleSlots = async () => {
+    await ready
+    const files = new Set(db ? await query('wav', store => store.getAllKeys()) : ram.keys())
+    return new Set([...rows.values()].filter(r => files.has(r.id) && r.slot).map(r => r.slot))
+  }
   function query(table, action) {
     return new Promise((resolve, reject) => {
       const req = action(db.transaction(table).objectStore(table))

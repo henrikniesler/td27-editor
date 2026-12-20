@@ -2,11 +2,31 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.29.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.30.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
 **Hardware validation is pending.** Start offline or read-only. Before enabling writes, save a complete SD backup with user samples and use a spare kit slot. Live edits can change stored module settings immediately. The Windows preview is unsigned.
+
+## Tools for rehearsal and the stage
+
+Open **Tools** next to **Library**. On a small screen, use the orange two-row icon. The three set-list actions are also available directly under **Set Lists**.
+
+- **Copy a sound** transfers the main and sub instruments, layers, tuning, decay and transients to one zone in several offline kits. Add pad EQ, levels, sends or the input compressor as needed. A split input keeps the two mono pads separate. Its compressor still affects both. An empty destination begins with demo data. WAV references use U numbers.
+- **Compare kits** shows differences side by side. Tick the settings you want to transfer. Dependent parameters move together when the instrument or effect changes. Both tools can read the connected kit as a source. Destinations stay offline and retain their names and MIDI assignments.
+- **Kit versions** saves named snapshots and up to 30 automatic ones per slot in this PC's editor profile. Nearby edits are grouped. Use **Restore** to save the current state and load an earlier version offline. Download a version as a `.td27kit` for another PC. Back up set lists, WAVs and plug-in presets separately.
+- **Groove recorder** takes MIDI from the connected module or the host's selected input. Start recording, play the first hit and stop on the next downbeat. Minimize to play screen pads or edit while looping. Adjust length and speed. Save and reopen `.td27groove` files or export `.mid`. A take holds up to 10 minutes or 100,000 events. Offline playback uses detected zones on the selected kit and skips ambiguous hits. A running VSTi receives the original MIDI notes, velocities, pressure and CC 4, 16 and 17. Loop playback sends no notes to the module.
+- **Trigger analysis** shows velocity by pad, including split zones. Play one pad at a time. Repeats within 25 ms and much weaker hits on a second pad within 12 ms are clues. Intentional flams and simultaneous hits can look similar.
+
+### Prepare a set
+
+1. Edit each row with the pencil under **Set Lists**. Song titles, BPM and stage notes follow the row through drag, move and undo, including consecutive songs with the same kit.
+2. **Sync** saves or opens a named `SetLists/*.td27set` in the Studio Files folder. Choose your synced folder on both PCs and wait for OneDrive. Save the kit files and VSTi links separately. The file holds the list name, kit numbers and cues. Open it offline before transferring the list to the TD-27. If the name and order already match the connected list, load just the cues locally.
+3. **Soundcheck** inspects each unique kit once and reports each song. It checks primary pad assignments, local user-sample slot references and linked preset files without launching plug-ins or switching kits. **Read kits** queries the module when connected. Check the boxes to require VSTi on every song or inspect all eight preview velocities. Audition the actual TD-27 samples, plug-in libraries and audio outputs separately.
+4. Save any VSTi edits. Open **Stage** and press **Start** to select the first step and recall its linked preset when automatic recall is enabled. **Space**, **→** or **Page Down** advances. **←** or **Page Up** goes back. **Esc** cancels learning or exits full screen. BPM is a cue. Read-only mode changes the PC selection only. With live editing enabled, selecting a row sends a Program Change.
+5. Under **Learn MIDI**, strike a dedicated note or press a MIDI footswitch on the active input. The switch is local to this PC. Use a momentary CC that crosses 64 and returns below 64. CC 4, 16, 17 and 120–127 are excluded. The learned switch is reserved for Next in the editor's VSTi path during Stage. The learning hit and the module's own sound can still be audible.
+
+![Stage mode with two songs using the same kit](docs/stage.png)
 
 ## Play and edit offline
 
@@ -246,7 +266,23 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.29.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.30.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+
+**Werkzeuge** findest du neben der Bibliothek. Auf kleinen Bildschirmen ist es das orange Symbol mit den zwei übereinanderliegenden Balken.
+
+- **Sound kopieren** überträgt Haupt- und Zweitinstrument, Stimmung, Ausklang, Transienten und Layer in mehrere Offline-Kits. Pegel, Panorama, Pad-EQ, Sends und Kompressor sind optional. Bei 2× Mono bleibt die andere Zone erhalten. Der Eingangskompressor wirkt auf beide Pads. Neue Plätze beginnen mit Demodaten.
+- **Kits vergleichen** zeigt die Unterschiede nebeneinander. Wähle die Werte, die du übernehmen möchtest. Abhängige Werte wechseln gemeinsam. Beide Werkzeuge können das eingelesene TD-27 als Quelle nutzen. Die Ergebnisse bleiben lokal, Kitnamen und MIDI-Zuordnungen bleiben erhalten.
+- **Kit-Versionen** bewahrt auf diesem PC benannte Stände und bis zu 30 automatische Sicherungen pro Kit auf. Zeitlich nahe Änderungen werden gruppiert. Vor dem Wiederherstellen sichert der Editor den aktuellen Stand. Eine Version lässt sich als `.td27kit` exportieren. WAVs, Setlisten und Plug-in-Presets separat sichern.
+- **Groove-Recorder** nimmt am verbundenen Modul oder VSTi-Eingang auf. Aufnahme starten, spielen und auf der nächsten Eins stoppen. Zum Bearbeiten oder Anklicken der Pads minimieren. Länge und Tempo sind einstellbar. Als `.td27groove` speichern und wieder öffnen oder als `.mid` exportieren. Maximal zehn Minuten oder 100.000 Ereignisse. Offline nutzt der Loop die erkannten Zonen des gewählten Kits. Unklare Schläge werden ausgelassen. Ein laufendes VSTi erhält die ursprünglichen Noten, Anschlagstärken, Aftertouch und CC 4, 16 und 17. Die Wiedergabe sendet keine Noten ans Modul.
+- **Trigger-Analyse** zeigt die Anschlagstärke je Pad, auch bei geteilten Eingängen. Spiele die Pads einzeln. Wiederholungen innerhalb von 25 ms und deutlich schwächere Treffer auf einem zweiten Pad innerhalb von 12 ms sind Hinweise. Auch Flams und gleichzeitige Schläge können so aussehen.
+
+**Für die Bühne**
+
+1. Unter **Setlisten** am Stift jeder Zeile Songtitel, BPM und Notizen hinterlegen. Die Angaben bleiben beim Verschieben und Rückgängigmachen am Song, auch wenn zwei Songs dasselbe Kit verwenden.
+2. Unter **Abgleich** eine benannte `.td27set` im gemeinsamen Studio-Ordner speichern und am zweiten Rechner nach dem OneDrive-Abgleich öffnen. Die Datei enthält Listenname, Kitnummern und Songangaben. Kits und VSTi-Presets separat sichern. Zum Übertragen die Liste offline öffnen. Stimmen Name und Reihenfolge bereits mit dem TD-27 überein, kannst du im verbundenen Zustand nur die Songangaben lokal übernehmen.
+3. **Soundcheck** prüft jedes Kit einmal und meldet Probleme pro Song. Er prüft die Hauptzonen deines Aufbaus, lokale WAV-Zuordnungen und verknüpfte Preset-Dateien. Bei angeschlossenem Modul mit **Kits lesen** die aktuellen Werte abrufen. Optional VSTi für jeden Schritt verlangen oder alle acht Anschlagstärken der Offline-Vorschau prüfen. Die echten Modulsamples, Plug-in-Libraries und die Audioausgabe bitte probehören.
+4. VSTi-Änderungen sichern. Unter **Bühne** mit **Start** das erste Kit und bei aktiver Automatik sein Preset laden. Leertaste, → oder Bild ab schalten weiter, ← oder Bild auf zurück. Esc beendet das Anlernen oder das Vollbild. BPM dient als Anzeige. Im Lesemodus wechselt die Auswahl nur am PC. Bei freigegebener Live-Bearbeitung sendet der Editor einen Programmwechsel.
+5. Unter **MIDI lernen** eine freie Note oder einen Fußtaster am aktiven MIDI-Eingang anlernen. Der Editor merkt sich den Schalter auf diesem PC. Für CC-Taster gilt ab 64 gedrückt, darunter losgelassen. CC 4, 16, 17 und 120–127 sind ausgenommen. Im Bühnenmodus ist der Schalter für „Weiter“ reserviert. Der Lernschlag und der eigene Klang des Moduls können hörbar bleiben.
 
 **Hosts vergleichen.** NAudio bleibt Standard. Der optionale **Universal Host (C++)** ist separat im privaten Test verfügbar. Falls vorhanden, `VST3-Host.exe` neben die Editor-EXE legen. Unter **VSTi** die Liste aktualisieren, Host und Instrument wählen und spielen. Öffne **Host-Latenz · A/B** und warte, bis die Schlagzahl aktualisiert ist. Wähle **Entladen**, wechsle den Host und lade dasselbe Preset. Vergleiche bei gleicher Abtastrate, Blockgröße und denselben Geräten. Mittelwert und Maximum erfassen die Zeit von der MIDI-Brücke bis zum geplanten Sample im Audioblock. Die hörbare Verzögerung am Kopfhörer hängt zusätzlich von Modul, USB, Plug-in und Audiogerät ab. Mit den VSTi-Einstellungen speicherst du auch den Host im Aufbau. Aufbauten ohne Host-Angabe verwenden NAudio. Aufbauten mit dem früheren Lab Player öffnen ihr vorhandenes Preset im Universal Host.
 
@@ -366,6 +402,10 @@ Use Windows x64 with the .NET 10 SDK. Node.js is needed only for the offline tes
 ```powershell
 dotnet build TD27.csproj
 node tests/protocol.cjs
+node tests/groove.cjs
+node tests/kit-tools.cjs
+node tests/songs.cjs
+node tests/stage.cjs
 node tests/transfer.cjs
 node tests/studio-files.cjs
 node tests/kit-instruments.cjs

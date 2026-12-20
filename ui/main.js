@@ -357,14 +357,15 @@ async function syncSet(toModule) {
     toast(t('Set list verified', 'Setliste geprüft'))
   })
 }
-function listEdit(fn) {
+function listEdit(fn, from = -1, to = -1) {
   let a = sets[S.set],
     b = db[a],
     steps = stepsOf(b)
   if (!b || protectedEdit()) return
+  const before = steps.slice()
   fn(steps)
   if (steps.length > 32 || steps.some((i) => !Number.isInteger(i) || i < 0 || i > 99)) return
-  commit([[a, 24, setData('', steps).slice(24)]])
+  commit([[a, 24, setData('', steps).slice(24)]], window.songs?.track(before, steps, from, to))
 }
 function monitor() {
   modal(
@@ -383,6 +384,9 @@ async function act(a, x, e) {
   }
   if (link.busy) return
   if (learnSession) return learnAction(a, j)
+  if (a === 'tools') return editorTools.open()
+  if (a === 'tool') return editorTools.run(x)
+  if (a === 'songEdit') return songs.edit(j)
   if (a === 'usb') {
     if (dlg.open) dlg.close()
     return openUsbAudio()
@@ -562,10 +566,13 @@ async function act(a, x, e) {
       break
     case 'moveUp':
     case 'moveDown':
-      listEdit((arr) => arr.splice(j + (a === 'moveUp' ? -1 : 1), 0, arr.splice(j, 1)[0]))
+      {
+        const to = j + (a === 'moveUp' ? -1 : 1)
+        listEdit((arr) => arr.splice(to, 0, arr.splice(j, 1)[0]), j, to)
+      }
       break
     case 'removeStep':
-      listEdit((arr) => arr.splice(j, 1))
+      listEdit((arr) => arr.splice(j, 1), j)
       break
     case 'compare':
       compareAB()
@@ -581,8 +588,9 @@ async function act(a, x, e) {
       let to = Number($('#dest').value)
       if (!confirm(t('Replace local slot ', 'Lokalen Platz ersetzen ') + padNum(to + 1) + '?')) return
       let data = relocate(db, S.kit, to)
+      if (!(await kitHistory.checkpoint(to, 'copy'))) return
+      if (!savePref('offline', { ...offline, ...data })) return toast(t('Storage full', 'Speicher voll'))
       Object.assign(offline, data)
-      if (!savePref('offline', offline)) return toast(t('Storage full', 'Speicher voll'))
       if (!S.live) {
         resetHistory()
         changeContext(to, 'kit')
@@ -607,6 +615,8 @@ async function act(a, x, e) {
         !S.live &&
         confirm(t('Restore demo settings for this kit?', 'Demowerte für dieses Kit wiederherstellen?'))
       ) {
+        const target = S.kit
+        if (!(await kitHistory.checkpoint(target, 'reset')) || S.live || S.kit !== target || link.busy) return
         compare = null
         commit(Object.entries(makeKit(S.kit)).map(([a, b]) => [Number(a), 0, b]))
       }
@@ -761,12 +771,14 @@ document.addEventListener('change', (e) => {
   render()
 })
 document.addEventListener('keydown', (e) => {
-  if ($('#layoutLibrary').open || $('#usbPanel')?.open || $('#studioFiles')?.open) return
+  if (document.querySelector('dialog[open]:not(#dialog)')) return
+  if (e.key !== 'Escape' && e.target.closest('#grooveTransport')) return
   if (dlg.open) {
     if (e.key === 'Enter' && e.target.id === 'newName') dlg.querySelector('[data-do="nameDo"]').click()
     return
   }
   if (e.key === 'Escape') {
+    window.groove?.stop()
     window.stopTd27Samples?.()
     window.usbStudio?.stop()
     if (vi.state === 'ready') sendHost('vstPanic')
@@ -796,7 +808,8 @@ document.addEventListener('drop', (e) => {
   let b = e.target.closest('[data-step]')
   if (!b || dragStep < 0) return
   e.preventDefault()
-  listEdit((arr) => arr.splice(+b.dataset.step, 0, arr.splice(dragStep, 1)[0]))
+  const to = +b.dataset.step
+  listEdit((arr) => arr.splice(to, 0, arr.splice(dragStep, 1)[0]), dragStep, to)
   dragStep = -1
 })
 document.addEventListener('dragend', () => (dragStep = -1))

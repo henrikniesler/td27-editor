@@ -90,6 +90,21 @@ internal sealed partial class LiveInstrument
         new InstrumentProfiles(Path.Combine(settings, "Profiles"))
             .Remember(setup, new(laptop.Folder, first.instrument!.classId));
         using var player = new LiveInstrument(owner, Notify, settings);
+        var reports = await player.CheckSlots(laptop, ["001", "002"]);
+        player.SetStageKey(JsonSerializer.SerializeToElement(new[] { 0x99, 72 }));
+        if (!player.Reserved([0x99, 72, 127]) || player.Reserved([0x98, 72, 100]) ||
+            player.Reserved([0x99, 72, 0]) || player.Reserved([0x99, 73, 127]))
+            throw new InvalidDataException("Stage switch filtering failed.");
+        player.ClearStageKey();
+        if (player.Reserved([0x99, 72, 127])) throw new InvalidDataException("Stage switch remained active.");
+        if (reports["001"].state != "ready" || reports["002"].state != "unlinked" ||
+            player.playing || restarts != 0)
+            throw new InvalidDataException("Soundcheck started a host or reported incorrect assignments.");
+        if (!GroovePacket([0x99, 38, 101]) || !GroovePacket([0xB9, 4, 17]) || !GroovePacket([0xD9, 80]) ||
+            GroovePacket([0x99, 128, 40]) || GroovePacket([0x90, 4]) || GroovePacket([0xC9, 21]) ||
+            GroovePacket([0xF0, 0x7E, 0xF7]) || GroovePacket([0xB9, 123, 0]))
+            throw new InvalidDataException("Invalid MIDI filter for recorded grooves.");
+        Console.WriteLine("PASS | read-only preset verification and restricted VSTi MIDI playback");
         async Task<JsonElement> Render()
         {
             block = new(TaskCreationOptions.RunContinuationsAsynchronously);

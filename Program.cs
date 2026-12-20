@@ -34,6 +34,29 @@ sealed class EditorForm : Form
     readonly UsbAudio audio;
     readonly StudioBridge files;
     CoreWebView2? edge;
+    Rectangle? stageRestore;
+    FormWindowState stageState;
+    void ShowStage(bool enabled)
+    {
+        if (!enabled) instrument.ClearStageKey();
+        if (test || enabled == stageRestore.HasValue) return;
+        if (enabled)
+        {
+            var screen = Screen.FromControl(this);
+            stageState = WindowState;
+            stageRestore = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            WindowState = FormWindowState.Normal;
+            FormBorderStyle = FormBorderStyle.None;
+            Bounds = screen.Bounds;
+        }
+        else if (stageRestore is Rectangle bounds)
+        {
+            FormBorderStyle = FormBorderStyle.Sizable;
+            Bounds = bounds;
+            WindowState = stageState;
+            stageRestore = null;
+        }
+    }
     const string home = "https://td27.local/";
 #if DEBUG
     readonly bool test = Environment.GetCommandLineArgs().Contains("--test");
@@ -87,7 +110,7 @@ sealed class EditorForm : Form
         edge.NavigationStarting += (_, a) =>
         {
             if (audio.Active || files.Working || (a.Uri != home && a.Uri != home + "index.html")) a.Cancel = true;
-            else CloseSpeech();
+            else { ShowStage(false); CloseSpeech(); }
         };
         edge.AddWebResourceRequestedFilter("https://*/*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
         edge.WebResourceRequested += (_, a) =>
@@ -102,7 +125,7 @@ sealed class EditorForm : Form
         edge.DownloadStarting += (_, a) =>
         {
             var name = Path.GetFileName(a.ResultFilePath);
-            if (!new[] { ".td27", ".td27kit", ".wav", ".zip" }.Contains(Path.GetExtension(name).ToLowerInvariant())) { a.Cancel = true; return; }
+            if (!new[] { ".td27", ".td27kit", ".td27groove", ".mid", ".wav", ".zip" }.Contains(Path.GetExtension(name).ToLowerInvariant())) { a.Cancel = true; return; }
             a.Handled = true;
 #if DEBUG
             if (test) { a.ResultFilePath = Path.GetFullPath("download-" + name); return; }
@@ -143,11 +166,13 @@ sealed class EditorForm : Form
                 }
                 if (cmd != null && cmd.StartsWith("vst", StringComparison.Ordinal))
                 {
+                    if (cmd == "vstStageKey" && !stageRestore.HasValue) return;
                     if (!test || cmd == "vstList") instrument.Command(cmd, p, port != null, audio.Active);
                     return;
                 }
                 switch (cmd)
                 {
+                    case "stageFullscreen": ShowStage(p.GetProperty("value").GetBoolean()); break;
                     case "ports": Reply(new { type = "ports", inputs = MidiPort.Inputs(), outputs = MidiPort.Outputs() }); break;
                     case "close": Disconnect(); Reply(new { type = "closed" }); break;
                     case "open":

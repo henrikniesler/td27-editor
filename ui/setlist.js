@@ -13,7 +13,7 @@ window.setPlayer = (() => {
   const position = (slot, explicit) => {
     const list = steps()
     if (explicit >= 0) return list[explicit] === slot ? explicit : -1
-    if (!enabled || !valid()) return -1
+    if ((!enabled && !window.stage?.active) || !valid()) return -1
     const next = list.indexOf(slot, cursor.index + 1)
     return next < 0 ? list.indexOf(slot) : next
   }
@@ -227,6 +227,7 @@ window.setPlayer = (() => {
     )
   }
   function paint() {
+    window.stage?.paint()
     const panel = $('#setPlayer')
     if (!panel) return
     const html = view()
@@ -246,6 +247,10 @@ window.setPlayer = (() => {
     }
   }
   return {
+    get index() {
+      return valid() ? cursor.index : -1
+    },
+    message,
     sync,
     position,
     select,

@@ -10,6 +10,33 @@ internal sealed partial class LiveInstrument
     string? stagedPath, standbyPath;
     InstrumentProfiles.Trust? pendingApproval;
     sealed record PreparedSlot(int Session, string Folder, string Name, string Revision);
+
+    // Verify the exact bytes used for recall. No plug-in instantiation, ASIO
+    // enumeration, approval prompt or writes during a set-list check.
+    internal sealed record SlotReport(string state, string plugin = "");
+    internal Task<Dictionary<string, SlotReport>> CheckSlots(StudioStore store, string[] names)
+    {
+        var current = playing ? active : null;
+        var installed = plugins.ToArray();
+        SlotReport Check(string name)
+        {
+            try
+            {
+                if (store.Slot(name)?.instrument is not { } link) return new("unlinked");
+                using var preset = store.Verified(link);
+                var (setup, approved) = profiles.Resolve(link, store.Folder, current, installed, 35, 20);
+                return new(setup == null ? "unknown" : approved ? "ready" : "untrusted", link.name);
+            }
+            catch (CloudPreviewException) { return new("online"); }
+            catch (FileNotFoundException) { return new("missing"); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+                or ArgumentException or NotSupportedException or JsonException)
+            {
+                return new("invalid");
+            }
+        }
+        return Task.Run(() => names.ToDictionary(n => n, Check));
+    }
     PreparedSlot? prepared;
 
     void ClearStaging()

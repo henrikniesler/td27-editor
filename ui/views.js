@@ -122,6 +122,13 @@ function renderBar() {
     ib('redo', 'redo', t('Redo', 'Wiederholen') + ' · Ctrl+Y', '', !redo.length) +
     '<span class="split"></span>' +
     ib('copy', 'clone', t('Copy kit', 'Kit kopieren')) +
+    btn(
+      'tools',
+      ico('sys', 16) + '<span>' + t('Tools', 'Werkzeuge') + '</span>',
+      '',
+      'toolLaunch',
+      t('Tools', 'Werkzeuge'),
+    ) +
     btn('files', ico('folder') + t('Library', 'Bibliothek')) +
     btn('save', ico('save') + t('Save kit', 'Kit sichern'), '', 'primary')
 }
@@ -155,10 +162,14 @@ function renderStatus() {
     '  ' +
     S.vel +
     '</span><span class="split"></span>' +
-    btn('usb', ico('wave', 15) + (window.usbStudio?.state.online ? 'USB · MON' : 'USB Audio'), '',
-      'usbLaunch ' + (window.usbStudio?.state.online ? 'online' : '')) +
+    btn(
+      'usb',
+      ico('wave', 15) + (window.usbStudio?.state.online ? 'USB · MON' : 'USB Audio'),
+      '',
+      'usbLaunch ' + (window.usbStudio?.state.online ? 'online' : ''),
+    ) +
     btn('monitor', 'MIDI  ↓ ' + link.inCount + '   ↑ ' + link.outCount, '', 'plain') +
-    '<span class="split"></span>v0.29.0'
+    '<span class="split"></span>v0.30.0'
   let busyEl = $('#busy')
   if (link.busy && !busyEl) {
     busyEl = document.createElement('div')
@@ -611,6 +622,20 @@ function sysView() {
     '</div></article></div></section>'
   )
 }
+function songCaption(id, i) {
+  const info = window.songs?.get(i)
+  const kit = padNum(id + 1) + ' &nbsp; ' + esc(titleOf(id))
+  const bpm = info?.bpm ? ' · ' + info.bpm + ' BPM' : ''
+  if (!info?.title && !info?.notes && !bpm) return kit
+  return (
+    esc(info.title || titleOf(id)) +
+    bpm +
+    '<small>' +
+    kit +
+    (info.notes ? ' · ' + esc(info.notes) : '') +
+    '</small>'
+  )
+}
 function setView() {
   let a = sets[S.set],
     b = db[a],
@@ -647,7 +672,13 @@ function setView() {
     '</aside><article data-scroll="steps' +
     S.set +
     '">' +
-    head(esc(name) + ' · ' + steps.length + ' / 32', ib('listName', 'edit', t('Rename', 'Umbenennen'))) +
+    head(
+      esc(name) + ' · ' + steps.length + ' / 32',
+      ib('listName', 'edit', t('Rename', 'Umbenennen')) +
+        btn('tool', ico('folder') + t('Sync', 'Abgleich'), 'songs') +
+        btn('tool', ico('check') + 'Soundcheck', 'check') +
+        btn('tool', ico('play') + t('Stage', 'Bühne'), 'stage', 'primary', '', !steps.length),
+    ) +
     '<div id="setPlayer"></div>' +
     '<p class="note">' +
     t('Drag steps to reorder. Press ▶ to select a kit.', 'Schritte zum Sortieren ziehen. ▶ wählt das Kit.') +
@@ -674,10 +705,9 @@ function setView() {
           '"><span class="drag">⠿</span><small>' +
           padNum(i + 1, 2) +
           '</small><strong>' +
-          padNum(id + 1) +
-          ' &nbsp; ' +
-          esc(titleOf(id)) +
+          songCaption(id, i) +
           '</strong><div class="space"></div>' +
+          ib('songEdit', 'edit', t('Song, tempo and notes', 'Song, Tempo und Notizen'), i) +
           ib('goStep', 'play', t('Select kit', 'Kit auswählen'), i) +
           ib('moveUp', 'up', t('Move up', 'Nach oben'), i, i === 0 || liveLock()) +
           ib('moveDown', 'down', t('Move down', 'Nach unten'), i, i === steps.length - 1 || liveLock()) +

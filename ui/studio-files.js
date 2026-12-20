@@ -73,7 +73,7 @@ function openStudioFiles(kind = 'kit', source = null) {
 
   function confirmFolder() {
     return `<section class="studioChange">
-      <h3>${t('Switch folders for kits and layouts?', 'Ordner für Kits und Aufbauten wechseln?')}</h3>
+      <h3>${t('Switch folders for kits, layouts and set lists?', 'Ordner für Kits, Aufbauten und Setlisten wechseln?')}</h3>
       <p>${t(
         'Existing files stay in place. The recording folder in USB Audio is separate.',
         'Bisherige Dateien bleiben erhalten. Der Aufnahmeordner unter USB Audio bleibt unabhängig davon.',
@@ -81,7 +81,7 @@ function openStudioFiles(kind = 'kit', source = null) {
       ${
         available() && library.entries.length
           ? `<label><input id="studioCopyMissing" type="checkbox">
-        ${t('Copy missing kits, layouts and kit preset links. Keep existing files.', 'Fehlende Kits, Aufbauten und Kit-Preset-Zuordnungen kopieren. Vorhandene Dateien bleiben erhalten.')}</label>`
+        ${t('Copy missing kits, layouts, set lists and kit preset links. Keep existing files.', 'Fehlende Kits, Aufbauten, Setlisten und Kit-Preset-Zuordnungen kopieren. Vorhandene Dateien bleiben erhalten.')}</label>`
           : ''
       }
       <div class="row">

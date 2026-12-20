@@ -1,0 +1,243 @@
+#groove {
+  width: min(840px, 96vw);
+  max-height: 94vh;
+}
+#grooveTitle .ico,
+#groove .gFlag,
+#gRows b {
+  color: var(--hot);
+}
+.gBody {
+  display: grid;
+  min-width: 0;
+  gap: 15px;
+  padding: 18px 20px;
+}
+.gBody > * {
+  min-width: 0;
+}
+#gName {
+  flex: 1;
+}
+.gScreen,
+.gReadout,
+.gTable {
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.gTop {
+  padding: 12px 16px;
+  color: var(--muted);
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+}
+#gTime,
+#gMiniTime {
+  font:
+    16px Consolas,
+    monospace;
+  color: var(--text);
+}
+#gStatus {
+  color: var(--hot);
+}
+.gScore {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  margin: 12px 16px;
+}
+.gScore > div:first-child {
+  display: grid;
+  grid-template-rows: repeat(6, 1fr);
+  align-items: center;
+}
+.gPlot {
+  position: relative;
+  background:
+    linear-gradient(to right, #38414a99 1px, transparent 1px) 0 0/12.5% 100%,
+    linear-gradient(to top, #38414a99 1px, transparent 1px) 0 0/100% calc(100% / 6);
+  border-top: 1px solid #38414a99;
+  border-right: 1px solid #38414a99;
+}
+.gPlot span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 8px 14px;
+  background: var(--field);
+  color: #bfc9d3;
+  font-size: 13px;
+  text-align: center;
+  width: max-content;
+  max-width: 100%;
+}
+#gScope {
+  display: block;
+  width: 100%;
+  height: clamp(132px, 29vh, 235px);
+}
+#gPlayhead {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 1px;
+  background: var(--hot);
+}
+.gDot,
+.gStop {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  background: currentColor;
+  border-radius: 1px;
+}
+.gDot {
+  background: #ff756c;
+  border-radius: 50%;
+}
+.gControls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #c1cbd4;
+}
+.gControls label input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+#gRate {
+  width: 38px;
+  text-align: right;
+  color: var(--text);
+}
+#groove #gLength {
+  width: 87px;
+  padding: 5px 7px;
+}
+.gReadout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  padding: 13px 15px;
+  gap: 20px;
+}
+.gReadout > div:first-child {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+#gZone {
+  width: 100%;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+#gSummary {
+  font-size: 17px;
+}
+#gBins {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+}
+#gBins div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: end;
+  gap: 4px;
+}
+#gBins b {
+  font-weight: 550;
+  font-size: 12px;
+}
+#gBins i {
+  min-height: 1px;
+  display: block;
+  width: 60%;
+  background: #72d7c3;
+  border-radius: 3px 3px 0 0;
+}
+#gBins small {
+  font-size: 11px;
+}
+.gTable {
+  overflow: auto;
+  max-height: clamp(125px, 30vh, 340px);
+}
+.gTable table {
+  width: 100%;
+  border-spacing: 0;
+  font-size: 13px;
+}
+.gTable td,
+.gTable th {
+  padding: 8px 10px;
+  text-align: right;
+}
+.gTable th {
+  position: sticky;
+  top: 0;
+  background: #252d35;
+  color: #c1cbd4;
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.gTable td:first-child,
+.gTable th:first-child {
+  text-align: left;
+}
+.gTable tr + tr td {
+  border-top: 1px solid #29313a;
+}
+.gTable .chosen td {
+  background: #30251f;
+}
+.gTable td[colspan] {
+  color: var(--muted);
+  padding: 16px;
+}
+#grooveTransport:empty {
+  display: none;
+}
+#grooveTransport {
+  position: fixed;
+  bottom: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  z-index: 12;
+  padding: 4px;
+  background: #191f26;
+  border: 1px solid #535f6c;
+  border-radius: 9px;
+  box-shadow: 0 6px 20px #0009;
+}
+#grooveTransport button {
+  font-size: 13px;
+  padding: 5px 10px;
+}
+#grooveTransport strong {
+  color: var(--hot);
+}
+@media (max-height: 680px) {
+  #groove .dhead {
+    padding: 10px 16px;
+  }
+  .gBody {
+    padding: 13px 16px;
+    gap: 11px;
+  }
+  .gReadout {
+    padding: 9px 13px;
+  }
+  .gTable td,
+  .gTable th {
+    padding: 7px 9px;
+  }
+}
