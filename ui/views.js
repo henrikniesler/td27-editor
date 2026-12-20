@@ -156,7 +156,7 @@ function renderStatus() {
     btn('usb', ico('wave', 15) + (window.usbStudio?.state.online ? 'USB · MON' : 'USB Audio'), '',
       'usbLaunch ' + (window.usbStudio?.state.online ? 'online' : '')) +
     btn('monitor', 'MIDI  ↓ ' + link.inCount + '   ↑ ' + link.outCount, '', 'plain') +
-    '<span class="split"></span>v0.25.0'
+    '<span class="split"></span>v0.26.0'
   let busyEl = $('#busy')
   if (link.busy && !busyEl) {
     busyEl = document.createElement('div')
@@ -220,6 +220,18 @@ function fillKitList() {
       ({ i }) =>
         (!S.favOnly || S.favs.includes(i)) && (padNum(i + 1) + ' ' + titleOf(i)).toLowerCase().includes(q),
     )
+  const kitButton = (i) => {
+    const name = titleOf(i),
+      number = padNum(i + 1),
+      instrument = window.kitInstruments?.get(i)?.instrument
+    return btn(
+      'kit',
+      '<small>' + number + '</small><span>' + esc(name) + '</span>' + (instrument ? ico('keys', 14) : ''),
+      i,
+      instrument ? 'viLinked' : '',
+      instrument ? number + ' · ' + name + ' · VSTi · ' + instrument.name : '',
+    )
+  }
   a.innerHTML =
     list
       .map(
@@ -227,7 +239,7 @@ function fillKitList() {
           '<div class="slot ' +
           (S.kit === i ? 'chosen' : '') +
           '">' +
-          btn('kit', '<small>' + padNum(i + 1) + '</small><span>' + esc(titleOf(i)) + '</span>', i) +
+          kitButton(i) +
           ib('star', 'star', t('Favorite', 'Favorit'), i, false, S.favs.includes(i) ? 'starred' : '') +
           '</div>',
       )

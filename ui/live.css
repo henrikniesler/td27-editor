@@ -52,6 +52,75 @@
   border-left: 1px solid var(--line);
   padding-left: 20px;
 }
+.slot .viLinked .ico {
+  margin-left: auto;
+  color: #81dbad;
+}
+.viSwitch button {
+  flex: 1;
+  padding-block: 7px;
+}
+.viSwitch button.active .ico,
+.viKitCard strong,
+.viKitFolder button .ico {
+  color: var(--hot);
+}
+.viKitCard {
+  padding: 14px;
+  margin: 16px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+}
+.viKitCard strong,
+.viKitCard small {
+  flex: none;
+}
+.viKitCard h3,
+.viKitPreset b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.viKitPreset {
+  margin-block: 14px;
+  font-size: 13px;
+  color: #bbc6d2;
+}
+.viKitPreset.linked {
+  color: #81dbad;
+}
+.viKitPreset small {
+  margin-left: auto;
+}
+.viKitActions .primary {
+  flex: 1;
+}
+.viKit .note {
+  margin-top: 9px;
+}
+.viKitAuto,
+.viKitFolder .row {
+  width: 100%;
+  justify-content: space-between;
+}
+.viKitAuto {
+  padding: 10px 12px;
+}
+.viKitFolder {
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.viKitFolder small,
+.viKitFolder .note {
+  display: block;
+  padding: 3px 6px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  max-height: 65px;
+  overflow: auto;
+}
 .viRun {
   border: 1px solid var(--line);
   background: var(--field);
@@ -230,5 +299,12 @@
   }
   .viRun dl {
     margin: 8px 0;
+  }
+  .viKitCard {
+    margin: 12px 0;
+  }
+  .viKitFolder {
+    margin-top: 12px;
+    padding-top: 8px;
   }
 }

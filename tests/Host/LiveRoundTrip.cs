@@ -34,18 +34,20 @@ internal sealed partial class LiveInstrument
         var laptop = new StudioStore(Local("laptop"), false);
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var captured = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action? verifyStaging = null;
         void Notify(object data)
         {
             var m = JsonSerializer.SerializeToElement(data);
             string type = m.GetProperty("type").GetString()!;
             if (type == "vstCaptured") captured.TrySetResult(m);
+            if (type == "vstRestore") verifyStaging?.Invoke();
             if (type != "vst") return;
             string state = m.GetProperty("state").GetString()!;
             if (state == "ready") ready.TrySetResult();
             if (state == "error") ready.TrySetException(new IOException(m.GetProperty("error").GetString()));
         }
 
-        StudioStore.Entry first;
+        StudioStore.Entry first, kit1;
         using (var editor = new LiveInstrument(owner, Notify, Local("pc-settings")))
         {
             editor.AddPlugin(plugin);
@@ -59,9 +61,9 @@ internal sealed partial class LiveInstrument
             var other = await editor.SharePreset(home, "Rehearsal", "", layout, snapshot, live: false, de: false);
             if (other.instrument == null || first.instrument?.classId != other.instrument.classId)
                 throw new InvalidDataException("Local snapshot and live instrument IDs differ.");
+            kit1 = await editor.SharePreset(home, "001", "", "", default, live: true, de: false, kind: "slot");
         }
-        if (laptop.CopyMissingFrom(home) != 2) throw new InvalidDataException("Incomplete transfer.");
-        ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (laptop.CopyMissingFrom(home) != 3) throw new InvalidDataException("Incomplete transfer.");
         string host = InstrumentBridge.NativeAvailable ? "native" : "naudio";
         string settings = Local("laptop-settings");
         var setup = new InstrumentSetup(plugin, "offline", null, 10, 0, host);
@@ -69,12 +71,72 @@ internal sealed partial class LiveInstrument
         new InstrumentProfiles(Path.Combine(settings, "Profiles"))
             .Remember(setup, new(laptop.Folder, first.instrument!.classId));
         using var player = new LiveInstrument(owner, Notify, settings);
-        if (!await player.RecallShared(laptop, first.name, first.revision, () => true, () => false, 35, 40, false))
-            throw new InvalidOperationException("Failed to prepare the saved host.");
-        await ready.Task.WaitAsync(TimeSpan.FromSeconds(125));
-        if (player.active != setup || !player.playing || player.stagedPath != null ||
-            Directory.EnumerateFiles(Path.Combine(settings, "Staging")).Any())
-            throw new InvalidOperationException("Wrong laptop routing, mute level or staging lifetime.");
+        void CheckPlayer()
+        {
+            if (player.active != setup || !player.playing || player.stagedPath != null ||
+                Directory.EnumerateFiles(Path.Combine(settings, "Staging")).Any())
+                throw new InvalidOperationException("Wrong laptop routing, mute level or staging lifetime.");
+        }
+        async Task Recall(StudioStore.Entry entry)
+        {
+            ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            // Verify the exact bytes at handoff. A plug-in is free to serialize
+            // the same state differently if saved again after restoration.
+            int handoffs = 0;
+            verifyStaging = () =>
+            {
+                var expected = entry.instrument ?? throw new InvalidDataException("Missing VSTi reference.");
+                var path = player.stagedPath ?? throw new InvalidDataException("Missing staged preset.");
+                using var preset = new PortablePreset(path, expected.name, expected);
+                handoffs++;
+            };
+            if (!await player.RecallShared(laptop, entry.name, entry.revision, () => true, () => false,
+                    35, 40, false, kind: entry.kind))
+                throw new InvalidOperationException("Failed to prepare the saved host.");
+            await ready.Task.WaitAsync(TimeSpan.FromSeconds(125));
+            verifyStaging = null;
+            if (handoffs != 1) throw new InvalidDataException("Expected a single preset handoff.");
+            CheckPlayer();
+        }
+
+        await Recall(first);
         Console.WriteLine("PASS | live capture and local layout export → second editor profile, automatic restore, local host and mute");
+
+        // Take the second snapshot on the other host when available. Do not
+        // assume two captures must differ: deterministic plug-ins may dedupe.
+        var kit2 = await player.SharePreset(laptop, "002", "", "", default, live: true, de: false, kind: "slot");
+        if (home.CopyMissingFrom(laptop) != 1) throw new InvalidDataException("Incomplete return transfer.");
+        foreach (var library in new[] { home, laptop })
+        {
+            var slots = library.Slots(out int skipped).OrderBy(e => e.name).ToArray();
+            if (skipped != 0 || slots.Length != 2 || slots[0].name != "001" || slots[1].name != "002" ||
+                slots.Any(e => e.kind != "slot") || slots[0].revision != kit1.revision || slots[1].revision != kit2.revision)
+                throw new InvalidDataException("Unexpected synced slot bindings.");
+        }
+        await Recall(kit1);
+        await Recall(kit2);
+        await Recall(kit1);
+        int token = player.generation;
+        try
+        {
+            // Model a newer selection arriving while the target file is being staged.
+            await player.RecallShared(laptop, kit2.name, kit2.revision, () => true, () => false, 35, 40, false,
+                kind: "slot", cancelled: () => Directory.EnumerateFiles(Path.Combine(settings, "Staging")).Any());
+            throw new InvalidOperationException("Superseded kit recall accepted.");
+        }
+        catch (OperationCanceledException) { }
+        CheckPlayer();
+        if (player.generation != token) throw new InvalidOperationException("Cancelled switch interrupted playback.");
+        laptop.RemoveSlot(kit2.name, kit2.revision);
+        try
+        {
+            await player.RecallShared(laptop, kit2.name, kit2.revision, () => true, () => false, 35, 40, false, kind: "slot");
+            throw new InvalidOperationException("Stale kit link accepted.");
+        }
+        catch (Exception ex) when (ex is StudioConflictException or PresetUnavailableException) { }
+        CheckPlayer();
+        if (player.generation != token) throw new InvalidOperationException("Stale link interrupted playback.");
+        int distinct = kit1.instrument == kit2.instrument ? 1 : 2;
+        Console.WriteLine($"PASS | synced slots 001 → 002 → 001 ({distinct} distinct preset files), staged digests, local host and mute, superseded and stale links rejected");
     }
 }

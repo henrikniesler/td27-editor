@@ -410,11 +410,16 @@ async function refresh(addrs, reset = true) {
 }
 async function loadKit(i, program = false) {
   if (!kits[i] || link.busy) return
+  const switching = i !== S.kit
+  if (switching) window.kitInstruments?.cancel()
   let tab = ['samples', 'set'].includes(S.tab) ? 'kit' : S.tab
   if (!S.live) {
     changeContext(i, tab)
+    if (switching) window.kitInstruments?.follow()
     return
   }
+  const session = guard
+  let loaded = false
   await busy(t('Reading kit', 'Lese Kit'), async () => {
     if (program && link.arm) {
       link.send([192 + link.ch, i])
@@ -430,9 +435,15 @@ async function loadKit(i, program = false) {
     Object.assign(db, d)
     resetHistory()
     changeContext(i, tab)
+    loaded = true
   })
+  // A later Program Change may already be reading the next kit. Follow
+  // only completed selections, never batch recorder or transfer reads.
+  if (switching && loaded && session === guard && S.live && S.kit === i && !link.busy)
+    window.kitInstruments?.follow()
 }
 function closeLink() {
+  window.kitInstruments?.cancel()
   if (learnSession) endPadLearn()
   guard++
   link.close()
@@ -446,6 +457,7 @@ function closeLink() {
   changeContext(S.kit, 'kit')
 }
 async function connected() {
+  window.kitInstruments?.cancel()
   await busy(t('Checking TD-27', 'Prüfe TD-27'), async () => {
     try {
       let i = await link.identify()

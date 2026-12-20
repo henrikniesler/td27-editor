@@ -49,8 +49,9 @@ internal sealed partial class LiveInstrument
     }
 
     public async Task<StudioStore.Entry> SharePreset(StudioStore files, string name, string revision, string json,
-        JsonElement request, bool live, bool de)
+        JsonElement request, bool live, bool de, string kind = "layout")
     {
+        if (kind != "layout" && !(kind == "slot" && live)) throw new InvalidDataException();
         string? staged = null;
         try
         {
@@ -76,12 +77,18 @@ internal sealed partial class LiveInstrument
             }
             string label = Path.GetFileNameWithoutExtension(plugin);
             await Task.Run(() => PortablePreset.ReadClassId(path));
-            return await Task.Run(() => files.SaveWithInstrument(name, revision, json, label, path));
+            return await Task.Run(() => kind == "slot"
+                ? files.SaveSlot(name, revision, label, path)
+                : files.SaveWithInstrument(name, revision, json, label, path));
         }
         catch (StudioConflictException) { throw; }
         catch (Exception e) when (e is FileNotFoundException or JsonException or InvalidOperationException or
                                       TimeoutException or InvalidDataException or FormatException)
         {
+            if (kind == "slot")
+                throw new PresetUnavailableException(de
+                    ? $"VSTi-Preset für Kit {name} konnte nicht gespeichert werden."
+                    : $"Could not save the VSTi preset for kit {name}.");
             throw new PresetUnavailableException(de
                 ? "Das VSTi-Preset konnte nicht gespeichert werden. Aufbau unverändert."
                 : "Could not save the VSTi preset. Layout unchanged.");
@@ -90,15 +97,20 @@ internal sealed partial class LiveInstrument
     }
 
     public async Task<bool> RecallShared(StudioStore files, string name, string revision, Func<bool> connected,
-        Func<bool> usbBusy, int volume, int latency, bool de)
+        Func<bool> usbBusy, int volume, int latency, bool de, string kind = "layout",
+        Func<bool>? cancelled = null)
     {
+        if (kind is not ("layout" or "slot")) throw new InvalidDataException();
+        bool slot = kind == "slot";
+        string target = slot ? $"Kit {name}" : (de ? "den Aufbau" : "the layout");
         int token = generation;
         void Check()
         {
+            if (cancelled?.Invoke() == true) throw new OperationCanceledException();
             if (disposed || token != generation || (running && !playing) || usbBusy())
                 throw new PresetUnavailableException(de
-                    ? "USB-Abhören stoppen und den Aufbau bei bereitem Host erneut laden."
-                    : "Stop USB monitoring and reload the layout when the host is ready.");
+                    ? $"USB-Abhören stoppen und {target} bei bereitem Host erneut laden."
+                    : $"Stop USB monitoring and reload {target} when the host is ready.");
         }
 
         Check();
@@ -106,20 +118,20 @@ internal sealed partial class LiveInstrument
         try
         {
             SharedInstrument reference;
-            try { reference = await Task.Run(() => files.StageInstrument(name, revision, path)); }
+            try { reference = await Task.Run(() => files.StageInstrument(name, revision, path, kind)); }
             catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or InvalidDataException)
             {
                 throw new PresetUnavailableException(de
-                    ? "VSTi-Preset fehlt oder ist beschädigt. OneDrive-Synchronisierung prüfen und den Aufbau erneut laden."
-                    : "VSTi preset missing or damaged. Check OneDrive sync and reload the layout.");
+                    ? $"VSTi-Preset fehlt oder ist beschädigt. OneDrive-Synchronisierung prüfen und {target} erneut laden."
+                    : $"VSTi preset missing or damaged. Check OneDrive sync and reload {target}.");
             }
             Check();
             Discover(false);
             var (setup, approved) = profiles.Resolve(reference, files.Folder, playing ? active : null, plugins, volume, latency);
             if (setup == null)
                 throw new PresetUnavailableException(de
-                    ? $"{reference.name} auf diesem PC zuerst unter VSTi laden und den Aufbau erneut öffnen."
-                    : $"Load {reference.name} under VSTi on this PC first, then reopen the layout.");
+                    ? $"{reference.name} auf diesem PC zuerst unter VSTi laden und {target} erneut öffnen."
+                    : $"Load {reference.name} under VSTi on this PC first, then reopen {target}.");
 
             if (!approved)
             {
@@ -130,8 +142,8 @@ internal sealed partial class LiveInstrument
                 // a module. Remember approval only after a successful restore.
                 string output = outputs.FirstOrDefault(x => x.Key == setup.Output).Label ?? setup.Output;
                 string message = de
-                    ? $"Diesem Ordner für {reference.name} vertrauen?\n\n{files.Folder}\n\nLokales Plug-in\n{setup.Plugin}\n\nAusgang auf diesem PC\n{output}\n\nBeim Öffnen verknüpfter Aufbauten wird das Preset automatisch geladen und das laufende Instrument ersetzt. Nur eigene oder vertrauenswürdige Presets laden. Für andere Geräte zuerst unter VSTi einrichten."
-                    : $"Trust this folder for {reference.name}?\n\n{files.Folder}\n\nLocal plug-in\n{setup.Plugin}\n\nOutput on this PC\n{output}\n\nOpening linked layouts will load the preset automatically and replace the active instrument. Use only your own or trusted presets. For other devices, configure VSTi first.";
+                    ? $"Diesem Ordner für {reference.name} vertrauen?\n\n{files.Folder}\n\nLokales Plug-in\n{setup.Plugin}\n\nAusgang auf diesem PC\n{output}\n\nBeim Wechsel zu verknüpften Kits oder Aufbauten kann das Preset automatisch das laufende Instrument ersetzen. Ungesicherte Änderungen gehen dabei verloren. Nur eigene oder vertrauenswürdige Presets laden. Für andere Geräte zuerst unter VSTi einrichten."
+                    : $"Trust this folder for {reference.name}?\n\n{files.Folder}\n\nLocal plug-in\n{setup.Plugin}\n\nOutput on this PC\n{output}\n\nSwitching to linked kits or layouts can automatically replace the active instrument. Unsaved changes will be lost. Use only your own or trusted presets. For other devices, configure VSTi first.";
                 if (MessageBox.Show(owner, message, "TD-27 Editor · VSTi", MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
                     throw new PresetUnavailableException(de ? "Laden abgebrochen." : "Preset loading cancelled.");
@@ -139,9 +151,9 @@ internal sealed partial class LiveInstrument
             }
             Check();
             // The folder may have synchronized during the confirmation dialog.
-            _ = await Task.Run(() => files.Read("layout", name, revision));
+            _ = await Task.Run(() => files.Read(kind, name, revision));
             Check();
-            return Restore(setup, path, connected(), new(files.Folder, reference.classId));
+            return Restore(setup, path, connected(), new(files.Folder, reference.classId), slot ? name : null);
         }
         finally { if (stagedPath != path) RemoveStaging(path); }
     }

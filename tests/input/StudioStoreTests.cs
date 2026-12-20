@@ -99,12 +99,12 @@ internal static class StudioStoreTests
             Fails<StudioConflictException>(() => desktop.Save("kit", name, edited.revision, file));
             Check(!File.Exists(kitPath));
             Console.WriteLine("PASS | portable kits and layouts, Unicode, isolation, migration, timestamps and competing revisions");
-            SharedPresets(temp, layout);
+            SharedPresets(temp, layout, snapshot);
         }
         finally { temp.Delete(recursive: true); }
     }
 
-    static void SharedPresets(DirectoryInfo temp, string plain)
+    static void SharedPresets(DirectoryInfo temp, string plain, string snapshot)
     {
         // Equivalent to Vst3Preset.Write for synthetic Comp = {1..5}, Cont = {6..8}.
         // No VST plug-in or host is loaded.
@@ -192,5 +192,82 @@ internal static class StudioStoreTests
         }
         Check(!Directory.EnumerateFiles(temp.FullName, "*.part", SearchOption.AllDirectories).Any());
         Console.WriteLine("PASS | synthetic VST3 integrity, deduplication, safe staging, layout portability and missing presets");
+        SlotBindings(temp, plain, snapshot, capture, invalid, staged);
+    }
+
+    static void SlotBindings(DirectoryInfo temp, string plain, string snapshot, string capture, string invalid, string staged)
+    {
+        var pc = new StudioStore(temp.CreateSubdirectory("SlotPC").FullName, false);
+        var laptop = new StudioStore(temp.CreateSubdirectory("SlotLaptop").FullName, false);
+        const string plugin = "Test Drums";
+        string slots = Path.Combine(pc.Folder, "KitPresets");
+        foreach (var bad in new[] { "000", "1", "01", "0001", "101", "0+1", "٠٠١", "001-PC", "../001" })
+        {
+            Fails<ArgumentException>(() => pc.SaveSlot(bad, "", plugin, capture));
+            Fails<ArgumentException>(() => pc.RemoveSlot(bad, "x"));
+        }
+        Fails<InvalidDataException>(() => pc.SaveSlot("001", "", plugin, invalid));
+        Check(pc.Slots(out int skipped).Length == 0 && skipped == 0 && !Directory.Exists(slots));
+
+        var kit = pc.Save("kit", "001", "", snapshot);
+        var layout = pc.SaveWithInstrument("001", "", plain, plugin, capture);
+        var first = pc.SaveSlot("001", "", plugin, capture);
+        var last = pc.SaveSlot("100", "", plugin, capture);
+        Check(first.kind == "slot" && first.name == "001" && first.instrument == layout.instrument &&
+            last.instrument == first.instrument && last.revision != first.revision);
+        string presets = Path.Combine(pc.Folder, "Instruments");
+        string preset = Directory.EnumerateFiles(presets).Single();
+        string json = pc.Read("slot", "001", first.revision);
+        Check(json.Contains("TD27-KitPreset/1") && !json.Contains("layout") && !json.Contains("blocks") &&
+            !json.Contains("capture.vstpreset") && File.ReadAllText(Path.Combine(slots, "001.td27vsti")) == json);
+        Fails<InvalidDataException>(() => pc.Save("slot", "001", first.revision, json));
+        Fails<StudioConflictException>(() => pc.SaveSlot("001", "", plugin, capture));
+        Fails<StudioConflictException>(() => pc.RemoveSlot("001", ""));
+        Fails<StudioConflictException>(() => pc.RemoveSlot("001", last.revision));
+
+        // A slot index must work while unrelated documents and presets are in use.
+        using (File.Open(Path.Combine(pc.Folder, "Kits", "001.td27kit"), FileMode.Open, FileAccess.Read, FileShare.None))
+        using (File.Open(Path.Combine(pc.Folder, "Layouts", "001.td27layout"), FileMode.Open, FileAccess.Read, FileShare.None))
+        using (File.Open(preset, FileMode.Open, FileAccess.Read, FileShare.None))
+            Check(pc.Slots(out skipped).Length == 2 && skipped == 0);
+        Check(pc.List(out skipped).Length == 4 && skipped == 0);
+        Check(laptop.CopyMissingFrom(pc) == 4 && laptop.CopyMissingFrom(pc) == 0);
+        Check(laptop.StageInstrument("100", last.revision, staged, "slot") == last.instrument);
+        Check(File.ReadAllBytes(staged).SequenceEqual(File.ReadAllBytes(capture)));
+        File.Delete(staged);
+
+        // Different sounds on the same plug-in get independent snapshots.
+        var changed = File.ReadAllBytes(capture);
+        changed[48] ^= 0x40;
+        var second = Path.Combine(temp.FullName, "second.vstpreset");
+        File.WriteAllBytes(second, changed);
+        var updated = pc.SaveSlot("001", first.revision, plugin, second);
+        Check(updated.instrument!.digest != first.instrument!.digest);
+        Fails<StudioConflictException>(() => pc.StageInstrument("001", first.revision, staged, "slot"));
+        Fails<StudioConflictException>(() => pc.RemoveSlot("001", first.revision));
+        Fails<StudioConflictException>(() => pc.SaveSlot("001", first.revision, plugin, capture));
+        Check(laptop.CopyMissingFrom(pc) == 0 && laptop.Read("slot", "001", first.revision) == json);
+        Check(pc.StageInstrument("001", updated.revision, staged, "slot") == updated.instrument);
+        Check(File.ReadAllBytes(staged).SequenceEqual(changed));
+        File.Delete(staged);
+        Check(pc.RemoveSlot("001", updated.revision) && pc.RemoveSlot("100", last.revision));
+        Fails<StudioConflictException>(() => pc.RemoveSlot("001", updated.revision));
+        Check(!Directory.EnumerateFiles(slots).Any() && Directory.EnumerateFiles(presets).Count() == 2);
+        Check(pc.Read("kit", "001", kit.revision) == snapshot &&
+            pc.StageInstrument("001", layout.revision, staged) == layout.instrument);
+        File.Delete(staged);
+
+        // Renamed, malformed and computer-specific sync files must never be selected.
+        File.WriteAllText(Path.Combine(slots, "001-PC.td27vsti"), json);
+        File.WriteAllText(Path.Combine(slots, "002.td27vsti"), json);
+        foreach (var bad in new[] { json.Replace("KitPreset/1", "KitPreset/2"), json.Replace("001", "000"),
+            json.Replace("\"slot\":", "\"slot\":\"001\",\"slot\":"), json.Replace(plugin, "C:/private"),
+            json.Replace("\"instrument\":", "\"output\":1,\"instrument\":") })
+        {
+            File.WriteAllText(Path.Combine(slots, "001.td27vsti"), bad);
+            Check(pc.Slots(out skipped).Length == 0 && skipped == 3);
+        }
+        Check(!Directory.EnumerateFiles(slots, "*.part").Any() && !Directory.EnumerateFiles(slots, "*.lock").Any());
+        Console.WriteLine("PASS | per-kit VSTi slot bindings, revision checks, independent layouts, shared presets and sync conflicts");
     }
 }

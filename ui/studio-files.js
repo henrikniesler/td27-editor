@@ -81,7 +81,7 @@ function openStudioFiles(kind = 'kit', source = null) {
       ${
         available() && library.entries.length
           ? `<label><input id="studioCopyMissing" type="checkbox">
-        ${t('Copy missing kits and layouts. Keep files already in the new folder.', 'Fehlende Kits und Aufbauten kopieren. Vorhandene Dateien im neuen Ordner bleiben erhalten.')}</label>`
+        ${t('Copy missing kits, layouts and kit preset links. Keep existing files.', 'Fehlende Kits, Aufbauten und Kit-Preset-Zuordnungen kopieren. Vorhandene Dateien bleiben erhalten.')}</label>`
           : ''
       }
       <div class="row">

@@ -26,9 +26,13 @@ const studioFiles = (() => {
       }
     })
   }
-  const index = () => rpc('index')
+  function showLibrary(view) {
+    window.kitInstruments?.libraryChanged(view)
+    return view
+  }
+  const index = () => rpc('index').then(showLibrary)
   const pick = (useDefault = false) => rpc('pick', { useDefault })
-  const change = (token, copy = false) => rpc('change', { token, copy })
+  const change = (token, copy = false) => rpc('change', { token, copy }).then(showLibrary)
   const read = ({ kind, name, revision }) => rpc('read', { kind, name, revision })
   const cleanName = (s) =>
     String(s)
@@ -282,6 +286,12 @@ const studioFiles = (() => {
     return true
   }
   return {
+    slots: () => rpc('slots'),
+    saveSlot: (name, revision) => rpc('saveSlot', { name, revision }),
+    removeSlot: ({ name, revision }) => rpc('removeSlot', { name, revision }),
+    recallSlot: ({ name, revision }) =>
+      rpc('recallSlot', { name, revision, volume: vi.volume, latency: vi.latency }),
+    cancelSlot: () => rpc('cancelSlot'),
     index,
     pick,
     change,

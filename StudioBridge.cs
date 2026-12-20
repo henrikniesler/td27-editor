@@ -58,6 +58,7 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, 
         test ? Path.GetFullPath("test-studio") : Path.Combine(local, "StudioFiles"),
         test ? null : Path.Combine(local, "studio-folder.json"));
     public bool Working { get; private set; }
+    int recallGeneration;
 
     internal static string Explain(Exception e, bool de) => e switch
     {
@@ -87,11 +88,30 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, 
         {
             request = data.GetProperty("request").GetInt64();
             de = data.TryGetProperty("lang", out var lang) && lang.ValueEquals("de");
+            string Text(string key) => data.GetProperty(key).GetString() ?? "";
+            string op = Text("op");
+            // Obsolete kit changes can cancel staging, even during a read or
+            // the first-use prompt. Never interrupt a manual layout recall.
+            if (op == "cancelSlot")
+            {
+                ++recallGeneration;
+                if (!owner.IsDisposed) reply(new { type = "studioReply", request, result = true });
+                return;
+            }
+            if (op == "slots")
+            {
+                var store = library.Store;
+                var snapshot = await Task.Run(() =>
+                {
+                    var entries = store.Slots(out int skipped);
+                    return new { folder = store.Folder, entries, skipped };
+                });
+                if (!owner.IsDisposed) reply(new { type = "studioReply", request, result = snapshot });
+                return;
+            }
             if (Working || capturing) throw new IOException(de ? "Editor beschäftigt." : "Editor busy.");
             Working = started = true;
             object? result;
-            string Text(string key) => data.GetProperty(key).GetString() ?? "";
-            string op = Text("op");
             string mode = data.TryGetProperty("mode", out var value) ? value.GetString() ?? "none" : "none";
             if (op == "save" && mode != "none" && (Text("kind") != "layout" || mode is not ("live" or "local" or "keep")))
                 throw new InvalidDataException();
@@ -107,16 +127,22 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, 
 #endif
                 result = library.Propose(chosen, reset);
             }
-            else if (op == "recall" || (op == "save" && mode is "live" or "local"))
+            else if (op is "recall" or "recallSlot" or "saveSlot" || (op == "save" && mode is "live" or "local"))
             {
                 if (test) throw new PresetUnavailableException("Test mode");
-                if (op == "recall")
+                if (op is "recall" or "recallSlot")
                 {
                     int Number(string key, int fallback) =>
                         data.TryGetProperty(key, out var item) && item.TryGetInt32(out int n) ? n : fallback;
+                    int generation = recallGeneration;
                     result = await instrument.RecallShared(library.Store, Text("name"), Text("revision"),
-                        connected, usbBusy, Number("volume", 35), Number("latency", 20), de);
+                        connected, usbBusy, Number("volume", 35), Number("latency", 20), de,
+                        op == "recallSlot" ? "slot" : "layout",
+                        () => op == "recallSlot" && generation != recallGeneration);
                 }
+                else if (op == "saveSlot")
+                    result = await instrument.SharePreset(library.Store, Text("name"), Text("revision"),
+                        "", data, true, de, "slot");
                 else result = await instrument.SharePreset(library.Store, Text("name"), Text("revision"),
                     Text("json"), data, mode == "live", de);
             }
@@ -127,6 +153,7 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, 
                     "index" => library.Index(de),
                     "change" => library.Change(Text("token"), data.GetProperty("copy").GetBoolean()),
                     "read" => library.Store.Read(Text("kind"), Text("name"), Text("revision")),
+                    "removeSlot" => library.Store.RemoveSlot(Text("name"), Text("revision")),
                     "save" when mode == "keep" => library.Store.SaveKeepingInstrument(Text("name"), Text("revision"), Text("json")),
                     "save" => library.Store.Save(Text("kind"), Text("name"), Text("revision"), Text("json")),
                     _ => throw new InvalidOperationException(),

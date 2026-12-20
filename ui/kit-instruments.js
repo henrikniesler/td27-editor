@@ -1,0 +1,227 @@
+'use strict'
+// Kit numbers are stable across renames and do not depend on the layout.
+// Browsing the library and startup only read links. A successful loadKit()
+// selection or the explicit Load button can start the local VST3 host.
+window.kitInstruments = (() => {
+  const links = new Map()
+  const number = (slot) => padNum(slot + 1)
+  let enabled = pref('followKitVst', true) === true
+  let folder = '',
+    error = '',
+    skipped = 0,
+    ready = false
+  let scan = 0,
+    reading = null,
+    editing = false,
+    recalling = false,
+    cancelSent = false
+  let pending = null,
+    timer
+
+  function paint(list = false) {
+    if (list && $('#kitList')) fillKitList()
+    paintInstrument()
+  }
+  function apply(view) {
+    const previous = new Map(links)
+    links.clear()
+    folder = view.folder || ''
+    error = view.folderError || ''
+    skipped = view.skipped || 0
+    ready = !!folder && !error
+    if (ready)
+      for (const entry of view.entries)
+        if (entry.kind === 'slot' && entry.instrument && /^(00[1-9]|0[1-9]\d|100)$/.test(entry.name))
+          links.set(+entry.name - 1, entry)
+    // Avoid replacing the kit buttons under a second click on an unchanged list.
+    paint(
+      links.size !== previous.size || [...links].some(([i, e]) => e.revision !== previous.get(i)?.revision),
+    )
+  }
+  function libraryChanged(view) {
+    if (folder !== view.folder) cancel()
+    ++scan
+    // A full library scan counts invalid kits and layouts too. Only the
+    // dedicated slot scan has a meaningful count for the VSTi dialog.
+    apply({ ...view, skipped: 0 })
+  }
+  function refresh() {
+    if (reading) return reading
+    if (editing) return
+    const id = ++scan
+    reading = studioFiles
+      .slots()
+      .then(
+        (view) => {
+          if (scan === id) apply(view)
+        },
+        (e) => {
+          if (scan === id) apply({ folder, folderError: e.message, entries: [] })
+        },
+      )
+      .finally(() => {
+        reading = null
+        paint()
+        run()
+      })
+    paint()
+    return reading
+  }
+  function warn(e) {
+    error = e.message || String(e)
+    toast(error)
+  }
+  function cancel() {
+    clearTimeout(timer)
+    timer = undefined
+    pending = null
+    if (recalling && !cancelSent) {
+      cancelSent = true
+      studioFiles.cancelSlot().catch(() => {})
+    }
+    paint()
+  }
+  function setEnabled(value) {
+    enabled = !!value
+    if (!enabled) cancel()
+    if (!savePref('followKitVst', enabled))
+      toast(t('Setting applies to this session only.', 'Einstellung gilt nur für diese Sitzung.'))
+    paint()
+  }
+  const hostBusy = () => ['loading', 'stopping'].includes(vi.state)
+  const usbBusy = () => window.usbStudio?.state.online || window.usbStudio?.state.running
+  const busy = () => !!(reading || editing || recalling || pending)
+
+  async function edit(remove) {
+    if (!ready || busy() || hostBusy() || link.busy) return
+    const slot = S.kit,
+      name = number(slot),
+      entry = links.get(slot)
+    if (remove ? !entry : vi.state !== 'ready') return
+    if (
+      entry &&
+      !confirm(
+        (remove
+          ? t('Unlink the VSTi preset from kit ', 'VSTi-Verknüpfung lösen für Kit ')
+          : t('Replace the saved VSTi preset for kit ', 'Gespeichertes VSTi-Preset ersetzen für Kit ')) +
+          name +
+          ' · ' +
+          titleOf(slot) +
+          '?\n' +
+          folder,
+      )
+    )
+      return
+    if (slot !== S.kit || links.get(slot) !== entry) return
+    editing = true
+    error = ''
+    paint()
+    try {
+      if (remove) {
+        await studioFiles.removeSlot(entry)
+        links.delete(slot)
+      } else {
+        const saved = await studioFiles.saveSlot(name, entry?.revision || '')
+        links.set(slot, saved)
+      }
+      toast(
+        'Kit ' +
+          name +
+          ' · ' +
+          (remove ? t('Preset unlinked', 'Verknüpfung gelöst') : t('Preset linked', 'Preset verknüpft')),
+      )
+    } catch (e) {
+      warn(e)
+    } finally {
+      editing = false
+      paint(true)
+      run()
+    }
+  }
+
+  // Coalesce quick selections. An RPC finishes when the child starts, so
+  // wait for its ready/error notification before processing a newer kit.
+  function schedule(manual) {
+    cancel()
+    if (!manual && !enabled) return
+    if (usbBusy()) {
+      if (manual || links.has(S.kit))
+        toast(
+          t(
+            'Stop USB monitoring or capture before loading a preset.',
+            'Vor dem Laden USB-Abhören oder Aufnahme stoppen.',
+          ),
+        )
+      return
+    }
+    pending = { slot: S.kit, manual }
+    if (manual) return run()
+    timer = setTimeout(() => {
+      timer = undefined
+      run()
+    }, 160)
+    paint()
+  }
+  async function run() {
+    if (!pending || timer !== undefined || editing || recalling || reading || hostBusy()) return
+    const job = pending
+    if (job.slot !== S.kit || link.busy || usbBusy()) return cancel()
+    // Refresh on selection to pick up completed OneDrive syncs. Never let a
+    // delayed scan or an already superseded host request win the race.
+    if (!job.manual && !job.scanned) {
+      job.scanned = true
+      return refresh()
+    }
+    const entry = links.get(job.slot)
+    if (!entry) {
+      if (error) toast(error)
+      else if (skipped)
+        toast(t('Check skipped kit links in VSTi.', 'Übersprungene Kit-Zuordnungen unter VSTi prüfen.'))
+      return cancel()
+    }
+    recalling = true
+    cancelSent = false
+    error = ''
+    paint()
+    try {
+      await studioFiles.recallSlot(entry)
+    } catch (e) {
+      if (pending === job) warn(e)
+    } finally {
+      recalling = false
+      if (pending === job) pending = null
+      paint()
+      run()
+    }
+  }
+  return {
+    get enabled() {
+      return enabled
+    },
+    get busy() {
+      return busy()
+    },
+    get ready() {
+      return ready
+    },
+    get folder() {
+      return folder
+    },
+    get skipped() {
+      return skipped
+    },
+    get error() {
+      return error
+    },
+    get: (slot) => links.get(slot),
+    refresh,
+    libraryChanged,
+    setEnabled,
+    cancel,
+    save: () => edit(false),
+    remove: () => edit(true),
+    recall: () => schedule(true),
+    follow: () => schedule(false),
+    hostChanged: run,
+  }
+})()

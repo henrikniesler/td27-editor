@@ -120,6 +120,16 @@ internal sealed class InstrumentBridge : IDisposable
     }
 
     public void Stop() => current?.Stop();
+    // Drop callbacks from the outgoing instance before the replacement opens
+    // its MIDI port. Start still waits for the old audio process via tail.
+    public void StopForReplacement()
+    {
+        lock (gate)
+        {
+            current?.Stop();
+            current = null;
+        }
+    }
     public void Panic() => current?.Post(Silence);
 #if TD27_HOST_TEST
     // Queue a single device-free render behind the commands under test.

@@ -282,19 +282,20 @@ internal sealed partial class LiveInstrument : IDisposable
         Restore(setup, path, connected);
     }
 
-    bool Restore(Setup setup, string path, bool connected, InstrumentProfiles.Trust? approval = null)
+    bool Restore(Setup setup, string path, bool connected, InstrumentProfiles.Trust? approval = null,
+        string? kitSlot = null)
     {
         // Version 0.15 used the same VST3 preset format with a different host ID.
         // Keep the original snapshot intact. New saves record the current host.
         var host = setup.Host switch { "lab" => "native", null => "naudio", _ => setup.Host };
         if (host is not ("naudio" or "native") || (host == "native" && !InstrumentBridge.NativeAvailable))
         {
-            reply(new { type = "vstRecallError", error = "host" });
+            reply(new { type = "vstRecallError", error = "host", kitSlot });
             return false;
         }
         if (!Path.Exists(setup.Plugin))
         {
-            reply(new { type = "vstRecallError", error = "plugin" });
+            reply(new { type = "vstRecallError", error = "plugin", kitSlot });
             return false;
         }
         // Match devices by stable key / exact name, never a stale list index.
@@ -306,13 +307,13 @@ internal sealed partial class LiveInstrument : IDisposable
             ? -1 : Array.IndexOf(inputs, setup.Input);
         if (output < 0)
         {
-            reply(new { type = "vstRecallError", error = "output" });
+            reply(new { type = "vstRecallError", error = "output", kitSlot });
             return false;
         }
         int latency = Math.Clamp(setup.Latency, 5, 200);
         int volume = active?.Volume == 0 ? 0 : Math.Clamp(setup.Volume, 0, 100);
         bool missingInput = !connected && setup.Input != null && input == -1;
-        if (running) bridge.Stop();
+        if (running) bridge.StopForReplacement();
         ReleaseInput();
         if (approval != null)
         {

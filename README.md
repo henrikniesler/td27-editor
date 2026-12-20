@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.25.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.26.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -99,7 +99,7 @@ Hardware notes, velocity, controller input including CC4, pitch bend and pressur
 
 The Windows download includes **NAudio**, the default host. The optional **Universal Host (C++)** is distributed separately for private testing. If you have it, place `VST3-Host.exe` next to the editor. Open **VSTi** and refresh the list. Only use a trusted build. Each host runs in its own process with one active VST3 instrument.
 
-1. Pick a host and load an instrument. Play a pattern and wait for the **Hits** count to update.
+1. Pick a host and load an instrument. Open **Host latency · A/B**. Play a pattern and wait for the **Hits** count to update.
 2. Select **Unload**, switch hosts and load the same plug-in and preset. Keep the same MIDI and audio devices. Check the actual sample rate and frames per block. Identical buffer targets can produce different block sizes.
 3. Compare the **Mean** and **Max** in milliseconds. Each reading covers positive note-ons from the editor's MIDI bridge to their scheduled sample in the audio block. Trigger detection, USB transport, plug-in processing, driver buffering and speaker output are outside this interval. Reported plug-in and output delays appear separately in samples. A dash means unavailable.
 
@@ -119,7 +119,16 @@ Copies include pad counts, names, positions, sizes, mirror setting, cymbal finis
 
 The working layout applies across TD-27 kits on this PC. Use **Kits & layouts** for portable copies. Local VST3 snapshots and device choices live in `%LOCALAPPDATA%\TD27-KitStudio\Instruments`. They stay separate from the editor's kit files and module settings. Keep the plug-in and its sample libraries installed. The saved audio output must be available. A connected TD-27 takes priority over a separate MIDI input. Missing or ambiguous MIDI inputs fall back to screen pads. A muted active host remains muted on recall.
 
-### Recall a VSTi kit from OneDrive
+### Switch Superior Drummer 3 presets by kit number
+
+1. Select an editor kit, for example **001**. Open **VSTi**, start Superior Drummer 3, open the plug-in and choose the sound. Wait for the samples to load. Leave the instrument running and choose **Kit presets → Link current preset**. Repeat for **002** and other kit numbers. The green keyboard icon marks linked slots.
+2. Leave **Load preset on kit change** on. Choosing another kit in the list, with the arrows or from a set list recalls its preset. The pad layout, inputs and splits stay in place. A kit without a link keeps the current sound. Selecting the same number again leaves edits alone. **Load** explicitly restores the saved version. **Update preset** saves changes and the trash icon unlinks that number only.
+3. Before switching, save any plug-in edits you want to keep. A linked switch restarts the instrument and can interrupt playback while samples load. You can turn off automatic recall on this PC. Startup, browsing files and USB recording do not launch the instrument. Loading a layout with its own VSTi still recalls that preset. The next linked kit change takes over.
+4. On both PCs use version 0.26 or newer, the same kit numbers and the same **Library → Kits & layouts** folder. Sync **KitPresets** and **Instruments** and keep them available offline. Confirm the trusted local plug-in and folder on first use. Both PCs need compatible plug-ins, licences and libraries. Audio and MIDI devices remain local.
+
+The link belongs to slot 001–100. Renaming a kit or replacing its contents keeps that slot’s link. Copying a kit to another number leaves the destination link as it was. A single `.td27kit` file contains no VSTi data. No preset is sent to the module.
+
+### Recall a VSTi kit from OneDrive with a layout
 
 Use version 0.25 or newer on both PCs. A shared layout can start the installed drum instrument with the captured kit, including a Superior Drummer 3 kit.
 
@@ -222,9 +231,9 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.25.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.26.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
-**Hosts vergleichen.** NAudio bleibt Standard. Der optionale **Universal Host (C++)** ist separat im privaten Test verfügbar. Falls vorhanden, `VST3-Host.exe` neben die Editor-EXE legen. Unter **VSTi** die Liste aktualisieren, Host und Instrument wählen und spielen. Warte, bis die Schlagzahl aktualisiert ist. Wähle **Entladen**, wechsle den Host und lade dasselbe Preset. Vergleiche bei gleicher Abtastrate, Blockgröße und denselben Geräten. Mittelwert und Maximum erfassen die Zeit von der MIDI-Brücke bis zum geplanten Sample im Audioblock. Die hörbare Verzögerung am Kopfhörer hängt zusätzlich von Modul, USB, Plug-in und Audiogerät ab. Mit den VSTi-Einstellungen speicherst du auch den Host im Aufbau. Aufbauten ohne Host-Angabe verwenden NAudio. Aufbauten mit dem früheren Lab Player öffnen ihr vorhandenes Preset im Universal Host.
+**Hosts vergleichen.** NAudio bleibt Standard. Der optionale **Universal Host (C++)** ist separat im privaten Test verfügbar. Falls vorhanden, `VST3-Host.exe` neben die Editor-EXE legen. Unter **VSTi** die Liste aktualisieren, Host und Instrument wählen und spielen. Öffne **Host-Latenz · A/B** und warte, bis die Schlagzahl aktualisiert ist. Wähle **Entladen**, wechsle den Host und lade dasselbe Preset. Vergleiche bei gleicher Abtastrate, Blockgröße und denselben Geräten. Mittelwert und Maximum erfassen die Zeit von der MIDI-Brücke bis zum geplanten Sample im Audioblock. Die hörbare Verzögerung am Kopfhörer hängt zusätzlich von Modul, USB, Plug-in und Audiogerät ab. Mit den VSTi-Einstellungen speicherst du auch den Host im Aufbau. Aufbauten ohne Host-Angabe verwenden NAudio. Aufbauten mit dem früheren Lab Player öffnen ihr vorhandenes Preset im Universal Host.
 
 **Kopfhörer am zweiten Interface lassen.** Am TD-27 **SYSTEM → USB AUDIO → VENDOR** einstellen, nach einer Änderung neu starten und den Roland-Treiber verwenden. VSTi entladen. Unten **USB Audio → Abhören** öffnen. Den Windows-Aufnahmeeingang des TD-27 mit dem MASTER-Mix wählen, üblicherweise 1/2. Als Ausgang beispielsweise **Focusrite USB ASIO** mit dem Kopfhörer-Kanalpaar auswählen. Leise starten. Das Fenster darfst du schließen. Mit **MIDI verbinden** das aktive Kit lesen und ein Pad anklicken. Zum Vorhören reicht bei aktivem Monitoring der Lesemodus. Der Abhörpegel verändert die Aufnahme nicht. Die analogen Modulausgänge bleiben wie eingestellt. Keine Schleife zurück in den Eingang legen.
 
@@ -273,7 +282,16 @@ Der Editor unterstützt jeweils ein Instrument und das erste Stereo-Ausgangspaar
 
 Bei lokalen Aufbauten speichert der Editor den Zustand, den das Plug-in bereitstellt, mit der Auswahl von Audiogerät und MIDI-Eingang lokal auf dem PC. Plug-in, Bibliotheken und Audioausgang müssen verfügbar bleiben. Bei fehlendem MIDI-Eingang kannst du die Bildschirm-Pads nutzen. Speichere Änderungen vor dem Wechsel. Beim Speichern kann die Wiedergabe kurz aussetzen, beim Laden größerer Kits auch länger.
 
-**Superior Drummer 3 oder ein anderes VSTi über OneDrive mitladen**
+**Superior Drummer 3 mit der Kitnummer wechseln**
+
+1. Kit **001** im Editor wählen. Unter **VSTi** Superior Drummer 3 starten, das Plug-in öffnen, den Sound auswählen und die Samples fertig laden lassen. Das Instrument laufen lassen und **Kit-Presets → Aktuelles Preset verknüpfen** anklicken. Für weitere Kitnummern wiederholen. Ein grünes Tastensymbol markiert die Verknüpfungen.
+2. **Preset beim Kitwechsel laden** aktiviert lassen. Beim Wechsel über die Liste, Pfeile oder Setliste lädt das zugehörige Preset. Aufbau, Eingänge und Splits bleiben gleich. Ohne Verknüpfung bleibt der aktuelle Klang aktiv. **Laden** ruft das Preset manuell ab. **Preset aktualisieren** speichert Änderungen. Der Papierkorb löst nur diese Verknüpfung.
+3. Vor dem Wechsel Änderungen im Plug-in sichern. Das Instrument startet beim Laden neu. Dabei kann der Ton aussetzen, bis die Samples geladen sind. Die Automatik lässt sich pro PC abschalten. Beim Programmstart, beim Durchsehen der Bibliothek und während der USB-Aufnahme startet das Plug-in nicht automatisch. Ein ausdrücklich geladener Aufbau mit VSTi ruft weiter sein eigenes Preset ab. Der nächste Wechsel zu einem verknüpften Kit lädt dessen Preset.
+4. Auf beiden Rechnern ab Version 0.26 dieselben Kitnummern und denselben Ordner unter **Bibliothek → Kits & Aufbauten** verwenden. **KitPresets** und **Instruments** synchronisieren und lokal verfügbar halten. Beim ersten Laden Ordner und Plug-in prüfen und bestätigen. Plug-in, Lizenz und Sounds auf beiden PCs einrichten. Geräte bleiben lokal.
+
+Die Zuordnung gehört zum Platz 001–100 und bleibt beim Umbenennen oder Ersetzen des Inhalts erhalten. Eine Kopie auf einen anderen Platz übernimmt dessen Zuordnung. Einzelne `.td27kit`-Dateien enthalten keine VSTi-Daten. Die Presets bleiben am Rechner.
+
+**Superior Drummer 3 oder ein anderes VSTi über OneDrive mit dem Aufbau laden**
 
 1. Auf beiden Rechnern mindestens Version 0.25 verwenden. Am Heim-PC das gewünschte Kit im Plug-in laden. Das Instrument laufen lassen und in **Bibliothek → Kits & Aufbauten → Aufbauten** unter **VSTi-Preset zum Speichern** die Option **Aktiv** wählen. Namen eingeben und **Als neue Datei speichern** oder eine vorhandene Datei auswählen und **Überschreiben** bestätigen.
 2. Für einen bereits lokal gespeicherten Aufbau unter **Aufbauten** den Eintrag auswählen, dort **Kits & Aufbauten** öffnen und **Lokaler Aufbau** wählen. Mehrere Einträge mit **Lokale Aufbauten kopieren → Verknüpfte VSTi-Presets mitkopieren** übernehmen. Belegte Namen und fehlende Presets werden übersprungen. Für schon vorhandene Dateien **Überschreiben** wählen. Bei Änderungen der Padpositionen behält **VSTi beibehalten** das bisherige Preset. **Nur Pads** speichert ohne Verknüpfung.
@@ -320,6 +338,7 @@ dotnet build TD27.csproj
 node tests/protocol.cjs
 node tests/transfer.cjs
 node tests/studio-files.cjs
+node tests/kit-instruments.cjs
 node tests/layout.cjs
 node tests/routing.cjs
 node tests/hits.cjs

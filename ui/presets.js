@@ -107,6 +107,7 @@ let shelf,
   captureSequence = 0
 function applyLayoutInstrument(selected) {
   if (!selected) return
+  if (selected.sharedPreset || selected.instrument) window.kitInstruments?.cancel()
   savePref('chosenLayout', selected.name)
   savePref('studioLayout', selected.shared ? { name: selected.name, layout: selected.layout } : null)
   // Drafts are allowed to change until the user applies them. Only now may

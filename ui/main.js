@@ -800,3 +800,4 @@ try {
   db = offline = {}
 }
 render()
+window.kitInstruments?.refresh()

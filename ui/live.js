@@ -5,6 +5,7 @@ const vi = {
   state: 'stopped',
   host: 'naudio',
   nativeAvailable: false,
+  showLatency: false,
   runs: { naudio: null, native: null },
   name: '',
   format: '',
@@ -23,7 +24,9 @@ function viActive() {
 }
 const viHosts = { naudio: 'NAudio', native: 'Universal Host (C++)' }
 function viCanLoad() {
-  return !viActive() && vi.plugin >= 0 && vi.outputs.length > 0 && (vi.host === 'naudio' || vi.nativeAvailable)
+  return (
+    !viActive() && vi.plugin >= 0 && vi.outputs.length > 0 && (vi.host === 'naudio' || vi.nativeAvailable)
+  )
 }
 function viRun(host) {
   const run = vi.runs[host]
@@ -80,6 +83,97 @@ function viCompare() {
       '.</div>'
     : ''
   return viRun('naudio') + viRun('native') + warning
+}
+function viKitPane() {
+  const slots = window.kitInstruments
+  const entry = slots?.get(S.kit)
+  const busy = !slots?.ready || slots.busy || ['loading', 'stopping'].includes(vi.state)
+  const enabled = !!slots?.enabled
+  const caption = entry
+    ? entry.instrument.name
+    : slots?.ready
+      ? t('No preset linked', 'Kein Preset verknüpft')
+      : slots?.busy
+        ? t('Reading presets…', 'Presets werden gelesen…')
+        : t('Presets unavailable', 'Presets nicht verfügbar')
+  const saved =
+    entry &&
+    new Date(entry.updated).toLocaleString(S.lang === 'de' ? 'de-DE' : 'en-GB', {
+      dateStyle: 'short',
+      timeStyle: 'short',
+    })
+  const warning =
+    slots?.error ||
+    (slots?.skipped
+      ? t(
+          'Invalid or online-only links skipped',
+          'Ungültige oder nur online verfügbare Zuordnungen übersprungen',
+        ) +
+        ' · ' +
+        slots.skipped
+      : '')
+  const save = entry
+    ? t('Update preset', 'Preset aktualisieren')
+    : t('Link current preset', 'Aktuelles Preset verknüpfen')
+  return `<div class="viKit">
+    <div class="viKitCard">
+      <div class="row"><strong>Kit ${padNum(S.kit + 1)}</strong><h3>${esc(titleOf(S.kit))}</h3></div>
+      <div class="row viKitPreset${entry ? ' linked' : ''}" role="status">
+        ${ico('keys')}<b title="${esc(caption)}">${esc(caption)}</b>
+        ${saved ? '<small>' + esc(saved) + '</small>' : ''}
+      </div>
+      <div class="row viKitActions">
+        ${btn('vstKitSave', ico('save', 15) + save, '', 'primary', '', busy || vi.state !== 'ready')}
+        ${
+          entry
+            ? btn('vstKitLoad', t('Load', 'Laden'), '', '', '', busy) +
+              ib('vstKitRemove', 'trash', t('Unlink preset', 'Verknüpfung lösen'), '', busy)
+            : ''
+        }
+      </div>
+      <div class="note">${
+        vi.state === 'ready'
+          ? t(
+              'Save the current plug-in settings for this kit number. The pad layout stays the same.',
+              'Speichere die aktuellen Plug-in-Einstellungen für diese Kitnummer. Der Aufbau bleibt gleich.',
+            )
+          : t(
+              'Load an instrument to link its settings to this kit number. The pad layout stays the same.',
+              'Lade ein Instrument, um seine Einstellungen mit dieser Kitnummer zu verknüpfen. Der Aufbau bleibt gleich.',
+            )
+      }</div>
+    </div>
+    ${btn(
+      'vstKitAuto',
+      t('Load preset on kit change', 'Preset beim Kitwechsel laden') + toggle(enabled),
+      '',
+      'viKitAuto',
+      '',
+      !slots,
+      'role="switch" aria-checked="' + enabled + '"',
+    )}
+    <div class="note">${t(
+      'Loading a preset discards unsaved plug-in changes. Kits without a link keep the current sound.',
+      'Beim Laden gehen ungespeicherte Änderungen im Plug-in verloren. Ohne Zuordnung bleibt der Klang erhalten.',
+    )}</div>
+    <div class="viKitFolder">
+      <div class="row">
+        ${btn('studio', ico('folder') + t('Kits & layouts', 'Kits & Aufbauten'), '', 'plain', '', !!slots?.busy)}
+        ${ib('vstKitRefresh', 'reload', t('Refresh kit links', 'Kit-Zuordnungen aktualisieren'), '', !slots || slots.busy)}
+      </div>
+      <small tabindex="0">${esc(slots?.folder || '—')}</small>
+      ${
+        warning
+          ? '<div class="note viWarning" role="alert">' + esc(warning) + '</div>'
+          : '<div class="note">' +
+            t(
+              'To sync presets, use the same OneDrive folder and kit numbers on both PCs.',
+              'Verwende für die Synchronisierung auf beiden PCs denselben OneDrive-Ordner und dieselben Kitnummern.',
+            ) +
+            '</div>'
+      }
+    </div>
+  </div>`
 }
 function paintInstrument() {
   if (!dlg.open || !dlg.classList.contains('vstPanel')) return
@@ -221,9 +315,31 @@ function paintInstrument() {
           !viCanLoad(),
         )) +
     '</div></section>' +
-    '<section class="viCompare"><h3>' +
-    t('Host latency · A/B', 'Host-Latenz · A/B') +
-    '</h3>' +
+    '<section class="viCompare"><div class="seg viSwitch">' +
+    btn(
+      'vstKits',
+      ico('kit') + t('Kit presets', 'Kit-Presets'),
+      '',
+      vi.showLatency ? '' : 'active',
+      '',
+      false,
+      'aria-pressed="' + !vi.showLatency + '"',
+    ) +
+    btn(
+      'vstTiming',
+      ico('wave') + t('Host latency · A/B', 'Host-Latenz · A/B'),
+      '',
+      vi.showLatency ? 'active' : '',
+      '',
+      false,
+      'aria-pressed="' + vi.showLatency + '"',
+    ) +
+    '</div>' +
+    (vi.showLatency ? viTimingPane() : viKitPane()) +
+    '</section>'
+}
+function viTimingPane() {
+  return (
     '<div class="note">' +
     t(
       'Time from the MIDI bridge to the scheduled sample in the audio block, including its offset. Excludes pad, plug-in, driver and speaker latency.',
@@ -238,7 +354,8 @@ function paintInstrument() {
       'Play the same pattern with the same preset and devices on each host. Unload to switch. Loading resets only the selected host’s results.',
       'Spiele dasselbe Muster mit identischem Preset und denselben Geräten. Zum Wechseln entladen. Beim Laden beginnt für diesen Host ein neuer Lauf.',
     ) +
-    '</div></section>'
+    '</div>'
+  )
 }
 function viRefresh() {
   paintInstrument()
@@ -248,10 +365,27 @@ function viRefresh() {
 function instrumentAction(a) {
   switch (a) {
     case 'vst':
+      vi.showLatency = false
       modal(t('Live instrument', 'Live-Instrument'), '', 'vstPanel')
       paintInstrument()
       if (!viActive()) sendHost('vstList')
+      return window.kitInstruments?.refresh()
+    case 'vstKitRefresh':
+      return window.kitInstruments?.refresh()
+    case 'vstKits':
+    case 'vstTiming':
+      vi.showLatency = a === 'vstTiming'
+      paintInstrument()
+      dlg.querySelector('[data-do="' + a + '"]')?.focus()
       break
+    case 'vstKitSave':
+      return window.kitInstruments?.save()
+    case 'vstKitLoad':
+      return window.kitInstruments?.recall()
+    case 'vstKitRemove':
+      return window.kitInstruments?.remove()
+    case 'vstKitAuto':
+      return window.kitInstruments?.setEnabled(!window.kitInstruments.enabled)
     case 'vstRefresh':
       sendHost('vstList')
       break
@@ -261,6 +395,7 @@ function instrumentAction(a) {
     case 'vstStartPreset':
     case 'vstStart': {
       if (!viCanLoad()) return
+      window.kitInstruments?.cancel()
       if (window.usbStudio?.state.online)
         return alert(t('Stop USB monitoring first.', 'Zuerst USB-Monitoring stoppen.'))
       if (S.live) vi.input = -1
@@ -274,6 +409,7 @@ function instrumentAction(a) {
       break
     }
     case 'vstStop':
+      window.kitInstruments?.cancel()
       vi.state = 'stopping'
       viRefresh()
       sendHost('vstStop')
@@ -326,7 +462,10 @@ function instrumentEvent(m) {
       m.error === 'plugin'
         ? t('Plug-in not found.', 'Plug-in nicht gefunden.')
         : m.error === 'host'
-          ? t('Place VST3-Host.exe next to the editor and try again.', 'VST3-Host.exe neben die Editor-EXE legen und erneut laden.')
+          ? t(
+              'Place VST3-Host.exe next to the editor and try again.',
+              'VST3-Host.exe neben die Editor-EXE legen und erneut laden.',
+            )
           : m.error === 'output'
             ? t(
                 'Reconnect the saved audio output and try again.',
@@ -336,7 +475,8 @@ function instrumentEvent(m) {
                 'The saved VSTi settings are missing or damaged.',
                 'Gespeicherte VSTi-Einstellungen fehlen oder sind beschädigt.',
               )
-    alert(t('Layout loaded. VSTi unchanged. ', 'Aufbau geladen. VSTi unverändert. ') + issue)
+    const target = m.kitSlot ? 'Kit ' + m.kitSlot + ' · ' : t('Layout loaded. ', 'Aufbau geladen. ')
+    alert(target + t('VSTi unchanged. ', 'VSTi unverändert. ') + issue)
     return
   }
   if (m.type === 'vstForgetError') {
@@ -397,6 +537,7 @@ function instrumentEvent(m) {
       'MIDI-Eingang fehlt. Bildschirm-Pads nutzen oder MIDI verbinden.',
     )
   if (vi.state !== 'loading') vi.missingInput = false
+  window.kitInstruments?.hostChanged()
   presetAudioOptions()
   viRefresh()
   if (!(dlg.open && dlg.classList.contains('vstPanel'))) {
