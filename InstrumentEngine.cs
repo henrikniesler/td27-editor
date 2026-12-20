@@ -14,24 +14,28 @@ internal sealed record InstrumentMetrics(int Rate, int Frames, int PluginSamples
 
 // Lives exclusively in the instrument child. The owner creates and disposes the
 // module and its HWND editor on the same STA. Only Read runs on the audio thread.
-internal sealed class InstrumentEngine : IDisposable
+internal sealed class InstrumentEngine : ISampleProvider, IDisposable
 {
     private readonly Action<string> error;
     private readonly object midiGate = new();
+    private readonly System.Threading.Lock outputGate = new();
     private readonly int uiThread = Environment.CurrentManagedThreadId;
-    private readonly Renderer renderer = null!;
+    private readonly Vst3Module module;
+    private Renderer renderer = null!;
+    private Renderer? standby;
+    private bool prepared, managingStandby;
     private const int OfflineFrames = 64;
     private readonly int fixedFrames;
     private readonly int outputSamples = -1;
     private MMDevice? endpoint;
     private WasapiPlayer? player;
     private AsioDevice? asio;
-    private EditorWindow? editor;
     private volatile bool disposed;
     private bool switching;
 
     public string Name { get; }
     public string Format { get; }
+    public WaveFormat WaveFormat => renderer.WaveFormat;
 
     public static string[] AsioNames()
     {
@@ -46,11 +50,16 @@ internal sealed class InstrumentEngine : IDisposable
         this.error = error;
         try
         {
+            if (!Path.IsPathFullyQualified(path) || !path.EndsWith(".vst3", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Select a local VST3 instrument.");
+            // Both instances share a single factory and DLL lifetime. Exiting
+            // the standby instance must never unload the active one's module.
+            module = Vst3Module.Load(path);
             if (output == "offline")
             {
                 // Test harness only. Do not enumerate or open a playback device.
                 fixedFrames = OfflineFrames;
-                renderer = new Renderer(path, 48000, volume, restorePath);
+                renderer = new Renderer(module, 48000, volume, restorePath);
                 Name = renderer.Plugin.ClassInfo.Name;
                 Format = $"Offline · 48000 Hz · {fixedFrames} frames";
             }
@@ -60,9 +69,9 @@ internal sealed class InstrumentEngine : IDisposable
                 if (!AsioNames().Contains(driver, StringComparer.OrdinalIgnoreCase))
                     throw new ArgumentException("ASIO driver not found.");
                 asio = AsioDevice.Open(driver);
-                renderer = new Renderer(path, asio.CurrentSampleRate, volume, restorePath);
+                renderer = new Renderer(module, asio.CurrentSampleRate, volume, restorePath);
                 Name = renderer.Plugin.ClassInfo.Name;
-                asio.InitPlayback(new AsioPlaybackOptions { Source = renderer.ToWaveProvider() });
+                asio.InitPlayback(new AsioPlaybackOptions { Source = this.ToWaveProvider() });
                 fixedFrames = asio.FramesPerBuffer;
                 outputSamples = asio.OutputLatencySamples;
                 asio.Stopped += OnStopped;
@@ -85,9 +94,9 @@ internal sealed class InstrumentEngine : IDisposable
                 if (latencyMs <= 10) builder.WithLowLatency();
                 player = builder.Build();
                 int rate = player.DeviceMixFormat.SampleRate;
-                renderer = new Renderer(path, rate, volume, restorePath);
+                renderer = new Renderer(module, rate, volume, restorePath);
                 Name = renderer.Plugin.ClassInfo.Name;
-                player.Init(renderer.ToWaveProvider());
+                player.Init(this.ToWaveProvider());
                 player.PlaybackStopped += OnStopped;
                 Format = $"WASAPI · {player.DeviceFriendlyName} · {rate} Hz · {player.LatencyMilliseconds} ms" +
                     $" · VST3 ≤ {renderer.Plugin.MaxBlockSize} frames";
@@ -116,11 +125,7 @@ internal sealed class InstrumentEngine : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         if (Environment.CurrentManagedThreadId != uiThread)
             throw new InvalidOperationException("Open the editor on its owning UI thread.");
-        if (editor is null || editor.IsDisposed)
-            editor = new EditorWindow(renderer.Plugin, Name);
-        if (editor.WindowState == FormWindowState.Minimized) editor.WindowState = FormWindowState.Normal;
-        if (!editor.Visible) editor.Show();
-        editor.Activate();
+        if (!managingStandby && !switching) renderer.ShowEditor();
     }
 
     public void SavePreset(string path)
@@ -128,16 +133,86 @@ internal sealed class InstrumentEngine : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         if (Environment.CurrentManagedThreadId != uiThread)
             throw new InvalidOperationException("Save on the instrument's UI thread.");
-        if (switching) throw new InvalidOperationException("A preset change is in progress.");
+        if (switching || managingStandby) throw new InvalidOperationException("A preset change is in progress.");
         renderer.SavePreset(path);
+    }
+
+    private bool CanChangePreset()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (Environment.CurrentManagedThreadId != uiThread)
+            throw new InvalidOperationException("Change presets on the instrument's UI thread.");
+        return !switching && !managingStandby;
+    }
+
+    public bool PreparePreset(string path)
+    {
+        if (!CanChangePreset()) return false;
+        prepared = false;
+        managingStandby = true;
+        try
+        {
+            // The STA owns the standby instance. Its private, muted render
+            // blocks never reach the hardware or the active MIDI queue.
+            var next = new PresetState(renderer.Plugin).Read(path);
+            bool fresh = standby == null;
+            standby ??= new Renderer(module, WaveFormat.SampleRate, 0, cls: renderer.Plugin.ClassInfo);
+            if (!standby.LoadPreset(next, offline: true)) return false;
+            standby.Prime(fresh);
+            prepared = true;
+            return true;
+        }
+        catch (Exception)
+        {
+            // A second instance is optional. Losing it must never stop the
+            // live instance or resurrect an earlier preparation.
+            ReleaseStandby();
+            return false;
+        }
+        finally { managingStandby = false; }
+    }
+
+    public bool ActivatePreset()
+    {
+        if (!CanChangePreset() || !prepared || standby == null) return false;
+        managingStandby = true;
+        try
+        {
+            // Keep window management, I/O, plug-in calls and disposal outside
+            // the handoff. The outgoing instance stays parked for the next kit.
+            renderer.HideEditor();
+            lock (outputGate)
+            lock (midiGate)
+            {
+                standby.TakeOver(renderer);
+                (renderer, standby) = (standby, renderer);
+                prepared = false;
+            }
+            return true;
+        }
+        finally { managingStandby = false; }
+    }
+
+    public void DiscardPreset()
+    {
+        if (!CanChangePreset()) return;
+        managingStandby = true;
+        try { ReleaseStandby(); }
+        finally { managingStandby = false; }
+    }
+
+    private void ReleaseStandby()
+    {
+        prepared = false;
+        var old = standby;
+        standby = null;
+        old?.Dispose();
     }
 
     public bool LoadPreset(string path)
     {
-        ObjectDisposedException.ThrowIf(disposed, this);
-        if (Environment.CurrentManagedThreadId != uiThread)
-            throw new InvalidOperationException("Load on the instrument's UI thread.");
-        if (switching) return false;
+        if (!CanChangePreset()) return false;
+        prepared = false;
         // Validate and read the complete file while the old kit is still playable.
         var state = new PresetState(renderer.Plugin);
         Vst3PresetContents next;
@@ -164,18 +239,37 @@ internal sealed class InstrumentEngine : IDisposable
 
     public InstrumentMetrics GetMetrics() => renderer.GetMetrics(fixedFrames, outputSamples);
 
+    public int Read(Span<float> output)
+    {
+        // The driver stays bound to this provider. Select one instance for
+        // the entire callback and never wait for the UI in an audio callback.
+        if (!outputGate.TryEnter())
+        {
+            output.Clear();
+            return output.Length & ~1;
+        }
+        try { return renderer.Read(output); }
+        finally { outputGate.Exit(); }
+    }
+
     public float RenderOffline()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (asio != null || player != null) throw new InvalidOperationException("Playback device is active.");
         Span<float> stereo = stackalloc float[OfflineFrames * 2];
-        renderer.Read(stereo);
+        Read(stereo);
         float peak = 0;
         foreach (float sample in stereo) peak = Math.Max(peak, Math.Abs(sample));
         return peak;
     }
 
-    public void SetVolume(int volume) => renderer.SetVolume(volume);
+    public void SetVolume(int volume)
+    {
+        lock (midiGate)
+        {
+            if (!disposed) renderer.SetVolume(volume);
+        }
+    }
 
     public void Panic()
     {
@@ -210,8 +304,12 @@ internal sealed class InstrumentEngine : IDisposable
         finally
         {
             endpoint?.Dispose();
-            try { editor?.Dispose(); }
-            finally { renderer?.Dispose(); }
+            try { ReleaseStandby(); }
+            finally
+            {
+                try { renderer?.Dispose(); }
+                finally { module?.Dispose(); }
+            }
         }
     }
 
@@ -219,8 +317,8 @@ internal sealed class InstrumentEngine : IDisposable
     // directly from this provider without opening an audio endpoint.
     internal sealed class Renderer : ISampleProvider, IDisposable
     {
-        private readonly Vst3Module module;
         public Vst3Plugin Plugin { get; }
+        private EditorWindow? editor;
         private readonly Vst3InstrumentSampleProvider source;
         private readonly int channels;
         private readonly float[] scratch;
@@ -233,15 +331,13 @@ internal sealed class InstrumentEngine : IDisposable
         private bool disposed;
         public WaveFormat WaveFormat { get; }
 
-        public Renderer(string path, int rate, int volume, string? restorePath = null)
+        public Renderer(Vst3Module module, int rate, int volume, string? restorePath = null,
+            Vst3ClassInfo? cls = null)
         {
             if (rate <= 0) throw new InvalidOperationException("Invalid device sample rate.");
-            if (!Path.IsPathFullyQualified(path) || !path.EndsWith(".vst3", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("Select a local VST3 instrument.");
-            module = Vst3Module.Load(path);
             try
             {
-                var cls = module.GetClasses().FirstOrDefault(c => c.IsInstrument) ??
+                cls ??= module.GetClasses().FirstOrDefault(c => c.IsInstrument) ??
                     throw new InvalidOperationException("This module does not export a VST3 instrument.");
                 Plugin = module.CreatePlugin(cls, rate, 1024);
                 if (!Plugin.IsInstrument || Plugin.OutputChannelCount < 1)
@@ -267,6 +363,48 @@ internal sealed class InstrumentEngine : IDisposable
         }
 
         public void SetVolume(int volume) => gain = Math.Clamp(volume, 0, 100) / 100f;
+
+        public void ShowEditor()
+        {
+            if (editor is null || editor.IsDisposed)
+                editor = new EditorWindow(Plugin, Plugin.ClassInfo.Name);
+            if (editor.WindowState == FormWindowState.Minimized) editor.WindowState = FormWindowState.Normal;
+            if (!editor.Visible) editor.Show();
+            editor.Activate();
+        }
+
+        public void HideEditor()
+        {
+            if (editor is { IsDisposed: false, Visible: true }) editor.Hide();
+        }
+
+        public void Prime(bool fresh)
+        {
+            // SD3 can acknowledge the state before its first streamed samples
+            // are ready. Advance muted blocks in real time during preparation.
+            // This is a bounded head start, not a sample-readiness signal.
+            int prerollMs = new PresetState(Plugin).ContinueProcessing ? (fresh ? 150 : 35) : 0;
+            Task.Factory.StartNew(() =>
+            {
+                Span<float> stereo = stackalloc float[OfflineFrames * 2];
+                long start = Stopwatch.GetTimestamp();
+                for (int i = 0; ; i++)
+                {
+                    Read(stereo);
+                    if (i >= 3 && Stopwatch.GetElapsedTime(start).TotalMilliseconds >= prerollMs) break;
+                    if (prerollMs > 0) Thread.Sleep(1);
+                }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).GetAwaiter().GetResult();
+        }
+
+        public void TakeOver(Renderer previous)
+        {
+            // Both renderers are quiescent and MIDI is excluded here.
+            events.ContinueTiming(previous.events);
+            callbackFrames = previous.callbackFrames;
+            gain = previous.gain;
+            previous.gain = 0;
+        }
 
         public bool LoadPreset(Vst3PresetContents next, bool offline)
         {
@@ -468,8 +606,8 @@ internal sealed class InstrumentEngine : IDisposable
         {
             if (disposed) return;
             disposed = true;
-            try { Plugin?.Dispose(); }
-            finally { module.Dispose(); }
+            try { editor?.Dispose(); }
+            finally { Plugin?.Dispose(); }
         }
     }
 
@@ -753,6 +891,15 @@ internal sealed partial class InstrumentEvents : IInstrumentEvents
         hits += newHits;
         sumTicks += total;
         maxTicks = Math.Max(maxTicks, longest);
+        Interlocked.Increment(ref timingVersion);
+    }
+
+    public void ContinueTiming(InstrumentEvents previous)
+    {
+        Interlocked.Increment(ref timingVersion);
+        hits = previous.hits;
+        sumTicks = previous.sumTicks;
+        maxTicks = previous.maxTicks;
         Interlocked.Increment(ref timingVersion);
     }
 

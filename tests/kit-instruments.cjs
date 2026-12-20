@@ -18,6 +18,8 @@ const calls = [],
   timers = new Map(),
   prefs = {}
 let held,
+  release,
+  stage = 'ready',
   hold = false,
   accept = true,
   stale = false,
@@ -31,6 +33,7 @@ function host(m) {
       listeners.forEach((f) => f({ data: { type: 'studioReply', request: m.request, result, error } })),
     )
   const previous = slots.get(m.name)
+  if (m.op === 'discardStandby') return respond('discarded')
   if (m.op === 'slots')
     return respond({
       folder: 'Sync',
@@ -43,6 +46,11 @@ function host(m) {
     return respond(true)
   }
   if (stale || (previous?.revision || '') !== m.revision) return respond(null, 'Stale')
+  if (m.op === 'prepareSlot') {
+    if (stage === 'hold') release = () => respond('ready')
+    else respond(stage)
+    return
+  }
   if (m.op === 'saveSlot') {
     slots.set(m.name, entry(m.name, 'new'))
     return respond(slots.get(m.name))
@@ -56,6 +64,7 @@ function host(m) {
     'latency',
     'name',
     'op',
+    ...(m.preloaded === true ? ['preloaded'] : []),
     'request',
     'revision',
     'volume',
@@ -99,6 +108,7 @@ for (const name of [
   'layout',
   'studio',
   'kit-instruments',
+  'setlist',
 ]) {
   const filename = name + '.js'
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'ui', filename), 'utf8'), context, { filename })
@@ -226,6 +236,136 @@ async function test() {
   assert.deepEqual(recalls(), ['002', '100'])
   assert.equal(run('JSON.stringify(layout)'), pads)
   console.log('PASS | read-only kit selection and incoming Program Change, failed read keeps current preset')
+
+  const player = context.setPlayer
+  run('render=()=>setPlayer.sync()')
+  const prepared = () => calls.filter((m) => m.op === 'prepareSlot').map((m) => m.name)
+  const swaps = () => calls.filter((m) => m.op === 'recallSlot' && m.preloaded).map((m) => m.name)
+  const steps = (list) => run('db[sets[S.set]]=setData("Live",[' + list + ']);setPlayer.sync()')
+  vi.canPreload = true
+  S.tab = 'set'
+  S.live = false
+  S.kit = 0
+  calls.length = 0
+  steps([0, 1, 0, 0, 99])
+  player.toggle()
+  await flush()
+  assert.equal(prefs['studio.preloadSetVst'], 'true')
+  assert.equal(calls.length, 0, 'browsing is silent')
+  await player.advance()
+  await flush()
+  assert.equal(S.tab, 'set')
+  assert.deepEqual(recalls(), ['001'])
+  assert.deepEqual(prepared(), ['002'])
+  await player.advance()
+  await flush()
+  await player.advance()
+  await flush()
+  assert.deepEqual(swaps(), ['002', '001'])
+  assert.deepEqual(prepared(), ['002', '001', '100'])
+  await player.advance()
+  await flush()
+  assert.equal(recalls().length, 3, 'repeating a step keeps the instance')
+  slots.set('100', entry('100', 'cloud-update'))
+  await player.advance()
+  await flush()
+  assert.equal(S.kit, 99)
+  assert.deepEqual(swaps(), ['002', '001'], 'a new revision uses a normal load')
+  assert.equal(calls.filter((m) => m.op === 'recallSlot').at(-1).revision, 'cloud-update')
+  assert.equal(calls.at(-1).op, 'discardStandby')
+  console.log('PASS | set-list playhead, duplicate occurrences, repeated steps, stale revision, end of list')
+
+  calls.length = 0
+  stage = 'hold'
+  steps([0, 1, 99])
+  await player.play(0)
+  await flush()
+  assert(player.working && release)
+  await player.advance()
+  await flush()
+  assert.deepEqual(recalls(), ['001'])
+  stage = 'ready'
+  release()
+  await flush()
+  assert.deepEqual(swaps(), ['002'])
+  assert.deepEqual(prepared(), ['002', '100'])
+  steps([0, 1, 2, 99])
+  await flush()
+  assert(!player.expected(99), 'next slot changed to one without a link')
+  assert.equal(calls.at(-1).op, 'discardStandby')
+  stage = 'failed'
+  steps([0, 1, 99])
+  await flush()
+  await player.advance()
+  await flush()
+  assert.deepEqual(swaps(), ['002'])
+  assert.deepEqual(recalls(), ['001', '002', '100'])
+  console.log('PASS | early Next waits, reorder, unlinked and rejected preparations, normal fallback')
+
+  calls.length = 0
+  stage = 'hold'
+  await player.play(0)
+  await flush()
+  await player.advance()
+  await player.advance()
+  await flush()
+  stage = 'ready'
+  release()
+  await flush()
+  assert.deepEqual(swaps(), [], 'skipped kit must not become audible')
+  assert.deepEqual(recalls(), ['001', '100'])
+  vi.canPreload = false
+  await player.play(0)
+  await flush()
+  assert.deepEqual(prepared(), ['002'], 'legacy host receives no prepare command')
+  vi.canPreload = true
+  api.hostChanged()
+  await flush()
+  assert(player.expected(1))
+  player.toggle()
+  await flush()
+  assert.equal(calls.at(-1).op, 'discardStandby')
+  assert(!player.expected(1))
+  console.log('PASS | rapid skips, older host and opt-out release')
+
+  S.live = true
+  run('liveKit=0')
+  player.toggle()
+  await flush()
+  assert(player.expected(1))
+  let finish
+  link.fetch = () => new Promise((resolve) => { finish = resolve })
+  run('followKit(1)')
+  await flush()
+  assert(link.busy && finish)
+  assert.deepEqual(swaps(), ['002'], 'confirmed hardware switch need not wait for the full parameter dump')
+  finish(run('makeKit(1)'))
+  await flush()
+  assert.deepEqual(swaps(), ['002'])
+  assert.equal(S.tab, 'set')
+  assert(player.expected(99))
+  assert.equal(run('JSON.stringify(layout)'), pads)
+  console.log('PASS | MIDI Program Change activates standby during the kit read, without any outgoing writes')
+
+  stage = 'hold'
+  player.invalidate()
+  await flush()
+  const before = recalls().length
+  run('followKit(99)')
+  await flush()
+  assert(link.busy && player.working)
+  run('followKit(0)')
+  stage = 'ready'
+  release()
+  await flush()
+  assert.equal(recalls().length, before, 'a superseded hardware step must stay silent')
+  link.fetch = async () => run('makeKit(0)')
+  finish(run('makeKit(99)'))
+  await flush()
+  await flush()
+  assert.equal(S.kit, 0)
+  assert.deepEqual(recalls().slice(before), ['001'])
+  console.log('PASS | later Program Change supersedes a pending standby during a slow kit read')
 }
 test().catch((e) => {
   console.error(e)

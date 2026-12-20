@@ -550,7 +550,13 @@ async function act(a, x, e) {
       render()
       break
     case 'goStep':
-      return loadKit(j, true)
+      return setPlayer.play(j)
+    case 'setPreload':
+      return setPlayer.toggle()
+    case 'setAdvance':
+      return setPlayer.advance()
+    case 'setRetry':
+      return setPlayer.retry()
     case 'addStep':
       listEdit((arr) => arr.push(Number($('#stepKit').value)))
       break
@@ -769,6 +775,9 @@ document.addEventListener('keydown', (e) => {
   if (e.ctrlKey && !e.altKey && ['z', 'y', 's'].includes(e.key.toLowerCase())) {
     e.preventDefault()
     act({ z: 'undo', y: 'redo', s: 'save' }[e.key.toLowerCase()], '').catch(err)
+  } else if (e.code === 'Space' && S.tab === 'set' && setPlayer.enabled && !e.target.closest('button')) {
+    e.preventDefault()
+    if (!e.repeat) setPlayer.advance().catch(err)
   } else if (e.code === 'Space' && !e.repeat && S.tab === 'kit') {
     e.preventDefault()
     audition()

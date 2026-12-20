@@ -236,6 +236,42 @@ summary {
   font-size: 11px;
   color: var(--muted);
 }
+#setPlayer, .setInfo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#setPlayer {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 12px 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+}
+.setToggle {
+  flex-shrink: 0;
+}
+.setInfo {
+  flex: 1;
+  color: var(--muted);
+  font-size: 13px;
+  gap: 6px;
+}
+.setInfo.prepared {
+  color: #77dcbb;
+  font-weight: 600;
+}
+.step.playingStep {
+  background: #422c25;
+  box-shadow: inset 3px 0 var(--accent);
+  color: #ffad87;
+}
+.step.nextStep {
+  box-shadow: inset 3px 0 #748496;
+}
 .stepAdd {
   margin: 18px 0 10px;
 }
@@ -243,6 +279,7 @@ summary {
   min-width: 260px;
 }
 .step {
+  scroll-margin-top: 68px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--line);
   gap: 18px;

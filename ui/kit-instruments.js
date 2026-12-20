@@ -21,6 +21,7 @@ window.kitInstruments = (() => {
   function paint(list = false) {
     if (list && $('#kitList')) fillKitList()
     paintInstrument()
+    window.setPlayer?.sync()
   }
   function apply(view, slot) {
     const previous = new Map(links)
@@ -42,6 +43,7 @@ window.kitInstruments = (() => {
   }
   function libraryChanged(view) {
     if (folder !== view.folder) cancel()
+    window.setPlayer?.invalidate()
     ++scan
     // A full library scan counts invalid kits and layouts too. Only the
     // dedicated slot scan has a meaningful count for the VSTi dialog.
@@ -95,7 +97,7 @@ window.kitInstruments = (() => {
   const busy = () => !!(reading || editing || recalling || pending)
 
   async function edit(remove) {
-    if (!ready || busy() || hostBusy() || link.busy) return
+    if (!ready || busy() || window.setPlayer?.working || hostBusy() || link.busy) return
     const slot = S.kit,
       name = number(slot),
       entry = links.get(slot)
@@ -132,6 +134,7 @@ window.kitInstruments = (() => {
           ' · ' +
           (remove ? t('Preset unlinked', 'Verknüpfung gelöst') : t('Preset linked', 'Preset verknüpft')),
       )
+      window.setPlayer?.invalidate()
     } catch (e) {
       warn(e)
     } finally {
@@ -143,7 +146,7 @@ window.kitInstruments = (() => {
 
   // Keep the latest selection while the host applies a preset. A cold start
   // has a separate ready notification and needs a longer debounce.
-  function schedule(manual) {
+  function schedule(manual, confirmed = false) {
     cancel()
     if (!manual && !enabled) return
     if (usbBusy()) {
@@ -156,8 +159,8 @@ window.kitInstruments = (() => {
         )
       return
     }
-    pending = { slot: S.kit, manual }
-    if (manual) return run()
+    pending = { slot: S.kit, manual, confirmed }
+    if (manual || confirmed || window.setPlayer?.expected(S.kit)) return run()
     timer = setTimeout(
       () => {
         timer = undefined
@@ -168,9 +171,18 @@ window.kitInstruments = (() => {
     paint()
   }
   async function run() {
-    if (!pending || timer !== undefined || editing || recalling || reading || hostBusy()) return
+    if (
+      !pending ||
+      timer !== undefined ||
+      editing ||
+      recalling ||
+      reading ||
+      hostBusy() ||
+      window.setPlayer?.working
+    )
+      return
     const job = pending
-    if (job.slot !== S.kit || link.busy || usbBusy()) return cancel()
+    if (job.slot !== S.kit || (link.busy && !job.confirmed) || usbBusy()) return cancel()
     // Refresh on selection to pick up completed OneDrive syncs. Never let a
     // delayed scan or an already superseded host request win the race.
     if (!job.manual && !job.scanned) {
@@ -189,7 +201,8 @@ window.kitInstruments = (() => {
     error = ''
     paint()
     try {
-      await studioFiles.recallSlot(entry)
+      const preloaded = window.setPlayer?.take(entry, folder)
+      await studioFiles.recallSlot(entry, preloaded)
     } catch (e) {
       if (pending === job) warn(e)
     } finally {
@@ -204,6 +217,9 @@ window.kitInstruments = (() => {
       return enabled
     },
     get busy() {
+      return busy() || !!window.setPlayer?.working
+    },
+    get selecting() {
       return busy()
     },
     get ready() {
@@ -226,7 +242,11 @@ window.kitInstruments = (() => {
     save: () => edit(false),
     remove: () => edit(true),
     recall: () => schedule(true),
-    follow: () => schedule(false),
-    hostChanged: run,
+    follow: (confirmed) => schedule(false, confirmed),
+    resume: run,
+    hostChanged() {
+      window.setPlayer?.hostChanged()
+      return run()
+    },
   }
 })()

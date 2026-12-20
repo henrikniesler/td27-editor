@@ -158,7 +158,7 @@ function renderStatus() {
     btn('usb', ico('wave', 15) + (window.usbStudio?.state.online ? 'USB · MON' : 'USB Audio'), '',
       'usbLaunch ' + (window.usbStudio?.state.online ? 'online' : '')) +
     btn('monitor', 'MIDI  ↓ ' + link.inCount + '   ↑ ' + link.outCount, '', 'plain') +
-    '<span class="split"></span>v0.27.0'
+    '<span class="split"></span>v0.28.0'
   let busyEl = $('#busy')
   if (link.busy && !busyEl) {
     busyEl = document.createElement('div')
@@ -178,6 +178,7 @@ function render() {
   let scrollers = $$('[data-scroll]'),
     loc = Object.fromEntries(scrollers.map((n) => [n.dataset.scroll, n.scrollTop]))
   prep()
+  window.setPlayer?.sync()
   document.documentElement.lang = S.lang
   renderNav()
   renderBar()
@@ -647,6 +648,7 @@ function setView() {
     S.set +
     '">' +
     head(esc(name) + ' · ' + steps.length + ' / 32', ib('listName', 'edit', t('Rename', 'Umbenennen'))) +
+    '<div id="setPlayer"></div>' +
     '<p class="note">' +
     t('Drag steps to reorder. Press ▶ to select a kit.', 'Schritte zum Sortieren ziehen. ▶ wählt das Kit.') +
     '</p>' +
@@ -676,7 +678,7 @@ function setView() {
           ' &nbsp; ' +
           esc(titleOf(id)) +
           '</strong><div class="space"></div>' +
-          ib('goStep', 'play', t('Select kit', 'Kit auswählen'), id) +
+          ib('goStep', 'play', t('Select kit', 'Kit auswählen'), i) +
           ib('moveUp', 'up', t('Move up', 'Nach oben'), i, i === 0 || liveLock()) +
           ib('moveDown', 'down', t('Move down', 'Nach unten'), i, i === steps.length - 1 || liveLock()) +
           ib('removeStep', 'close', t('Remove', 'Entfernen'), i, liveLock()) +

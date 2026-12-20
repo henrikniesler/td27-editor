@@ -408,18 +408,26 @@ async function refresh(addrs, reset = true) {
     if (reset) resetHistory()
   })
 }
-async function loadKit(i, program = false) {
+async function loadKit(i, program = false, step = -1) {
   if (!kits[i] || link.busy) return
-  const switching = i !== S.kit
+  const player = window.setPlayer
+  const position = player?.position(i, step) ?? -1
+  const setPlayback = position >= 0 && player.enabled && window.kitInstruments?.enabled
+  const switching = i !== S.kit || (setPlayback && !player.started)
   if (switching) window.kitInstruments?.cancel()
-  let tab = ['samples', 'set'].includes(S.tab) ? 'kit' : S.tab
-  if (!S.live) {
+  let tab = S.tab === 'set' && position >= 0 ? 'set' : ['samples', 'set'].includes(S.tab) ? 'kit' : S.tab
+  function selected() {
+    player?.select(position, i)
     changeContext(i, tab)
+  }
+  if (!S.live) {
+    selected()
     if (switching) window.kitInstruments?.follow()
     return
   }
   const session = guard
-  let loaded = false
+  let loaded = false,
+    followed = false
   await busy(t('Reading kit', 'Lese Kit'), async () => {
     if (program && link.arm) {
       link.send([192 + link.ch, i])
@@ -431,15 +439,31 @@ async function loadKit(i, program = false) {
           t('Kit unchanged. Check Program Change RX.', 'Kit unverändert. Program Change RX prüfen.'),
         )
     }
+    // A confirmed Program Change or an explicit PC-only set step can play
+    // while the much larger TD-27 parameter dump is still arriving.
+    if (
+      setPlayback &&
+      switching &&
+      tab === 'set' &&
+      (liveKit === i || (program && !link.arm && step >= 0)) &&
+      player.expected(i) &&
+      (queuedKit === undefined || queuedKit === i) &&
+      session === guard &&
+      !link.cancel
+    ) {
+      selected()
+      window.kitInstruments.follow(true)
+      followed = true
+    }
     let d = await link.fetch(kits[i].all, progress)
     Object.assign(db, d)
     resetHistory()
-    changeContext(i, tab)
+    if (!followed) selected()
     loaded = true
   })
   // A later Program Change may already be reading the next kit. Follow
   // only completed selections, never batch recorder or transfer reads.
-  if (switching && loaded && session === guard && S.live && S.kit === i && !link.busy)
+  if (!followed && switching && loaded && session === guard && S.live && S.kit === i && !link.busy)
     window.kitInstruments?.follow()
 }
 function closeLink() {
@@ -532,8 +556,12 @@ link.onEdit = (a, v) => {
 function followKit(i) {
   if (learnSession && i !== liveKit) endPadLearn()
   liveKit = i
-  if (link.busy) queuedKit = i
-  else if (i !== S.kit) loadKit(i, false)
+  if (link.busy) {
+    queuedKit = i
+    // A newer hardware step supersedes even an early standby switch that
+    // is still waiting for the foreground slot or the plug-in.
+    if (i !== S.kit && window.setPlayer?.started) window.kitInstruments?.cancel()
+  } else if (i !== S.kit) loadKit(i, false)
   else renderStatus()
 }
 link.onVoice = (b) => {

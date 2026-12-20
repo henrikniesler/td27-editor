@@ -59,6 +59,7 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, 
         test ? null : Path.Combine(local, "studio-folder.json"));
     public bool Working { get; private set; }
     int recallGeneration;
+    Task? standbyWork;
 
     internal static string Explain(Exception e, bool de) => e switch
     {
@@ -113,6 +114,21 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, 
                 return;
             }
             if (Working || capturing) throw new IOException(de ? "Editor beschäftigt." : "Editor busy.");
+            // Loading a second instance can take seconds. Keep the editor,
+            // playback, normal file reads and window close available meanwhile.
+            if (op is "prepareSlot" or "discardStandby")
+            {
+                if (test || standbyWork != null) throw new InvalidOperationException();
+                Task<string> operation = op == "prepareSlot"
+                    ? instrument.PrepareSlot(library.Store, Text("name"), Text("revision"), usbBusy)
+                    : Discard();
+                standbyWork = operation;
+                string status;
+                try { status = await operation; }
+                finally { standbyWork = null; }
+                if (!owner.IsDisposed) reply(new { type = "studioReply", request, result = status });
+                return;
+            }
             Working = started = true;
             object? result;
             string mode = data.TryGetProperty("mode", out var value) ? value.GetString() ?? "none" : "none";
@@ -133,15 +149,18 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, 
             else if (op is "recall" or "recallSlot" or "saveSlot" || (op == "save" && mode is "live" or "local"))
             {
                 if (test) throw new PresetUnavailableException("Test mode");
+                int generation = recallGeneration;
+                if (standbyWork != null) await standbyWork.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing |
+                    ConfigureAwaitOptions.ContinueOnCapturedContext);
                 if (op is "recall" or "recallSlot")
                 {
                     int Number(string key, int fallback) =>
                         data.TryGetProperty(key, out var item) && item.TryGetInt32(out int n) ? n : fallback;
-                    int generation = recallGeneration;
                     result = await instrument.RecallShared(library.Store, Text("name"), Text("revision"),
                         connected, usbBusy, Number("volume", 35), Number("latency", 20), de,
                         op == "recallSlot" ? "slot" : "layout",
-                        () => op == "recallSlot" && generation != recallGeneration);
+                        () => op == "recallSlot" && generation != recallGeneration,
+                        useStandby: data.TryGetProperty("preloaded", out var preload) && preload.ValueKind == JsonValueKind.True);
                 }
                 else if (op == "saveSlot")
                     result = await instrument.SharePreset(library.Store, Text("name"), Text("revision"),
@@ -172,4 +191,6 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, 
         }
         finally { if (started) Working = false; }
     }
+
+    async Task<string> Discard() => await instrument.DiscardStandby() ? "discarded" : "failed";
 }

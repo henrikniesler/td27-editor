@@ -158,6 +158,41 @@ internal sealed partial class LiveInstrument
             Console.WriteLine($"PASS | {host} | linked kits 001 → 002 → 001 in the same child {pid} and editor generation");
         restarts = 0;
         changes.Clear();
+        if (player.bridge.CanPreload)
+        {
+            Task<string> Prepare(StudioStore store, StudioStore.Entry e) =>
+                player.PrepareSlot(store, e.name, e.revision, () => false);
+            if (await Prepare(home, kit2) != "untrusted" ||
+                await player.PrepareSlot(laptop, kit2.name, kit2.revision, () => true) != "unavailable")
+                throw new InvalidOperationException("Standby bypassed folder trust or USB isolation.");
+            foreach (var e in new[] { kit2, kit1 })
+            {
+                var watch = Stopwatch.StartNew();
+                if (await Prepare(laptop, e) != "ready" || changes.Count != 0)
+                    throw new InvalidOperationException("Standby did not prepare silently.");
+                var prepareMs = watch.Elapsed.TotalMilliseconds;
+                CheckPlayer();
+                watch.Restart();
+                if (!await player.RecallShared(laptop, e.name, e.revision, () => true, () => false,
+                        35, 40, false, "slot", useStandby: true) ||
+                    changes.Count != 1 || changes[0] != (e.name, "ready") || player.prepared != null ||
+                    player.bridge.ChildProcessId != pid || player.generation != token || restarts != 0)
+                    throw new InvalidOperationException("Prepared slot did not switch in place.");
+                Console.WriteLine($"TIME | {host} slot {e.name} | prepare {prepareMs:F1} ms, activate with binding check {watch.Elapsed.TotalMilliseconds:F1} ms");
+                CheckPlayer();
+                changes.Clear();
+            }
+            if (await Prepare(laptop, kit2) != "ready") throw new InvalidOperationException("Preload failed.");
+            try
+            {
+                int checks = 0;
+                await player.RecallShared(laptop, kit2.name, kit2.revision, () => true, () => false, 35, 40,
+                    false, "slot", () => ++checks > 1, useStandby: true);
+                throw new InvalidOperationException("Superseded standby activated.");
+            }
+            catch (OperationCanceledException) { }
+            Console.WriteLine($"PASS | {host} | set list 001 → 002 → 001, trust, USB, mute, cancellation and staging");
+        }
         try
         {
             // Model a newer selection arriving while the target file is being staged.
@@ -172,13 +207,15 @@ internal sealed partial class LiveInstrument
         laptop.RemoveSlot(kit2.name, kit2.revision);
         try
         {
-            await player.RecallShared(laptop, kit2.name, kit2.revision, () => true, () => false, 35, 40, false, kind: "slot");
+            await player.RecallShared(laptop, kit2.name, kit2.revision, () => true, () => false, 35, 40, false,
+                kind: "slot", useStandby: true);
             throw new InvalidOperationException("Stale kit link accepted.");
         }
         catch (Exception ex) when (ex is StudioConflictException or PresetUnavailableException) { }
         CheckPlayer();
         if (player.generation != token || player.bridge.ChildProcessId != pid || changes.Count != 0 || restarts != 0)
             throw new InvalidOperationException("Stale link interrupted playback.");
+        await player.DiscardStandby();
         int distinct = kit1.instrument == kit2.instrument ? 1 : 2;
         Console.WriteLine($"PASS | synced slots 001 → 002 → 001 ({distinct} distinct preset files), staged digests, local host and mute, superseded and stale links rejected");
     }

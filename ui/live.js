@@ -5,6 +5,7 @@ const vi = {
   state: 'stopped',
   switching: '',
   canLoadPreset: false,
+  canPreload: false,
   host: 'naudio',
   nativeAvailable: false,
   showLatency: false,
@@ -455,6 +456,7 @@ function instrumentEvent(m) {
   }
   if (m.type === 'vstCaptured') return receiveCapture(m)
   if (m.type === 'vstRestore') {
+    window.setPlayer?.invalidate()
     const { plugin, output, input, latency, volume, missingInput } = m
     Object.assign(vi, {
       state: 'loading',
@@ -547,6 +549,7 @@ function instrumentEvent(m) {
   if (m.type !== 'vst') return
   vi.switching = ''
   vi.canLoadPreset = m.state === 'ready' && !!m.canLoadPreset
+  vi.canPreload = m.state === 'ready' && !!m.canPreload
   if (m.state === 'ready' && vi.state !== 'ready') vi.runs[vi.host] = null
   Object.assign(vi, { state: m.state, name: m.name || '', format: m.format || '', error: m.error || '' })
   if (vi.state === 'ready' && vi.missingInput)

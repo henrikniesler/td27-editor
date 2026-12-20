@@ -289,8 +289,16 @@ const studioFiles = (() => {
     slots: (name) => rpc('slots', name ? { name } : {}),
     saveSlot: (name, revision) => rpc('saveSlot', { name, revision }),
     removeSlot: ({ name, revision }) => rpc('removeSlot', { name, revision }),
-    recallSlot: ({ name, revision }) =>
-      rpc('recallSlot', { name, revision, volume: vi.volume, latency: vi.latency }),
+    recallSlot: ({ name, revision }, preloaded = false) =>
+      rpc('recallSlot', {
+        name,
+        revision,
+        volume: vi.volume,
+        latency: vi.latency,
+        ...(preloaded ? { preloaded } : {}),
+      }),
+    prepareSlot: ({ name, revision }) => rpc('prepareSlot', { name, revision }),
+    discardStandby: () => rpc('discardStandby'),
     cancelSlot: () => rpc('cancelSlot'),
     index,
     pick,

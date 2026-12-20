@@ -16,12 +16,14 @@ internal sealed class InstrumentBridge : IDisposable
     const string NonceVariable = "TD27_PRIVATE_INSTRUMENT_SESSION";
     const string PipePrefix = "TD27-Instrument-";
     const int MaxFrame = 65536;
-    const byte Silence = 1, OpenUI = 2, Volume = 3, Ping = 4, Save = 5, Load = 6;
+    const byte Silence = 1, OpenUI = 2, Volume = 3, Ping = 4, Save = 5, Load = 6,
+        Prepare = 7, Activate = 8, Discard = 9;
     static string NativePath => Path.Combine(Path.GetDirectoryName(Environment.ProcessPath!)!, "VST3-Host.exe");
     internal static bool NativeAvailable => File.Exists(NativePath);
     sealed record Settings(string Path, string Output, int Latency, int Volume, string? RestorePath, string Host, int Protocol = 1);
     sealed record Report(string State, string Name = "", string Format = "", string Error = "", long RequestId = 0,
-                         InstrumentMetrics? Metrics = null, float Peak = -1, bool CanLoadPreset = false);
+                         InstrumentMetrics? Metrics = null, float Peak = -1, bool CanLoadPreset = false,
+                         bool CanPreload = false);
     const int CommandBytes = 12; // little endian packed MIDI/control + Windows performance counter
     readonly record struct Command(uint Word, byte[]? Payload = null, long Timestamp = 0);
     sealed record PresetRequest(long Id, string Path);
@@ -74,7 +76,7 @@ internal sealed class InstrumentBridge : IDisposable
         public int Gain = settings.Volume;
         public long NextRequestId;
         public PendingPreset? Preset;
-        public bool CanLoadPreset;
+        public bool CanLoadPreset, CanPreload, IsSuperiorDrummer;
 #if TD27_HOST_TEST
         public int ChildProcessId;
 #endif
@@ -137,6 +139,7 @@ internal sealed class InstrumentBridge : IDisposable
     }
     public void Panic() => current?.Post(Silence);
     public bool CanLoadPreset => current is { Ready: true, CanLoadPreset: true };
+    public bool CanPreload => current is { Ready: true, CanPreload: true };
 #if TD27_HOST_TEST
     internal int ChildProcessId => current?.ChildProcessId ?? 0;
     // Queue a single device-free render behind the commands under test.
@@ -151,6 +154,9 @@ internal sealed class InstrumentBridge : IDisposable
     }
 
     public Task<bool> LoadPresetAsync(string path) => RequestPreset(Load, path);
+    public Task<bool> PreparePresetAsync(string path) => RequestPreset(Prepare, path);
+    public Task<bool> ActivatePresetAsync() => RequestPreset(Activate, "standby");
+    public Task<bool> DiscardPresetAsync() => RequestPreset(Discard, "standby");
 
     async Task<bool> RequestPreset(byte command, string path)
     {
@@ -159,7 +165,10 @@ internal sealed class InstrumentBridge : IDisposable
             throw new InvalidOperationException("No instrument is ready.");
         if (command == Load && !s.CanLoadPreset)
             throw new InvalidOperationException("The selected host does not support live preset changes.");
-        if (!PresetPath(path)) throw new ArgumentException("Expected an absolute .vstpreset path.");
+        if (command >= Prepare && !s.CanPreload)
+            throw new InvalidOperationException("The selected host does not support a standby instrument.");
+        if (command is not (Activate or Discard) && !PresetPath(path))
+            throw new ArgumentException("Expected an absolute .vstpreset path.");
         var pending = new PendingPreset(Interlocked.Increment(ref s.NextRequestId), command);
         if (Interlocked.CompareExchange(ref s.Preset, pending, null) != null)
             throw new InvalidOperationException("A preset operation is already in progress.");
@@ -170,8 +179,13 @@ internal sealed class InstrumentBridge : IDisposable
             byte[] payload = Frame(new PresetRequest(pending.Id, path));
             if (!s.Ready || s.Exit.IsCancellationRequested || !s.Commands.Writer.TryWrite(new(command, payload)))
                 throw new InvalidOperationException("Instrument stopped or command queue full.");
-            return await pending.Result.Task.WaitAsync(TimeSpan.FromSeconds(command == Load ? 120 : 15),
+            bool success = await pending.Result.Task.WaitAsync(TimeSpan.FromSeconds(command == Save ? 15 : 120),
                 s.Exit.Token).ConfigureAwait(false);
+            // SD3 can defer part of sample loading until its STA returns to the
+            // message loop. Give it idle time before advertising standby.
+            if (success && command == Prepare && s.IsSuperiorDrummer)
+                await Task.Delay(450, s.Exit.Token).ConfigureAwait(false);
+            return success;
         }
         catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
         {
@@ -237,7 +251,8 @@ internal sealed class InstrumentBridge : IDisposable
             name = PublicText(name,"VST3");
             format = PublicText(format,"");
             error = PublicText(error,"VST host failed. Check the plug-in, preset and audio device.");
-            try { notify(new { type = "vst", state, name, format, error, canLoadPreset = s.CanLoadPreset }); }
+            try { notify(new { type = "vst", state, name, format, error,
+                canLoadPreset = s.CanLoadPreset, canPreload = s.CanPreload }); }
             catch (Exception) { /* Editor is closing. */ }
         }
     }
@@ -368,6 +383,9 @@ internal sealed class InstrumentBridge : IDisposable
                 name = report.Name ?? ""; format = report.Format ?? "";
                 io.CancelAfter(Timeout.Infinite);
                 s.CanLoadPreset = report.CanLoadPreset;
+                s.CanPreload = report.CanPreload;
+                s.IsSuperiorDrummer = name.Equals("Superior Drummer 3", StringComparison.OrdinalIgnoreCase) ||
+                    Path.GetFileNameWithoutExtension(s.Options.Path).Equals("Superior Drummer 3", StringComparison.OrdinalIgnoreCase);
                 s.Ready = true;
                 if (Volatile.Read(ref s.Gain) != s.Options.Volume)
                     s.Post((uint)(Volume | (Volatile.Read(ref s.Gain) << 8)));
@@ -388,12 +406,21 @@ internal sealed class InstrumentBridge : IDisposable
                         // owns the longer deadline and stops the session on timeout.
                         report = await read.ConfigureAwait(false);
                     }
-                    if (report.State is "saved" or "saveFailed" or "loaded" or "loadFailed")
+                    byte command = report.State switch
+                    {
+                        "saved" or "saveFailed" => Save,
+                        "loaded" or "loadFailed" => Load,
+                        "prepared" or "prepareFailed" => Prepare,
+                        "activated" or "activateFailed" => Activate,
+                        "discarded" or "discardFailed" => Discard,
+                        _ => 0
+                    };
+                    if (command != 0)
                     {
                         var pending = Volatile.Read(ref s.Preset);
-                        byte command = report.State is "loaded" or "loadFailed" ? Load : Save;
                         if (pending != null && pending.Id == report.RequestId && pending.Command == command)
-                            pending.Result.TrySetResult(report.State is "saved" or "loaded");
+                            pending.Result.TrySetResult(report.State is "saved" or "loaded" or
+                                "prepared" or "activated" or "discarded");
                         continue;
                     }
                     if (report.State != "alive") throw new InvalidOperationException(report.Error);
@@ -529,16 +556,31 @@ internal sealed class InstrumentBridge : IDisposable
                             });
                             break;
                         }
-                        case Load:
+                        case Load or Prepare or Activate or Discard:
                         {
+                            byte command = frame[0];
                             var request = await ReadFrame<PresetRequest>(pipe, closing.Token).ConfigureAwait(false);
                             dispatcher.BeginInvoke(() =>
                             {
                                 if (closing.IsCancellationRequested) return;
                                 try
                                 {
-                                    bool ok = PresetPath(request.Path) && engine!.LoadPreset(request.Path);
-                                    ReportToParent(new(ok ? "loaded" : "loadFailed", RequestId:request.Id));
+                                    string state;
+                                    if (command == Load)
+                                        state = PresetPath(request.Path) && engine!.LoadPreset(request.Path)
+                                            ? "loaded" : "loadFailed";
+                                    else if (command == Prepare)
+                                        state = PresetPath(request.Path) && engine!.PreparePreset(request.Path)
+                                            ? "prepared" : "prepareFailed";
+                                    else if (command == Activate)
+                                        state = request.Path == "standby" && engine!.ActivatePreset()
+                                            ? "activated" : "activateFailed";
+                                    else
+                                    {
+                                        if (request.Path == "standby") engine!.DiscardPreset();
+                                        state = request.Path == "standby" ? "discarded" : "discardFailed";
+                                    }
+                                    ReportToParent(new(state, RequestId:request.Id));
                                 }
                                 catch (Exception ex) { OnFailure(ex.Message); }
                             });
@@ -587,7 +629,7 @@ internal sealed class InstrumentBridge : IDisposable
                 {
                     engine = new InstrumentEngine(settings.Path,settings.Output,settings.Latency,settings.Volume,OnFailure,settings.RestorePath);
                     if (closing.IsCancellationRequested) return;
-                    ReportToParent(new("ready",engine.Name,engine.Format,CanLoadPreset:true));
+                    ReportToParent(new("ready",engine.Name,engine.Format,CanLoadPreset:true,CanPreload:true));
                     work = Task.Run(Receive);
                 }
                 catch (Exception e) { OnFailure(e.Message); }

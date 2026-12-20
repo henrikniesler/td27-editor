@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.27.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.28.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -130,6 +130,15 @@ The link belongs to slot 001–100. Renaming a kit or replacing its contents kee
 
 **Before a live set**, let the first kit load, confirm the local plug-in and try your actual transitions. Check **VSTi → Kit presets** for the host's switching mode. Keep the OneDrive files available offline. The editor checks only the selected slot on a switch. It verifies the preset and plug-in class before handing off the state. If several kits are selected quickly, the latest queued selection wins after any in-progress state change. SD3 keeps processing silent blocks while accepting the new preset. The loading indicator ends when the plug-in accepts the preset. It cannot measure background sample loading.
 
+### Preload the next set-list preset
+
+1. Link the presets as described above and leave **Load preset on kit change** enabled. Use NAudio or Universal Host 0.3.0 or later. Open one linked kit to approve the trusted folder on each PC.
+2. Choose **Set Lists → Preload VSTi**. Press **Start** or ▶ on any row. This first selection recalls the linked preset even if that kit is already selected. Save edits first. The switch defaults to off and is remembered on this PC.
+3. The current row is orange. **Kit 003 · Preset ready** means the second instance has accepted that preset. Use **Next**, **Space** or ▶. MIDI Program Change can also advance to the next matching entry. Choose the row explicitly to distinguish repeated kit numbers. Consecutive repeats keep playing the same kit.
+4. The editor prepares one different kit ahead while the current kit plays. An early selection waits for the pending load. The latest request wins. If the link changed, the host lacks standby support or the second instance failed, the usual recall applies. Unlinked steps keep the current sound. Turn off preloading or finish the set to release the spare instance.
+
+Allow enough RAM for two kits and try your actual transitions before performing. Switching keeps one audio device open and cuts off the old kit's tails. Reopen the plug-in window under **VSTi** if it closes. SD3 may still stream samples after accepting a preset. The indicator cannot verify every sample or guarantee gapless playback. A confirmed MIDI change can activate standby before the editor finishes fetching TD-27 parameters. Live writes still require the regular module confirmation.
+
 ### Recall a VSTi kit from OneDrive with a layout
 
 Use version 0.25 or newer on both PCs. A shared layout can start the installed drum instrument with the captured kit, including a Superior Drummer 3 kit.
@@ -233,7 +242,7 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.27.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.28.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
 **Hosts vergleichen.** NAudio bleibt Standard. Der optionale **Universal Host (C++)** ist separat im privaten Test verfügbar. Falls vorhanden, `VST3-Host.exe` neben die Editor-EXE legen. Unter **VSTi** die Liste aktualisieren, Host und Instrument wählen und spielen. Öffne **Host-Latenz · A/B** und warte, bis die Schlagzahl aktualisiert ist. Wähle **Entladen**, wechsle den Host und lade dasselbe Preset. Vergleiche bei gleicher Abtastrate, Blockgröße und denselben Geräten. Mittelwert und Maximum erfassen die Zeit von der MIDI-Brücke bis zum geplanten Sample im Audioblock. Die hörbare Verzögerung am Kopfhörer hängt zusätzlich von Modul, USB, Plug-in und Audiogerät ab. Mit den VSTi-Einstellungen speicherst du auch den Host im Aufbau. Aufbauten ohne Host-Angabe verwenden NAudio. Aufbauten mit dem früheren Lab Player öffnen ihr vorhandenes Preset im Universal Host.
 
@@ -294,6 +303,15 @@ Bei lokalen Aufbauten speichert der Editor den Zustand, den das Plug-in bereitst
 Die Zuordnung gehört zum Platz 001–100 und bleibt beim Umbenennen oder Ersetzen des Inhalts erhalten. Eine Kopie auf einen anderen Platz übernimmt dessen Zuordnung. Einzelne `.td27kit`-Dateien enthalten keine VSTi-Daten. Die Presets bleiben am Rechner.
 
 **Vor dem Auftritt** das erste Kit vollständig laden, die Zuordnung zum lokalen Plug-in bestätigen und die echten Übergänge ausprobieren. Unter **VSTi → Kit-Presets** steht, ob der Host direkt wechseln kann. Die OneDrive-Dateien offline verfügbar halten. Bei schneller Auswahl zählt nach einem laufenden Wechsel die letzte Auswahl. SD3 verarbeitet beim Wechsel stumme Audioblöcke. Die Anzeige endet, wenn das Plug-in das Preset angenommen hat. Samples können danach noch nachladen.
+
+**Nächstes VSTi-Preset der Setliste vorladen**
+
+1. Die Kitnummern mit ihren Presets verknüpfen und **Preset beim Kitwechsel laden** aktiviert lassen. NAudio oder Universal Host ab 0.3.0 verwenden. Den Ordner auf diesem PC beim ersten Laden eines verknüpften Kits bestätigen.
+2. Unter **Setlisten** die Option **VSTi vorladen** einschalten. **Start** oder ▶ am gewünschten Schritt drücken. Beim Start wird das verknüpfte Preset auch dann geladen, wenn die Kitnummer schon ausgewählt ist. Änderungen vorher sichern. Der Schalter ist anfangs aus und wird pro PC gespeichert.
+3. Orange markiert den aktuellen Schritt. **Kit 003 · Preset bereit** bedeutet, dass die zweite Instanz das Preset angenommen hat. Mit **Weiter**, **Leertaste** oder ▶ wechseln. Ein eingehender MIDI-Programmwechsel wählt den nächsten passenden Schritt. Bei mehrfach verwendeten Nummern kannst du die Zeile direkt wählen. Direkt aufeinanderfolgende gleiche Kitnummern spielen ohne Wechsel weiter.
+4. Während du spielst, lädt der Editor das nächste abweichende Kit. Bei einem frühen Wechsel wartet er auf den laufenden Ladevorgang. Bei schneller Auswahl zählt der zuletzt gewählte Schritt. Bei geänderten Zuordnungen, älteren Hosts oder fehlgeschlagener Vorbereitung greift das normale Laden. Ohne Verknüpfung bleibt der aktuelle Klang. Am Listenende oder nach dem Ausschalten wird die zweite Instanz freigegeben.
+
+Genug RAM für zwei Kits einplanen und die Übergänge vor dem Auftritt testen. Das Audiogerät bleibt offen. Beim Wechsel enden ausklingende Töne des bisherigen Kits. Das Plug-in-Fenster bei Bedarf unter **VSTi** erneut öffnen. SD3 kann trotz grüner Anzeige noch Samples nachladen. Eine lückenlose Wiedergabe ist daher nicht garantiert. Nach einem bestätigten MIDI-Programmwechsel kann das vorbereitete Preset schon während des Einlesens der TD-27-Parameter spielen. Für Schreibzugriffe am Modul gilt weiterhin die normale Freigabe.
 
 **Superior Drummer 3 oder ein anderes VSTi über OneDrive mit dem Aufbau laden**
 

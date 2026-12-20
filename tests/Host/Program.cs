@@ -115,7 +115,7 @@ internal static class Program
         }
 
         long hits = 0;
-        async Task<double> Play()
+        async Task<double> Play(int timeoutSeconds = 15)
         {
             // Some samplers stream their kit asynchronously after activation.
             for (int attempt = 0; attempt < 55; attempt++)
@@ -124,7 +124,7 @@ internal static class Program
                 bridge.Send([0x99, 36, 112]);
                 bridge.Send([0x99, 38, 108]);
                 hits += 2;
-                var report = await Expect("metrics", 15, hits);
+                var report = await Expect("metrics", timeoutSeconds, hits);
                 bridge.Send([0x89, 36, 0]);
                 bridge.Send([0x99, 38, 0]);
                 double peak = report.GetProperty("peak").GetDouble();
@@ -141,6 +141,77 @@ internal static class Program
         double readyMs = clock.Elapsed.TotalMilliseconds;
         int pid = bridge.ChildProcessId;
         if (pid <= 0) throw new InvalidOperationException($"{host} has no child process.");
+        async Task CheckStandby(string preset, string wrongClass)
+        {
+            if (!bridge.CanPreload)
+            {
+                if (host != "native") throw new InvalidOperationException("The built-in host must support standby.");
+                Console.WriteLine("SKIP | Older Universal Host without standby support.");
+                return;
+            }
+
+            async Task Check(Task<bool> action, string operation, bool expected = true)
+            {
+                if (await action.WaitAsync(TimeSpan.FromSeconds(125)) != expected)
+                    throw new InvalidOperationException($"{host} returned the wrong result for {operation}.");
+                if (!bridge.CanPreload || bridge.ChildProcessId != pid)
+                    throw new InvalidOperationException($"{host} replaced its process on {operation}.");
+            }
+
+            // Send MIDI and request a render before awaiting preparation.
+            // An offline host can defer its metrics response until its STA
+            // is free. The active renderer must still receive both hits.
+            string staged = Path.ChangeExtension(preset, ".staged.vstpreset");
+            File.Copy(preset, staged);
+            async Task<double> Prepare()
+            {
+                var timer = Stopwatch.StartNew();
+                await Check(bridge.PreparePresetAsync(staged), "prepare");
+                return timer.Elapsed.TotalMilliseconds;
+            }
+            var preparation = Prepare();
+            var during = Play(timeoutSeconds: 125);
+            await Task.WhenAll(preparation, during);
+            // The editor releases the staging file when preparation completes.
+            // Activation must use the resident instance without reopening it.
+            File.Delete(staged);
+            Console.WriteLine($"TIME | {host} standby | prepared {await preparation:F1} ms, active peak {await during:F4}");
+            var activation = Stopwatch.StartNew();
+            await Check(bridge.ActivatePresetAsync(), "activate");
+            double switchMs = activation.Elapsed.TotalMilliseconds;
+            long priorHits = hits;
+            double activatedPeak = await Play();
+            Console.WriteLine($"TIME | {host} standby | activated {switchMs:F1} ms, positive offline batch {activation.Elapsed.TotalMilliseconds:F1} ms, attempt {(hits - priorHits) / 2}, peak {activatedPeak:F4}");
+            await Check(bridge.ActivatePresetAsync(), "activate consumed standby", false);
+
+            await Check(bridge.PreparePresetAsync(preset), "prepare before discard");
+            await Check(bridge.DiscardPresetAsync(), "discard");
+            await Check(bridge.ActivatePresetAsync(), "activate discarded standby", false);
+            await Play();
+
+            await Check(bridge.PreparePresetAsync(preset), "prepare before invalid replacement");
+            await Check(bridge.PreparePresetAsync(wrongClass), "prepare wrong class", false);
+            await Check(bridge.ActivatePresetAsync(), "activate invalidated standby", false);
+            await Play();
+
+            await Check(bridge.PreparePresetAsync(preset), "prepare before direct load");
+            await Check(bridge.LoadPresetAsync(preset), "direct load");
+            await Check(bridge.ActivatePresetAsync(), "activate after direct load", false);
+            await Play();
+
+            // Changes to the live output after preparation must carry over.
+            await Check(bridge.PreparePresetAsync(preset), "prepare before mute");
+            bridge.SetVolume(0);
+            await Check(bridge.ActivatePresetAsync(), "activate while muted");
+            bridge.Send([0x99, 36, 112]);
+            var quiet = await Expect("metrics", 15, ++hits);
+            if (quiet.GetProperty("peak").GetDouble() != 0)
+                throw new InvalidOperationException($"{host} lost mute during activation.");
+            bridge.Send([0x89, 36, 0]);
+            bridge.SetVolume(50);
+            await Play();
+            Console.WriteLine($"PASS | {host} standby | same child {pid}, MIDI, mute, one-shot activation, discard, invalidation on failed preparation and direct load");
+        }
         double peak = await Play();
         Console.WriteLine($"TIME | {host} cold | ready {readyMs:F1} ms, positive offline batch {clock.Elapsed.TotalMilliseconds:F1} ms");
         bridge.Panic();
@@ -212,6 +283,7 @@ internal static class Program
                 await Switch(other, false);
                 await Play();
                 Console.WriteLine($"PASS | {host} | wrong class rejected, playback preserved");
+                await CheckStandby(save, other);
             }
             Console.WriteLine($"PASS | {host} | same child {pid}, retained mute, stale MIDI dropped, cumulative hit counts");
         }

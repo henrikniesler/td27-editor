@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using NAudio.Vst3;
 
 // A real instrument is optional. This test never opens MIDI ports or a playback device.
 internal static class Program
@@ -58,6 +59,15 @@ internal static class Program
         old.BeginBlock();
         Check(old.GetEventCount() == 0);
         Console.WriteLine("PASS | in-place load releases sounding notes and discards queued hits");
+        old.Send(0, 9, 40, 100, start);
+        var upcoming = new InstrumentEvents();
+        upcoming.ContinueTiming(old);
+        upcoming.BeginBlock();
+        Check(upcoming.GetTiming() == old.GetTiming() && upcoming.GetEventCount() == 0);
+        upcoming.Send(0, 9, 40, 100, start);
+        upcoming.BeginBlock();
+        Check(upcoming.GetTiming().Hits == 2 && old.GetTiming().Hits == 1);
+        Console.WriteLine("PASS | standby inherits timing without copying the old event queue");
         if (args.Length != 1) return 0;
 
         ApplicationConfiguration.Initialize();
@@ -70,7 +80,8 @@ internal static class Program
             string snapshot = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".vstpreset");
             try
             {
-                using (var renderer = new InstrumentEngine.Renderer(path, 48000, 50))
+                using (var module = Vst3Module.Load(path))
+                using (var renderer = new InstrumentEngine.Renderer(module, 48000, 50))
                 {
                     await Task.Run(() => CheckDrumAudio(renderer));
                     renderer.SavePreset(snapshot);
@@ -78,7 +89,8 @@ internal static class Program
                     try { renderer.SavePreset(snapshot); Check(false); }
                     catch (IOException) { }
                 }
-                using (var restored = new InstrumentEngine.Renderer(path, 48000, 50, snapshot))
+                using (var module = Vst3Module.Load(path))
+                using (var restored = new InstrumentEngine.Renderer(module, 48000, 50, snapshot))
                     await Task.Run(() => CheckDrumAudio(restored));
                 Console.WriteLine("PASS | VST3 state stored and loaded in a fresh instance");
                 using var engine = new InstrumentEngine(path, "offline", 0, 50,
@@ -102,12 +114,65 @@ internal static class Program
                 engine.SavePreset(snapshot);
                 Check(new FileInfo(snapshot).Length > 48);
                 Console.WriteLine("PASS | in-place VST3 state, missing file rejection, retained timing and re-save");
+                CheckStandby(engine, snapshot);
             }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             finally { File.Delete(snapshot); ctx.ExitThread(); }
         });
         Application.Run(ctx);
         return Environment.ExitCode;
+    }
+
+    static void CheckStandby(InstrumentEngine engine, string snapshot)
+    {
+        Check(!engine.ActivatePreset());
+        var before = engine.GetMetrics().Hits;
+        engine.Send([0x99, 36, 112], Stopwatch.GetTimestamp());
+        Check(engine.PreparePreset(snapshot));
+        engine.RenderOffline();
+        Check(engine.GetMetrics().Hits == before + 1);
+        engine.SetVolume(0);
+        engine.Send([0x99, 38, 112], Stopwatch.GetTimestamp());
+        File.Delete(snapshot);
+        Check(engine.ActivatePreset() && !engine.ActivatePreset());
+        engine.Send([0x99, 36, 112], Stopwatch.GetTimestamp());
+        Check(engine.RenderOffline() == 0 && engine.GetMetrics().Hits == before + 2);
+        engine.SetVolume(50);
+        engine.SavePreset(snapshot);
+        // Keep the live side pulling audio while the STA reuses the parked
+        // instance. The muted standby must never consume the live MIDI queue.
+        using var stop = new ManualResetEventSlim();
+        using var started = new ManualResetEventSlim();
+        var playback = Task.Factory.StartNew(() =>
+        {
+            engine.Send([0x99, 38, 108], Stopwatch.GetTimestamp());
+            engine.RenderOffline();
+            started.Set();
+            while (!stop.Wait(1)) Check(engine.RenderOffline() is >= 0 and <= 1);
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        try
+        {
+            Check(started.Wait(TimeSpan.FromSeconds(10)));
+            Check(engine.PreparePreset(snapshot) && engine.ActivatePreset());
+            Check(engine.GetMetrics().Hits == before + 3);
+        }
+        finally
+        {
+            stop.Set();
+            playback.GetAwaiter().GetResult();
+        }
+        Check(engine.PreparePreset(snapshot));
+        engine.DiscardPreset();
+        Check(!engine.ActivatePreset());
+        Check(engine.PreparePreset(snapshot));
+        Check(engine.LoadPreset(snapshot) && !engine.ActivatePreset());
+        Check(engine.PreparePreset(snapshot));
+        File.Delete(snapshot);
+        Check(!engine.PreparePreset(snapshot) && !engine.ActivatePreset());
+        engine.Send([0x99, 38, 112], Stopwatch.GetTimestamp());
+        engine.RenderOffline();
+        Check(engine.GetMetrics().Hits == before + 4);
+        Console.WriteLine("PASS | muted standby, one-shot activation, reuse, discard and failed replacement");
     }
 
     static void CheckDrumAudio(InstrumentEngine.Renderer renderer)

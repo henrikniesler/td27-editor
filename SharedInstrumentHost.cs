@@ -7,11 +7,16 @@ internal sealed partial class LiveInstrument
 {
     // Only the local, validated copy is passed to the child. Keep it alive until
     // the plug-in has consumed the state or the host has stopped.
-    string? stagedPath;
+    string? stagedPath, standbyPath;
     InstrumentProfiles.Trust? pendingApproval;
+    sealed record PreparedSlot(int Session, string Folder, string Name, string Revision);
+    PreparedSlot? prepared;
 
     void ClearStaging()
     {
+        prepared = null;
+        if (standbyPath != null) RemoveStaging(standbyPath);
+        standbyPath = null;
         if (stagedPath != null) RemoveStaging(stagedPath);
         stagedPath = null;
         pendingApproval = null;
@@ -96,9 +101,50 @@ internal sealed partial class LiveInstrument
         finally { if (staged != null) RemoveStaging(staged); }
     }
 
+    // The renderer only names a kit. Never start a host, discover plug-ins,
+    // ask for trust or change the current instrument for a speculative read.
+    public async Task<string> PrepareSlot(StudioStore files, string name, string revision, Func<bool> usbBusy)
+    {
+        var target = new PreparedSlot(generation, files.Folder, name, revision);
+        bool Available() => !disposed && generation == target.Session && playing && bridge.CanPreload && !usbBusy();
+        if (!Available()) return "unavailable";
+        var entry = await Task.Run(() => files.Slot(name));
+        if (entry?.revision != revision || entry.instrument is not { } reference) return "changed";
+        if (!Available() || active == null || !InstrumentProfiles.Matches(active.Plugin, reference.name))
+            return "different";
+        var (setup, approved) = profiles.Resolve(reference, files.Folder, active, plugins, active.Volume, active.Latency);
+        if (!approved || setup?.Plugin != active.Plugin) return "untrusted";
+        if (target == prepared) return "ready";
+
+        var path = standbyPath = NewStagingPath();
+        try
+        {
+            await Task.Run(() => files.StageInstrument(name, revision, path, "slot"));
+            if (!Available()) return "unavailable";
+            prepared = null;
+            if (!await bridge.PreparePresetAsync(path) || !Available()) return "failed";
+            // A sync can finish while the plug-in prepares its samples.
+            _ = await Task.Run(() => files.Read("slot", name, revision));
+            if (!Available()) return "unavailable";
+            prepared = target;
+            return "ready";
+        }
+        finally
+        {
+            if (standbyPath == path) standbyPath = null;
+            RemoveStaging(path);
+        }
+    }
+
+    public async Task<bool> DiscardStandby()
+    {
+        prepared = null;
+        return !playing || !bridge.CanPreload || await bridge.DiscardPresetAsync();
+    }
+
     public async Task<bool> RecallShared(StudioStore files, string name, string revision, Func<bool> connected,
         Func<bool> usbBusy, int volume, int latency, bool de, string kind = "layout",
-        Func<bool>? cancelled = null)
+        Func<bool>? cancelled = null, bool useStandby = false)
     {
         if (kind is not ("layout" or "slot")) throw new InvalidDataException();
         bool slot = kind == "slot";
@@ -114,6 +160,22 @@ internal sealed partial class LiveInstrument
         }
 
         Check();
+        if (slot && useStandby && playing && bridge.CanPreload &&
+            prepared == new PreparedSlot(token, files.Folder, name, revision))
+        {
+            // Revalidate the tiny binding, never copy or re-apply the VST3
+            // state on this path. Its verified bytes are already in memory.
+            _ = await Task.Run(() => files.Read("slot", name, revision));
+            Check();
+            prepared = null;
+            if (await bridge.ActivatePresetAsync())
+            {
+                if (disposed || generation != token || !playing) throw new InvalidOperationException();
+                reply(new { type = "vstPreset", state = "ready", kitSlot = name, preloaded = true });
+                return true;
+            }
+            Check(); // Standby unavailable. Fall through to the usual verified restore.
+        }
         string path = NewStagingPath();
         try
         {
@@ -179,6 +241,7 @@ internal sealed partial class LiveInstrument
     async Task<bool> SwitchSlot(string name, string path, InstrumentProfiles.Trust? approval, bool de)
     {
         int token = generation;
+        prepared = null;
         stagedPath = path;
         try
         {
