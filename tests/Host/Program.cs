@@ -104,6 +104,8 @@ internal static class Program
                             double mean = message.GetProperty("meanMs").GetDouble();
                             if (count != hits || mean <= 0 || message.GetProperty("maxMs").GetDouble() < mean)
                                 throw new InvalidDataException($"Invalid {host} timing for {hits} note-ons.");
+                            if (bridge.CanRingOut && message.GetProperty("ringing").GetBoolean() != bridge.Ringing)
+                                throw new InvalidDataException($"{host} bridge and child tail states disagree.");
                             return message;
                     }
                 }
@@ -179,6 +181,7 @@ internal static class Program
             var activation = Stopwatch.StartNew();
             await Check(bridge.ActivatePresetAsync(), "activate");
             double switchMs = activation.Elapsed.TotalMilliseconds;
+            if (bridge.Ringing) throw new InvalidOperationException($"{host} enabled tails without a request.");
             long priorHits = hits;
             double activatedPeak = await Play();
             Console.WriteLine($"TIME | {host} standby | activated {switchMs:F1} ms, positive offline batch {activation.Elapsed.TotalMilliseconds:F1} ms, attempt {(hits - priorHits) / 2}, peak {activatedPeak:F4}");
@@ -211,6 +214,88 @@ internal static class Program
             bridge.SetVolume(50);
             await Play();
             Console.WriteLine($"PASS | {host} standby | same child {pid}, MIDI, mute, one-shot activation, discard, invalidation on failed preparation and direct load");
+
+            if (!bridge.CanRingOut)
+            {
+                if (host != "native") throw new InvalidOperationException("The built-in host must support tails.");
+                Console.WriteLine("SKIP | Older Universal Host without cymbal tails.");
+                return;
+            }
+            // Other plug-ins can gate immediately on note-off or generate
+            // noise without notes. Exercise the audible-tail test with SD3.
+            // ReadClassId returns the canonical VST3 file ID. The Windows
+            // COM representation used by the component has different byte order.
+            if (PortablePreset.ReadClassId(preset) != "565354534433617375706572696F7220" &&
+                !Path.GetFileNameWithoutExtension(path).Equals("Superior Drummer 3", StringComparison.OrdinalIgnoreCase))
+            {
+                Console.WriteLine("SKIP | Audible cymbal tails require Superior Drummer 3.");
+                return;
+            }
+
+            async Task<double> BeginTail()
+            {
+                await Check(bridge.PreparePresetAsync(preset), "prepare before cymbal strike");
+                bridge.Send([0x99, 49, 117]);
+                bridge.Send([0x99, 51, 109]);
+                hits += 2;
+                var strike = await Expect("metrics", 15, hits);
+                bridge.Send([0x89, 49, 0]);
+                bridge.Send([0x89, 51, 0]);
+                if (strike.GetProperty("peak").GetDouble() <= 0.0001)
+                    throw new InvalidOperationException($"{host} needs playable cymbals on notes 49 or 51.");
+
+                await Check(bridge.ActivatePresetAsync(ringOut: true), "activate with cymbal tail");
+                if (!bridge.Ringing) throw new InvalidOperationException($"{host} did not acknowledge the tail.");
+                // No MIDI after activation. Only the outgoing instance can
+                // explain a positive peak before the new kit's first hit.
+                var solo = await Expect("metrics", 15, hits);
+                double tail = solo.GetProperty("peak").GetDouble();
+                if (!bridge.Ringing || tail <= 0.0001)
+                    throw new InvalidOperationException($"{host} cut off the outgoing cymbal.");
+                return tail;
+            }
+
+            double tailPeak = await BeginTail();
+            await Check(bridge.PreparePresetAsync(preset), "prepare while ringing", false);
+            await Check(bridge.DiscardPresetAsync(), "discard while ringing", false);
+            bridge.Send([0x99, 36, 112]);
+            bridge.Send([0x99, 38, 108]);
+            hits += 2;
+            var together = await Expect("metrics", 15, hits);
+            bridge.Send([0x89, 36, 0]);
+            bridge.Send([0x89, 38, 0]);
+            if (!bridge.Ringing || together.GetProperty("peak").GetDouble() <= 0.0001)
+                throw new InvalidOperationException($"{host} interrupted the tail during new hits.");
+
+            // Each metrics request advances 64 blocks of 64 frames offline.
+            // The final batch must release the old instance even with noise.
+            const int batchFrames = 64 * 64, limit = (30 * 48000 + batchFrames - 1) / batchFrames;
+            int batches = 2;
+            while (bridge.Ringing && batches < limit)
+            {
+                await Expect("metrics", 15, hits);
+                ++batches;
+            }
+            if (bridge.Ringing || bridge.ChildProcessId != pid)
+                throw new InvalidOperationException($"{host} failed to release the tail within 30 seconds.");
+            await Play();
+            Console.WriteLine($"PASS | {host} tail | solo peak {tailPeak:F4}, two new hits, released by {batches * batchFrames / 48000d:F2} s of rendered audio");
+
+            await BeginTail();
+            bridge.SetVolume(0);
+            var muted = await Expect("metrics", 15, hits);
+            if (!bridge.Ringing || muted.GetProperty("peak").GetDouble() != 0)
+                throw new InvalidOperationException($"{host} failed to mute the tail independently.");
+            bridge.SetVolume(50);
+            var resumed = await Expect("metrics", 15, hits);
+            if (!bridge.Ringing || resumed.GetProperty("peak").GetDouble() <= 0.0001)
+                throw new InvalidOperationException($"{host} lost the tail on unmute.");
+            bridge.Panic();
+            var stopped = await Expect("metrics", 15, hits);
+            if (bridge.Ringing || stopped.GetProperty("peak").GetDouble() != 0 || bridge.ChildProcessId != pid)
+                throw new InvalidOperationException($"{host} panic failed to stop the tail.");
+            await Play();
+            Console.WriteLine($"PASS | {host} tail | same child {pid}, preparation after release, mute, unmute, panic and recovery");
         }
         double peak = await Play();
         Console.WriteLine($"TIME | {host} cold | ready {readyMs:F1} ms, positive offline batch {clock.Elapsed.TotalMilliseconds:F1} ms");

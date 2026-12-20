@@ -34,6 +34,7 @@ window.setPlayer = (() => {
       kitInstruments.enabled &&
       vi.state === 'ready' &&
       vi.canPreload &&
+      !vi.tail &&
       !window.usbStudio?.state.online &&
       !window.usbStudio?.state.running
     )
@@ -71,7 +72,9 @@ window.setPlayer = (() => {
   // Serialize speculative work with the foreground selector. An early Next
   // waits for the current load, then consumes it without loading the file twice.
   async function pump() {
-    if (working || kitInstruments.selecting || link.busy) return
+    // The old instance owns the second slot until its audio has decayed.
+    // Even the end-of-list cleanup must leave that instance playing.
+    if (working || kitInstruments.selecting || link.busy || vi.tail) return
     const slot = canPrepare() ? nextSlot() : undefined
     if (slot === undefined) {
       candidate = null
@@ -96,11 +99,17 @@ window.setPlayer = (() => {
         job.folder = view.folder
         occupied = true
         job.state = await studioFiles.prepareSlot(entry)
+        if (job.state === 'ringing') {
+          // A host still playing the old kit has the final say. Wait for its
+          // next meter report instead of immediately retrying a refused load.
+          candidate = null
+          vi.tail ||= 'pending'
+        }
       } catch {
         job.state = 'failed'
       }
     } finally {
-      if (occupied && (!candidate || candidate.state !== 'ready' || !canPrepare())) {
+      if (occupied && !vi.tail && (!candidate || candidate.state !== 'ready' || !canPrepare())) {
         occupied = false
         if (vi.state === 'ready' && vi.canPreload) {
           try {
@@ -138,6 +147,13 @@ window.setPlayer = (() => {
   const advance = () => play(valid() ? cursor.index + 1 : 0)
 
   function message() {
+    if (vi.tail) {
+      const after = enabled && kitInstruments.enabled ? nextSlot() : undefined
+      return (
+        t('Previous kit ringing out', 'Vorheriges Kit klingt aus') +
+        (after === undefined ? '' : t(' · then kit ', ' · danach Kit ') + padNum(after + 1))
+      )
+    }
     if (!enabled)
       return t('Uses a second VSTi instance and more RAM.', 'Zweite VSTi-Instanz benötigt zusätzlichen RAM.')
     if (!kitInstruments.enabled)
@@ -161,7 +177,11 @@ window.setPlayer = (() => {
       return t('Use NAudio or Universal Host 0.3.0+.', 'NAudio oder Universal Host ab 0.3.0 verwenden.')
     if (!canPrepare()) return t('USB audio active', 'USB-Audio aktiv')
     const status = candidate?.slot === slot ? candidate.state : 'loading'
-    if (status === 'ready') return name + t('Preset ready', 'Preset bereit')
+    if (status === 'ready')
+      return (
+        name +
+        (vi.canRingOut ? t('Preset ready', 'Preset bereit') : t('Ready · no tails', 'Bereit · ohne Ausklang'))
+      )
     if (status === 'loading') return name + t('Preloading…', 'Wird vorgeladen…')
     if (status === 'unlinked') return name + t('No VSTi link', 'Keine VSTi-Verknüpfung')
     if (status === 'different') return name + t('Different plug-in', 'Anderes Plug-in')
@@ -188,9 +208,9 @@ window.setPlayer = (() => {
         'role="switch" aria-checked="' + enabled + '"',
       ) +
       '<span role="status" class="setInfo' +
-      (ready ? ' prepared' : '') +
+      (vi.tail ? ' ringing' : ready ? ' prepared' : '') +
       '">' +
-      (ready ? ico('check', 16) : '') +
+      (vi.tail ? ico('wave', 16) : ready ? ico('check', 16) : '') +
       esc(message()) +
       '</span>' +
       (retry ? ib('setRetry', 'reload', t('Retry preload', 'Erneut vorladen')) : '') +

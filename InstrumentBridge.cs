@@ -23,7 +23,7 @@ internal sealed class InstrumentBridge : IDisposable
     sealed record Settings(string Path, string Output, int Latency, int Volume, string? RestorePath, string Host, int Protocol = 1);
     sealed record Report(string State, string Name = "", string Format = "", string Error = "", long RequestId = 0,
                          InstrumentMetrics? Metrics = null, float Peak = -1, bool CanLoadPreset = false,
-                         bool CanPreload = false);
+                         bool CanPreload = false, bool CanRingOut = false, bool Ringing = false);
     const int CommandBytes = 12; // little endian packed MIDI/control + Windows performance counter
     readonly record struct Command(uint Word, byte[]? Payload = null, long Timestamp = 0);
     sealed record PresetRequest(long Id, string Path);
@@ -76,7 +76,9 @@ internal sealed class InstrumentBridge : IDisposable
         public int Gain = settings.Volume;
         public long NextRequestId;
         public PendingPreset? Preset;
-        public bool CanLoadPreset, CanPreload, IsSuperiorDrummer;
+        public bool CanLoadPreset, CanRingOut, CanPreload, IsSuperiorDrummer;
+        public volatile bool Ringing;
+        public long Activation;
 #if TD27_HOST_TEST
         public int ChildProcessId;
 #endif
@@ -140,6 +142,9 @@ internal sealed class InstrumentBridge : IDisposable
     public void Panic() => current?.Post(Silence);
     public bool CanLoadPreset => current is { Ready: true, CanLoadPreset: true };
     public bool CanPreload => current is { Ready: true, CanPreload: true };
+    public bool CanRingOut => current is { Ready: true, CanPreload: true, CanRingOut: true };
+    public bool Ringing => current is { Ready: true, Ringing: true };
+    public long Activation => current?.Activation ?? 0;
 #if TD27_HOST_TEST
     internal int ChildProcessId => current?.ChildProcessId ?? 0;
     // Queue a single device-free render behind the commands under test.
@@ -155,7 +160,8 @@ internal sealed class InstrumentBridge : IDisposable
 
     public Task<bool> LoadPresetAsync(string path) => RequestPreset(Load, path);
     public Task<bool> PreparePresetAsync(string path) => RequestPreset(Prepare, path);
-    public Task<bool> ActivatePresetAsync() => RequestPreset(Activate, "standby");
+    public Task<bool> ActivatePresetAsync(bool ringOut = false) =>
+        RequestPreset(Activate, ringOut && CanRingOut ? "ringout" : "standby");
     public Task<bool> DiscardPresetAsync() => RequestPreset(Discard, "standby");
 
     async Task<bool> RequestPreset(byte command, string path)
@@ -167,6 +173,7 @@ internal sealed class InstrumentBridge : IDisposable
             throw new InvalidOperationException("The selected host does not support live preset changes.");
         if (command >= Prepare && !s.CanPreload)
             throw new InvalidOperationException("The selected host does not support a standby instrument.");
+        if (command is Prepare or Discard && s.Ringing) return false;
         if (command is not (Activate or Discard) && !PresetPath(path))
             throw new ArgumentException("Expected an absolute .vstpreset path.");
         var pending = new PendingPreset(Interlocked.Increment(ref s.NextRequestId), command);
@@ -252,7 +259,7 @@ internal sealed class InstrumentBridge : IDisposable
             format = PublicText(format,"");
             error = PublicText(error,"VST host failed. Check the plug-in, preset and audio device.");
             try { notify(new { type = "vst", state, name, format, error,
-                canLoadPreset = s.CanLoadPreset, canPreload = s.CanPreload }); }
+                canLoadPreset = s.CanLoadPreset, canPreload = s.CanPreload, canRingOut = s.CanRingOut }); }
             catch (Exception) { /* Editor is closing. */ }
         }
     }
@@ -266,6 +273,7 @@ internal sealed class InstrumentBridge : IDisposable
             try
             {
                 notify(new { type = "vstMetrics", host = s.Options.Host, rate = m.Rate, frames = m.Frames,
+                    ringing = s.Ringing, activation = s.Activation,
                     pluginSamples = m.PluginSamples, outputSamples = m.OutputSamples,
 #if TD27_HOST_TEST
                     peak = report.Peak,
@@ -384,6 +392,7 @@ internal sealed class InstrumentBridge : IDisposable
                 io.CancelAfter(Timeout.Infinite);
                 s.CanLoadPreset = report.CanLoadPreset;
                 s.CanPreload = report.CanPreload;
+                s.CanRingOut = s.CanPreload && report.CanRingOut;
                 s.IsSuperiorDrummer = name.Equals("Superior Drummer 3", StringComparison.OrdinalIgnoreCase) ||
                     Path.GetFileNameWithoutExtension(s.Options.Path).Equals("Superior Drummer 3", StringComparison.OrdinalIgnoreCase);
                 s.Ready = true;
@@ -396,6 +405,19 @@ internal sealed class InstrumentBridge : IDisposable
                 // the STA. A stuck editor or hung audio command is contained.
                 using var beat = new System.Threading.Timer(_=>s.Post(Ping), null,
                     s.Options.Output == "offline" ? Timeout.Infinite : 1000, 1000);
+                // While the spare instance is playing, ask the audio engine
+                // for its status more often. Only rendered samples decide
+                // when the slot is free. Offline tests drive their own blocks.
+                void UpdateTail(bool ringing)
+                {
+                    if (s.Ringing == ringing) return;
+                    s.Ringing = ringing;
+                    if (s.Options.Output != "offline")
+                    {
+                        int interval = ringing ? 100 : 1000;
+                        beat.Change(interval, interval);
+                    }
+                }
                 while (true)
                 {
                     var read = ReadFrame<Report>(pipe, io.Token);
@@ -419,11 +441,19 @@ internal sealed class InstrumentBridge : IDisposable
                     {
                         var pending = Volatile.Read(ref s.Preset);
                         if (pending != null && pending.Id == report.RequestId && pending.Command == command)
+                        {
+                            if (report.State == "activated")
+                            {
+                                s.Activation = report.RequestId;
+                                UpdateTail(s.CanRingOut && report.Ringing);
+                            }
                             pending.Result.TrySetResult(report.State is "saved" or "loaded" or
                                 "prepared" or "activated" or "discarded");
+                        }
                         continue;
                     }
                     if (report.State != "alive") throw new InvalidOperationException(report.Error);
+                    if (s.Ringing) UpdateTail(report.Ringing);
                     PublishMetrics(s,report);
                 }
             }
@@ -552,7 +582,7 @@ internal sealed class InstrumentBridge : IDisposable
                             dispatcher.BeginInvoke(() =>
                             {
                                 if (!closing.IsCancellationRequested)
-                                    ReportToParent(new("alive",Metrics:engine!.GetMetrics(),Peak:peak));
+                                    ReportToParent(new("alive",Metrics:engine!.GetMetrics(),Peak:peak,Ringing:engine.Ringing));
                             });
                             break;
                         }
@@ -573,14 +603,15 @@ internal sealed class InstrumentBridge : IDisposable
                                         state = PresetPath(request.Path) && engine!.PreparePreset(request.Path)
                                             ? "prepared" : "prepareFailed";
                                     else if (command == Activate)
-                                        state = request.Path == "standby" && engine!.ActivatePreset()
+                                        state = request.Path is "standby" or "ringout" &&
+                                            engine!.ActivatePreset(request.Path == "ringout")
                                             ? "activated" : "activateFailed";
                                     else
                                     {
-                                        if (request.Path == "standby") engine!.DiscardPreset();
-                                        state = request.Path == "standby" ? "discarded" : "discardFailed";
+                                        state = request.Path == "standby" && engine!.DiscardPreset()
+                                            ? "discarded" : "discardFailed";
                                     }
-                                    ReportToParent(new(state, RequestId:request.Id));
+                                    ReportToParent(new(state, RequestId:request.Id, Ringing:engine!.Ringing));
                                 }
                                 catch (Exception ex) { OnFailure(ex.Message); }
                             });
@@ -629,7 +660,7 @@ internal sealed class InstrumentBridge : IDisposable
                 {
                     engine = new InstrumentEngine(settings.Path,settings.Output,settings.Latency,settings.Volume,OnFailure,settings.RestorePath);
                     if (closing.IsCancellationRequested) return;
-                    ReportToParent(new("ready",engine.Name,engine.Format,CanLoadPreset:true,CanPreload:true));
+                    ReportToParent(new("ready",engine.Name,engine.Format,CanLoadPreset:true,CanPreload:true,CanRingOut:true));
                     work = Task.Run(Receive);
                 }
                 catch (Exception e) { OnFailure(e.Message); }

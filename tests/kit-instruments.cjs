@@ -19,11 +19,15 @@ const calls = [],
   prefs = {}
 let held,
   release,
+  tailId = 0,
   stage = 'ready',
   hold = false,
   accept = true,
   stale = false,
   serial = 0
+
+const emit = (data) => listeners.forEach((f) => f({ data }))
+const tailStatus = (activation, ringing) => emit({ type: 'vstMetrics', host: 'naudio', activation, ringing })
 
 function host(m) {
   calls.push(m)
@@ -73,6 +77,15 @@ function host(m) {
     held = () => respond(null, 'Superseded')
     return
   }
+  if (tailId && m.preloaded)
+    emit({
+      type: 'vstPreset',
+      state: 'ready',
+      kitSlot: m.name,
+      preloaded: true,
+      ringing: true,
+      activation: ++tailId,
+    })
   respond(true)
 }
 const context = vm.createContext({
@@ -106,6 +119,7 @@ for (const name of [
   'editor',
   'routing',
   'layout',
+  'live',
   'studio',
   'kit-instruments',
   'setlist',
@@ -113,7 +127,9 @@ for (const name of [
   const filename = name + '.js'
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'ui', filename), 'utf8'), context, { filename })
 }
-run(`render=renderStatus=toast=()=>{}
+run(`render=renderStatus=toast=paintInstrument=()=>{}
+  Object.assign(vi,window.vi)
+  window.vi=vi
   layout=positionedLayout(defaultLayout(5,5))
   prep()`)
 const { S, link, vi, kitInstruments: api } = run('({S,link,vi,kitInstruments})')
@@ -334,7 +350,10 @@ async function test() {
   await flush()
   assert(player.expected(1))
   let finish
-  link.fetch = () => new Promise((resolve) => { finish = resolve })
+  link.fetch = () =>
+    new Promise((resolve) => {
+      finish = resolve
+    })
   run('followKit(1)')
   await flush()
   assert(link.busy && finish)
@@ -366,6 +385,61 @@ async function test() {
   assert.equal(S.kit, 0)
   assert.deepEqual(recalls().slice(before), ['001'])
   console.log('PASS | later Program Change supersedes a pending standby during a slow kit read')
+
+  S.live = false
+  vi.canRingOut = true
+  tailId = 10
+  calls.length = 0
+  assert(player.expected(1))
+  await player.advance()
+  await flush()
+  assert.deepEqual(swaps(), ['002'])
+  assert.equal(vi.tail, 11)
+  assert(!player.working && !api.busy, 'ringing is not a blocking preset operation')
+  tailStatus(10, false)
+  tailStatus(11, true)
+  await flush()
+  assert.deepEqual(prepared(), [], 'old or non-silent reports cannot advance the preload')
+  assert(!calls.some((m) => m.op === 'discardStandby'))
+  steps([0, 1, 0])
+  await flush()
+  assert.deepEqual(prepared(), [], 'reordering cannot steal an audible slot')
+  tailStatus(11, false)
+  await flush()
+  tailStatus(11, false)
+  await flush()
+  assert.deepEqual(prepared(), ['001'], 'prepare the updated target exactly once after silence')
+  await player.advance()
+  await flush()
+  assert.equal(vi.tail, 12)
+  player.toggle()
+  await flush()
+  assert(!calls.some((m) => m.op === 'discardStandby'), 'list end and opt-out both respect the tail')
+  tailStatus(12, false)
+  await flush()
+  assert.equal(calls.filter((m) => m.op === 'discardStandby').length, 1)
+  assert(!vi.tail)
+  console.log(
+    'PASS | ring-out delays preparation and teardown, handles stale metering, reorder and final step',
+  )
+
+  stage = 'ringing'
+  calls.length = 0
+  player.toggle()
+  await player.play(0)
+  await flush()
+  assert.deepEqual(prepared(), ['002'])
+  assert.equal(vi.tail, 'pending')
+  tailStatus(13, true)
+  await flush()
+  assert.equal(vi.tail, 13)
+  assert.deepEqual(prepared(), ['002'])
+  stage = 'ready'
+  tailStatus(13, false)
+  await flush()
+  assert.deepEqual(prepared(), ['002', '002'])
+  assert(player.expected(1))
+  console.log('PASS | a busy audio slot waits for host confirmation and retries once')
 }
 test().catch((e) => {
   console.error(e)

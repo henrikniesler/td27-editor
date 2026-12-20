@@ -37,15 +37,20 @@ internal sealed partial class LiveInstrument
         var captured = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         Action? verifyStaging = null;
         var changes = new List<(string? Slot, string? State)>();
+        TaskCompletionSource<JsonElement>? block = null;
+        long tail = 0;
         int restarts = 0;
         void Notify(object data)
         {
             var m = JsonSerializer.SerializeToElement(data);
             string type = m.GetProperty("type").GetString()!;
+            if (type == "vstMetrics") block?.TrySetResult(m);
             if (type == "vstCaptured") captured.TrySetResult(m);
             if (type == "vstPreset")
             {
                 string? status = m.GetProperty("state").GetString();
+                if (m.TryGetProperty("preloaded", out _))
+                    tail = m.GetProperty("ringing").GetBoolean() ? m.GetProperty("activation").GetInt64() : 0;
                 changes.Add((m.GetProperty("kitSlot").GetString(), status));
                 if (status == "loading") verifyStaging?.Invoke();
                 return;
@@ -85,6 +90,14 @@ internal sealed partial class LiveInstrument
         new InstrumentProfiles(Path.Combine(settings, "Profiles"))
             .Remember(setup, new(laptop.Folder, first.instrument!.classId));
         using var player = new LiveInstrument(owner, Notify, settings);
+        async Task<JsonElement> Render()
+        {
+            block = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            player.bridge.RenderTestBatch();
+            var result = await block.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            block = null;
+            return result;
+        }
         void CheckPlayer()
         {
             if (player.active != setup || !player.playing || player.stagedPath != null ||
@@ -172,6 +185,12 @@ internal sealed partial class LiveInstrument
                     throw new InvalidOperationException("Standby did not prepare silently.");
                 var prepareMs = watch.Elapsed.TotalMilliseconds;
                 CheckPlayer();
+                if (player.bridge.CanRingOut)
+                {
+                    player.bridge.Send([0x99, 49, 112]);
+                    await Render();
+                    player.bridge.Send([0x89, 49, 0]);
+                }
                 watch.Restart();
                 if (!await player.RecallShared(laptop, e.name, e.revision, () => true, () => false,
                         35, 40, false, "slot", useStandby: true) ||
@@ -179,6 +198,22 @@ internal sealed partial class LiveInstrument
                     player.bridge.ChildProcessId != pid || player.generation != token || restarts != 0)
                     throw new InvalidOperationException("Prepared slot did not switch in place.");
                 Console.WriteLine($"TIME | {host} slot {e.name} | prepare {prepareMs:F1} ms, activate with binding check {watch.Elapsed.TotalMilliseconds:F1} ms");
+                if (player.bridge.Ringing)
+                {
+                    if (tail == 0 || tail != player.bridge.Activation || await Prepare(laptop, kit1) != "ringing" ||
+                        await player.DiscardStandby())
+                        throw new InvalidOperationException("The editor did not reserve the outgoing instance.");
+                    int batches = 0;
+                    while (player.bridge.Ringing)
+                    {
+                        var status = await Render();
+                        if (++batches > 360 || status.GetProperty("activation").GetInt64() != tail ||
+                            status.GetProperty("ringing").GetBoolean() != player.bridge.Ringing ||
+                            status.GetProperty("peak").GetDouble() != 0)
+                            throw new InvalidDataException("Stale tail status, missing timeout or unexpected unmute.");
+                    }
+                    Console.WriteLine($"PASS | {host} slot {e.name} | standby held for {batches} muted batches until decay");
+                }
                 CheckPlayer();
                 changes.Clear();
             }

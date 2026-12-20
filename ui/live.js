@@ -6,6 +6,8 @@ const vi = {
   switching: '',
   canLoadPreset: false,
   canPreload: false,
+  canRingOut: false,
+  tail: 0,
   host: 'naudio',
   nativeAvailable: false,
   showLatency: false,
@@ -437,6 +439,10 @@ function instrumentEvent(m) {
   if (m.type === 'vstPreset') {
     // The existing audio session stays ready and its latency counters continue.
     vi.switching = m.state === 'loading' ? m.kitSlot : ''
+    if (m.preloaded && m.state === 'ready') {
+      vi.tail = m.ringing ? m.activation : 0
+      window.setPlayer?.sync()
+    }
     paintInstrument()
     renderStatus()
     return
@@ -444,6 +450,13 @@ function instrumentEvent(m) {
   if (m.type === 'vstMetrics') {
     // Cumulative snapshots. Refresh only the readout, preserving focus and volume drags.
     if (m.host !== vi.host || !['ready', 'stopping'].includes(vi.state)) return
+    // Ignore delayed metering from before this particular switch. A manual
+    // preset load during the tail does not make the old instance available.
+    if (vi.tail === 'pending' && m.activation) vi.tail = m.activation
+    if (vi.tail && vi.tail === m.activation && m.ringing === false) {
+      vi.tail = 0
+      window.setPlayer?.sync()
+    }
     vi.runs[m.host] = {
       ...m,
       plugin: vi.plugins[vi.plugin] || vi.name,
@@ -456,6 +469,7 @@ function instrumentEvent(m) {
   }
   if (m.type === 'vstCaptured') return receiveCapture(m)
   if (m.type === 'vstRestore') {
+    vi.tail = 0
     window.setPlayer?.invalidate()
     const { plugin, output, input, latency, volume, missingInput } = m
     Object.assign(vi, {
@@ -550,6 +564,8 @@ function instrumentEvent(m) {
   vi.switching = ''
   vi.canLoadPreset = m.state === 'ready' && !!m.canLoadPreset
   vi.canPreload = m.state === 'ready' && !!m.canPreload
+  vi.canRingOut = vi.canPreload && !!m.canRingOut
+  vi.tail = 0
   if (m.state === 'ready' && vi.state !== 'ready') vi.runs[vi.host] = null
   Object.assign(vi, { state: m.state, name: m.name || '', format: m.format || '', error: m.error || '' })
   if (vi.state === 'ready' && vi.missingInput)

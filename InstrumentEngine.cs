@@ -24,6 +24,10 @@ internal sealed class InstrumentEngine : ISampleProvider, IDisposable
     private Renderer renderer = null!;
     private Renderer? standby;
     private bool prepared, managingStandby;
+    private volatile bool renderingTail, cancelTail;
+    private TailMixer tailMixer;
+    private const int MaxFrames = 1024;
+    private readonly float[] tailBuffer = new float[MaxFrames * 2];
     private const int OfflineFrames = 64;
     private readonly int fixedFrames;
     private readonly int outputSamples = -1;
@@ -36,6 +40,7 @@ internal sealed class InstrumentEngine : ISampleProvider, IDisposable
     public string Name { get; }
     public string Format { get; }
     public WaveFormat WaveFormat => renderer.WaveFormat;
+    public bool Ringing => renderingTail && !cancelTail;
 
     public static string[] AsioNames()
     {
@@ -145,9 +150,21 @@ internal sealed class InstrumentEngine : ISampleProvider, IDisposable
         return !switching && !managingStandby;
     }
 
+    private bool CanUseStandby()
+    {
+        if (!CanChangePreset() || Ringing) return false;
+        // Panic may have cancelled the tail from the MIDI thread in the
+        // middle of a callback. Join that block before touching its plug-in.
+        if (renderingTail)
+        {
+            lock (outputGate) renderingTail = false;
+        }
+        return true;
+    }
+
     public bool PreparePreset(string path)
     {
-        if (!CanChangePreset()) return false;
+        if (!CanUseStandby()) return false;
         prepared = false;
         managingStandby = true;
         try
@@ -172,33 +189,41 @@ internal sealed class InstrumentEngine : ISampleProvider, IDisposable
         finally { managingStandby = false; }
     }
 
-    public bool ActivatePreset()
+    public bool ActivatePreset(bool ringOut = false)
     {
-        if (!CanChangePreset() || !prepared || standby == null) return false;
+        if (!CanUseStandby() || !prepared || standby == null) return false;
         managingStandby = true;
         try
         {
-            // Keep window management, I/O, plug-in calls and disposal outside
-            // the handoff. The outgoing instance stays parked for the next kit.
+            // No file access, native processing or disposal at the handoff.
+            // Only already sounding notes can follow us across this boundary.
             renderer.HideEditor();
             lock (outputGate)
             lock (midiGate)
             {
+                if (ringOut)
+                {
+                    renderer.ReleaseNotes();
+                    tailMixer = new(WaveFormat.SampleRate);
+                }
                 standby.TakeOver(renderer);
                 (renderer, standby) = (standby, renderer);
                 prepared = false;
+                cancelTail = false;
+                renderingTail = ringOut;
             }
             return true;
         }
         finally { managingStandby = false; }
     }
 
-    public void DiscardPreset()
+    public bool DiscardPreset()
     {
-        if (!CanChangePreset()) return;
+        if (!CanUseStandby()) return false;
         managingStandby = true;
         try { ReleaseStandby(); }
         finally { managingStandby = false; }
+        return true;
     }
 
     private void ReleaseStandby()
@@ -233,7 +258,9 @@ internal sealed class InstrumentEngine : ISampleProvider, IDisposable
     {
         lock (midiGate)
         {
-            if (!disposed && !switching) renderer.Send(packet, qpcTicks);
+            if (disposed) return;
+            if (packet is [>= 0xb0 and <= 0xbf, 120 or 123, < 128, ..]) cancelTail = true;
+            if (!switching) renderer.Send(packet, qpcTicks);
         }
     }
 
@@ -248,8 +275,55 @@ internal sealed class InstrumentEngine : ISampleProvider, IDisposable
             output.Clear();
             return output.Length & ~1;
         }
-        try { return renderer.Read(output); }
+        try
+        {
+            int length = renderer.Read(output);
+            // Publish completion only after the final access to the old renderer.
+            // No plug-in or editor is destroyed by the audio callback.
+            if (renderingTail && !MixTail(output[..length])) renderingTail = false;
+            return length;
+        }
         finally { outputGate.Exit(); }
+    }
+
+    private bool MixTail(Span<float> output)
+    {
+        while (!output.IsEmpty)
+        {
+            if (cancelTail) return false;
+            var old = tailBuffer.AsSpan(0, Math.Min(output.Length, tailBuffer.Length));
+            standby!.ReadUnscaled(old);
+            if (cancelTail || !tailMixer.Mix(output[..old.Length], old, renderer.Gain)) return false;
+            output = output[old.Length..];
+        }
+        return true;
+    }
+
+    // Audio-thread state only. Use stereo sample frames, not wall time or
+    // callback counts, so the cutoffs are identical at every block size.
+    internal struct TailMixer(int rate)
+    {
+        private const float Quiet = 0.00025118864f; // -72 dBFS
+        private readonly int quietLimit = (int)Math.Ceiling(rate * 0.4);
+        private readonly int fadeLength = (int)Math.Ceiling(rate * 0.3);
+        private long remaining = 30L * rate;
+        private int quietFrames;
+
+        public bool Mix(Span<float> live, ReadOnlySpan<float> previous, float gain)
+        {
+            for (int i = 0; i < live.Length; i += 2)
+            {
+                float l = previous[i], r = previous[i + 1];
+                // Detect only the old instrument, before user volume and fade.
+                quietFrames = MathF.Abs(l) < Quiet && MathF.Abs(r) < Quiet ? quietFrames + 1 : 0;
+                --remaining;
+                float scale = remaining < fadeLength ? gain * remaining / fadeLength : gain;
+                live[i] = Math.Clamp(live[i] + l * scale, -1f, 1f);
+                live[i + 1] = Math.Clamp(live[i + 1] + r * scale, -1f, 1f);
+                if (quietFrames >= quietLimit || remaining == 0) return false;
+            }
+            return true;
+        }
     }
 
     public float RenderOffline()
@@ -275,7 +349,9 @@ internal sealed class InstrumentEngine : ISampleProvider, IDisposable
     {
         lock (midiGate)
         {
-            if (!disposed && !switching) renderer.Panic();
+            if (disposed) return;
+            cancelTail = true;
+            if (!switching) renderer.Panic();
         }
     }
 
@@ -326,6 +402,7 @@ internal sealed class InstrumentEngine : ISampleProvider, IDisposable
         private volatile int callbackFrames = -1;
         private readonly System.Threading.Lock renderGate = new();
         private volatile float gain;
+        public float Gain => gain;
         private volatile bool silenced;
         private bool failed;
         private bool disposed;
@@ -339,7 +416,7 @@ internal sealed class InstrumentEngine : ISampleProvider, IDisposable
             {
                 cls ??= module.GetClasses().FirstOrDefault(c => c.IsInstrument) ??
                     throw new InvalidOperationException("This module does not export a VST3 instrument.");
-                Plugin = module.CreatePlugin(cls, rate, 1024);
+                Plugin = module.CreatePlugin(cls, rate, MaxFrames);
                 if (!Plugin.IsInstrument || Plugin.OutputChannelCount < 1)
                     throw new InvalidOperationException("The instrument has no usable audio output.");
                 if (restorePath != null)
@@ -404,6 +481,12 @@ internal sealed class InstrumentEngine : ISampleProvider, IDisposable
             callbackFrames = previous.callbackFrames;
             gain = previous.gain;
             previous.gain = 0;
+        }
+
+        public void ReleaseNotes()
+        {
+            events.ReleaseForPreset();
+            Plugin.EnqueueControlChange(64, 0); // Lift sustain without choking one-shots.
         }
 
         public bool LoadPreset(Vst3PresetContents next, bool offline)
@@ -553,7 +636,11 @@ internal sealed class InstrumentEngine : ISampleProvider, IDisposable
             events.AllNotesOff();
         }
 
-        public int Read(Span<float> output)
+        public int Read(Span<float> output) => Read(output, applyGain: true);
+
+        public void ReadUnscaled(Span<float> output) => Read(output, applyGain: false);
+
+        private int Read(Span<float> output, bool applyGain)
         {
             if (output.Length >= 2) callbackFrames = output.Length / 2;
             // Never wait on potentially slow state calls inside a driver callback.
@@ -564,14 +651,14 @@ internal sealed class InstrumentEngine : ISampleProvider, IDisposable
             }
             try
             {
-                if (!failed) return Render(output);
+                if (!failed) return Render(output, applyGain);
                 output.Clear();
                 return output.Length & ~1;
             }
             finally { renderGate.Exit(); }
         }
 
-        private int Render(Span<float> output)
+        private int Render(Span<float> output, bool applyGain)
         {
             int length = output.Length & ~1;
             for (int offset = 0; offset < length;)
@@ -593,11 +680,11 @@ internal sealed class InstrumentEngine : ISampleProvider, IDisposable
                     }
                 }
             }
-            float scale = silenced ? 0f : gain;
+            float scale = silenced ? 0f : applyGain ? gain : 1f;
             for (int i = 0; i < length; i++)
             {
                 float sample = output[i] * scale;
-                output[i] = float.IsFinite(sample) ? Math.Clamp(sample, -1f, 1f) : 0f;
+                output[i] = !float.IsFinite(sample) ? 0f : applyGain ? Math.Clamp(sample, -1f, 1f) : sample;
             }
             return length;
         }
@@ -824,6 +911,7 @@ internal sealed partial class InstrumentEvents : IInstrumentEvents
     private readonly InstrumentEvent[] block = new InstrumentEvent[2048];
     private readonly bool[] held = new bool[16 * 128];
     private readonly bool[] playing = new bool[16 * 128];
+    private bool releasePlaying;
     private int count;
     private int timingVersion;
     private long hits, sumTicks, maxTicks;
@@ -862,16 +950,31 @@ internal sealed partial class InstrumentEvents : IInstrumentEvents
     // note-off may still be queued even when the key is no longer held.
     public void ReleaseForPreset()
     {
-        queue.Clear();
+        while (queue.TryDequeue(out _)) { }
         Array.Clear(held);
         count = 0;
-        for (int i = 0; i < playing.Length; i++)
-            if (playing[i]) Send(1, i / 128, i % 128, 0);
+        releasePlaying = true;
     }
 
     public void BeginBlock()
     {
         count = 0;
+        if (releasePlaying)
+        {
+            // Write releases directly to the existing block. No replacement
+            // queue or new queue segments are needed at the swap boundary.
+            for (int i = 0; i < playing.Length; i++)
+            {
+                if (!playing[i]) continue;
+                playing[i] = false;
+                block[count++] = new InstrumentEvent
+                {
+                    Flags = 1, Type = 1, Channel = (short)(i / 128), Pitch = (short)(i % 128),
+                    OffOrPressureNoteId = -1
+                };
+            }
+            releasePlaying = false;
+        }
         long newHits = 0, total = 0, longest = 0;
         while (count < block.Length && queue.TryDequeue(out var pending))
         {

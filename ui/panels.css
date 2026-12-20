@@ -264,6 +264,13 @@ summary {
   color: #77dcbb;
   font-weight: 600;
 }
+.setInfo.ringing {
+  color: #f1bd86;
+  font-weight: 600;
+}
+.setInfo.ringing svg {
+  flex-shrink: 0;
+}
 .step.playingStep {
   background: #422c25;
   box-shadow: inset 3px 0 var(--accent);

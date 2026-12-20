@@ -106,6 +106,7 @@ internal sealed partial class LiveInstrument
     public async Task<string> PrepareSlot(StudioStore files, string name, string revision, Func<bool> usbBusy)
     {
         var target = new PreparedSlot(generation, files.Folder, name, revision);
+        if (bridge.Ringing) return "ringing";
         bool Available() => !disposed && generation == target.Session && playing && bridge.CanPreload && !usbBusy();
         if (!Available()) return "unavailable";
         var entry = await Task.Run(() => files.Slot(name));
@@ -168,10 +169,11 @@ internal sealed partial class LiveInstrument
             _ = await Task.Run(() => files.Read("slot", name, revision));
             Check();
             prepared = null;
-            if (await bridge.ActivatePresetAsync())
+            if (await bridge.ActivatePresetAsync(ringOut: true))
             {
                 if (disposed || generation != token || !playing) throw new InvalidOperationException();
-                reply(new { type = "vstPreset", state = "ready", kitSlot = name, preloaded = true });
+                reply(new { type = "vstPreset", state = "ready", kitSlot = name, preloaded = true,
+                    ringing = bridge.Ringing, activation = bridge.Activation });
                 return true;
             }
             Check(); // Standby unavailable. Fall through to the usual verified restore.

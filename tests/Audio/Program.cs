@@ -68,6 +68,7 @@ internal static class Program
         upcoming.BeginBlock();
         Check(upcoming.GetTiming().Hits == 2 && old.GetTiming().Hits == 1);
         Console.WriteLine("PASS | standby inherits timing without copying the old event queue");
+        CheckTailMixer();
         if (args.Length != 1) return 0;
 
         ApplicationConfiguration.Initialize();
@@ -115,12 +116,49 @@ internal static class Program
                 Check(new FileInfo(snapshot).Length > 48);
                 Console.WriteLine("PASS | in-place VST3 state, missing file rejection, retained timing and re-save");
                 CheckStandby(engine, snapshot);
+                CheckRinging(engine, snapshot);
             }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             finally { File.Delete(snapshot); ctx.ExitThread(); }
         });
         Application.Run(ctx);
         return Environment.ExitCode;
+    }
+
+    static void CheckTailMixer()
+    {
+        foreach (int rate in new[] { 44100, 48000, 96000 })
+        {
+            var mix = new InstrumentEngine.TailMixer(rate);
+            int samples = rate * 2 / 5 * 2; // 400 ms, stereo
+            var live = new float[samples];
+            var old = new float[samples];
+            Array.Fill(live, 0.25f);
+            Array.Fill(old, 0.000251f);
+            // A single loud right-channel sample just before the deadline
+            // extends the tail even if the user has muted the master.
+            old[^1] = -0.000252f;
+            Check(mix.Mix(live, old, 0f) && live.All(v => v == 0.25f));
+            Check(mix.Mix(live.AsSpan(0, samples - 2), old, 1f));
+            Check(!mix.Mix(live.AsSpan(0, 4), old, 1f));
+            Check(live[0] > live[2] && live[1] > live[3]); // Stops in mid-block.
+        }
+
+        var limiter = new InstrumentEngine.TailMixer(1000);
+        float[] current = [0.8f, -0.8f, 0.1f, 0.1f];
+        Check(limiter.Mix(current, [1f, -1f, -0.5f, 0.5f], 0.5f));
+        Check(current[0] == 1f && current[1] == -1f &&
+              Math.Abs(current[2] + 0.15f) < 1e-6 && Math.Abs(current[3] - 0.35f) < 1e-6);
+
+        var sustained = new InstrumentEngine.TailMixer(1000);
+        var dry = new float[2000];
+        var noise = new float[2000];
+        Array.Fill(noise, 1f);
+        for (int i = 0; i < 29; i++) Check(sustained.Mix(dry, noise, 1f));
+        Array.Clear(dry);
+        Check(!sustained.Mix(dry, noise, 1f));
+        Check(dry[1399] == 1f && dry[1400] < 1f && dry[1699] == 0.5f && dry[^1] == 0f);
+        Console.WriteLine("PASS | stereo quiet threshold, live mix, gain, clipping and 30 s safety fade");
     }
 
     static void CheckStandby(InstrumentEngine engine, string snapshot)
@@ -134,7 +172,7 @@ internal static class Program
         engine.SetVolume(0);
         engine.Send([0x99, 38, 112], Stopwatch.GetTimestamp());
         File.Delete(snapshot);
-        Check(engine.ActivatePreset() && !engine.ActivatePreset());
+        Check(engine.ActivatePreset() && !engine.Ringing && !engine.ActivatePreset());
         engine.Send([0x99, 36, 112], Stopwatch.GetTimestamp());
         Check(engine.RenderOffline() == 0 && engine.GetMetrics().Hits == before + 2);
         engine.SetVolume(50);
@@ -162,7 +200,7 @@ internal static class Program
             playback.GetAwaiter().GetResult();
         }
         Check(engine.PreparePreset(snapshot));
-        engine.DiscardPreset();
+        Check(engine.DiscardPreset());
         Check(!engine.ActivatePreset());
         Check(engine.PreparePreset(snapshot));
         Check(engine.LoadPreset(snapshot) && !engine.ActivatePreset());
@@ -173,6 +211,50 @@ internal static class Program
         engine.RenderOffline();
         Check(engine.GetMetrics().Hits == before + 4);
         Console.WriteLine("PASS | muted standby, one-shot activation, reuse, discard and failed replacement");
+    }
+
+    static void CheckRinging(InstrumentEngine engine, string snapshot)
+    {
+        engine.SavePreset(snapshot);
+        Check(engine.PreparePreset(snapshot));
+        engine.Send([0x99, 36, 112], Stopwatch.GetTimestamp());
+        engine.Send([0x99, 38, 108], Stopwatch.GetTimestamp());
+        for (int i = 0; i < 32; i++) engine.RenderOffline();
+        long hits = engine.GetMetrics().Hits;
+        engine.Send([0x99, 36, 112], Stopwatch.GetTimestamp()); // Must be dropped at handoff.
+        Check(engine.ActivatePreset(ringOut: true) && engine.Ringing);
+        Check(!engine.PreparePreset(snapshot) && !engine.DiscardPreset());
+        float tail = engine.RenderOffline();
+        Check(tail is >= 0 and <= 1 && engine.GetMetrics().Hits == hits);
+        engine.Send([0x99, 38, 112], Stopwatch.GetTimestamp());
+        Check(engine.RenderOffline() is >= 0 and <= 1 && engine.GetMetrics().Hits == hits + 1);
+        engine.SetVolume(0);
+        Check(engine.RenderOffline() == 0 && engine.Ringing);
+        engine.SetVolume(50);
+        Check(engine.LoadPreset(snapshot) && engine.Ringing);
+        int blocks = 3;
+        while (engine.Ringing && blocks < 22500)
+        {
+            if (blocks % 64 == 3) engine.Send([0x99, 38, 108]);
+            Check(engine.RenderOffline() is >= 0 and <= 1);
+            blocks++;
+        }
+        Check(!engine.Ringing && blocks >= 300 && engine.DiscardPreset());
+        // The known synth fixture has a release envelope. Other optional
+        // instruments may stop immediately or output constant background noise.
+        if (engine.Name.Equals("vstfw Synth", StringComparison.OrdinalIgnoreCase))
+            Check(tail > 0.001f && blocks is > 300 and < 22500);
+        foreach (byte cc in new byte[] { 0, 120, 123 })
+        {
+            Check(engine.PreparePreset(snapshot));
+            engine.Send([0x99, 36, 112]);
+            engine.RenderOffline();
+            Check(engine.ActivatePreset(true) && engine.Ringing);
+            if (cc == 0) engine.Panic();
+            else engine.Send([0xb9, cc, 0]);
+            Check(!engine.Ringing && engine.DiscardPreset() && engine.RenderOffline() == 0);
+        }
+        Console.WriteLine($"PASS | {engine.Name} ringing peak {tail:F6}, {blocks} blocks, simultaneous hits, mute and panic");
     }
 
     static void CheckDrumAudio(InstrumentEngine.Renderer renderer)
