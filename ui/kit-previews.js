@@ -208,6 +208,13 @@ function kitTakePlan(masks, only = -1, replace = false, changes, data = db, slot
 }
 
 const usbStudio = (() => {
+  // Only numeric summaries leave this module. A report failure must never
+  // interrupt a take, its cleanup, or the return to the original kit.
+  function log(key, facts, status, step) {
+    try {
+      window.rehearsalLog?.event(key, facts, status, step)
+    } catch {}
+  }
   const pending = new Map(),
     decoded = new Map(),
     loading = new Map(),
@@ -335,6 +342,8 @@ const usbStudio = (() => {
     // there is a baseline, leave unrelated gaps in partial kits alone.
     const changes = scope === 'auto' ? match?.reasons : undefined
     const plan = kitTakePlan(match?.masks, single ? zone : -1, force, changes)
+    plan.scope = scope
+    plan.zone = single ? zone : -1
     plan.sources = (match?.sources || []).filter((row) => {
       if (single && row.zone !== zone) return row.slot === S.kit
       return !force
@@ -391,6 +400,8 @@ const usbStudio = (() => {
     const velocity = kitNearest(p.kit.masks[p.zone], p.velocity)
     if (!velocity || !p.velocity || state.running) return
     const stamp = epoch
+    const library = Number.isInteger(p.kit.slot)
+    const slot = library ? p.kit.slot : S.kit
     if (ctx.state === 'suspended') await ctx.resume()
     if (stamp !== epoch) return
     const sourceKey = p.kit.origins?.[p.zone][kitVelocities.indexOf(velocity)] || p.kit.key
@@ -415,12 +426,35 @@ const usbStudio = (() => {
     voices.add(source)
     source.onended = () => voices.delete(source)
     source.start()
+    log('wav.started', {
+      kit: slot + 1, zone: p.zone, requested: p.velocity, velocity, library, offline: !S.live,
+    }, 'info', library ? '3.8' : '3.9')
   }
   async function record(settings, plan, update) {
     if (state.running || (!plan.takes.length && !plan.reuseOnly)) return
     return recordKit(settings, plan, update)
   }
   async function recordKit(settings, plan, update, midi, clock) {
+    const zones = [...new Set(plan.takes.map((take) => take.zone))]
+    const zone = plan.zone >= 0 ? plan.zone : zones.length === 1 ? zones[0] : null
+    const single = ['one', 'redo'].includes(plan.scope) || (!plan.scope && zone !== null)
+    const changes = plan.scope === 'auto' && plan.baseline
+    const step = midi ? '5.3' : changes ? '5.5' : single ? '3.7' : '5.1'
+    const stats = {
+      kit: S.kit + 1, zone, zones, planned: plan.takes.length, saved: 0, reused: 0,
+      missing: 0, silent: 0, velocities: [], stopped: false, batch: !!midi,
+    }
+    let status = 'fail'
+    try {
+      await captureKit(settings, plan, update, midi, clock, stats)
+      stats.stopped = state.stopping
+      const partial = stats.saved !== stats.planned || stats.reused !== (plan.reused || 0)
+      status = stats.stopped || partial ? 'warn' : 'pass'
+    } finally {
+      log('wav.recorded', stats, status, step)
+    }
+  }
+  async function captureKit(settings, plan, update, midi, clock, stats) {
     requireLibrary()
     const err = captureMidiReady(midi)
     if (err) throw Error(err)
@@ -435,6 +469,7 @@ const usbStudio = (() => {
       current: null,
       done: 0,
       total: plan.takes.length,
+      saved: 0,
       inherited: 0,
       missing: [],
       phase: 'prepare',
@@ -459,6 +494,7 @@ const usbStudio = (() => {
             ),
           )
         state.inherited = plan.reused
+        stats.reused = state.inherited
         await tx.verify()
         if (state.stopping) return
       }
@@ -517,9 +553,17 @@ const usbStudio = (() => {
           // Freeze the take before the MIDI readback. Only verified hits go to disk.
           const end = await rpc('finish', { zone, velocity })
           await tx.verify()
-          if (end === 'silent') continue
+          if (end === 'silent') {
+            stats.silent++
+            continue
+          }
           const result = await rpc('save', { zone, velocity })
           if (result === 'saved') {
+            // Count acknowledgements. A terminal silent take is marked
+            // missing before the progress counter can advance.
+            state.saved++
+            stats.saved = state.saved
+            if (zone === stats.zone) stats.velocities.push(velocity)
             forget(kit.key + '/' + zone + '/' + velocity)
             kit.masks[zone] |= 1 << bit
             lastMatch = null
@@ -533,6 +577,7 @@ const usbStudio = (() => {
         if (!saved) {
           if (state.stopping) break
           state.missing.push({ zone, velocity })
+          stats.missing++
           if (++silent >= 3)
             throw Error(
               t(
@@ -696,6 +741,22 @@ const usbStudio = (() => {
   }
 
   async function estimateBatch(routes, selection, progress = () => {}) {
+    try {
+      const estimate = await calculate(routes, selection, progress)
+      if (estimate) {
+        const { sounds, takes, reused, seconds, bytes, required, rate, assumedRate, insufficient } = estimate
+        log('batch.estimate', {
+          kits: estimate.slots.map((slot) => slot + 1),
+          sounds, takes, reused, seconds, bytes, required, rate, assumedRate, insufficient,
+        }, insufficient ? 'warn' : 'pass', '5.2')
+      } else log('batch.estimate', { stopped: true }, 'warn', '5.2')
+      return estimate
+    } catch (e) {
+      log('batch.estimate', {}, 'fail', '5.2')
+      throw e
+    }
+  }
+  async function calculate(routes, selection, progress) {
     const slots = selectedSlots(selection)
     const input = routes.input,
       pair = routes.inputPair
@@ -891,7 +952,10 @@ const usbStudio = (() => {
       'The selection, kit or library changed. Calculate again.',
       'Auswahl, Kit oder Bibliothek geändert. Bitte erneut berechnen.',
     )
-    if (estimate && (!estimateValid(estimate, routes, slots) || estimate.insufficient)) throw Error(stale)
+    if (estimate && (!estimateValid(estimate, routes, slots) || estimate.insufficient)) {
+      log('batch.result', { invalidEstimate: true, saved: 0 }, 'fail', '5.3')
+      throw Error(stale)
+    }
     const forecast = forecasts.get(estimate)
     const clock = forecast && batchClock(forecast)
     const batch = {
@@ -948,7 +1012,7 @@ const usbStudio = (() => {
       }
       const { saved, reused, missing } = batch
       function report() {
-        row.saved = state.done - state.missing.length
+        row.saved = state.saved
         row.reused = state.inherited
         row.missing = state.missing.length
         batch.saved = saved + row.saved
@@ -1065,6 +1129,12 @@ const usbStudio = (() => {
       renderStatus()
       update()
     }
+    const { completed, skipped, saved, reused, missing, restored } = batch
+    const partial = state.stopping || !restored || missing || completed !== slots.length
+    log('batch.result', {
+      original: batch.original + 1, kits: slots.map((slot) => slot + 1),
+      completed, skipped, saved, reused, missing, restored, stopped: state.stopping,
+    }, failure ? 'fail' : partial ? 'warn' : 'pass', '5.3')
     if (failure) throw failure
     return batch
   }

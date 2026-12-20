@@ -149,6 +149,7 @@ window.stage = (() => {
     } catch (e) {
       warning = e.message
     } finally {
+      window.rehearsalLog?.event('stage.select', { song: target + 1, selected: setPlayer.index === target }, warning ? 'warn' : 'info', '6.8')
       moving = false
       paint()
     }
@@ -183,6 +184,7 @@ window.stage = (() => {
     // Pads can omit note-off. CC pedals must be released before the next press.
     if (pressed && (!cc || !down) && now - last >= 250) {
       last = now
+      window.rehearsalLog?.event('stage.trigger', { cc, channel: (status & 15) + 1 }, 'info', '6.8')
       go(setPlayer.index + 1)
     }
     down = pressed

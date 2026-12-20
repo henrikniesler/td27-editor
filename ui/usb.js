@@ -871,6 +871,27 @@ const openUsbAudio = (() => {
   function persist() {
     savePref('usbRoute', routes)
   }
+  // Capture the route in use at start. Port keys and driver strings can
+  // include personal names and stay out of the rehearsal report.
+  let monitored
+  function logMonitor(starting, rate) {
+    try {
+      if (starting) {
+        monitored = {
+          asio: routes.output?.startsWith('asio:') === true,
+          inputFirstChannel: 2 * routes.inputPair + 1,
+          outputFirstChannel: 2 * routes.outputPair + 1,
+          rate: Number(rate),
+        }
+      }
+      window.rehearsalLog?.event(
+        starting ? 'usb.started' : 'usb.stopped',
+        { ...monitored, volume: Number(routes.volume) },
+        'pass',
+        starting ? '3.4' : '3.5',
+      )
+    } catch {}
+  }
   async function action(key) {
     if (key === 'cancelEstimate' && scanPoint) {
       state.stopping = true
@@ -956,9 +977,11 @@ const openUsbAudio = (() => {
         if (state.online) {
           await rpc('off')
           state.online = false
+          logMonitor(false)
         } else {
           const info = await rpc('on', routes)
           state.online = true
+          logMonitor(true, info.rate)
           sessionInfo = info.input + ' · ' + info.rate + ' Hz  →  ' + info.output
           persist()
         }
@@ -1017,7 +1040,7 @@ const openUsbAudio = (() => {
         selectedKey = usbStudio.matchingKit()?.key || ''
         notify(
           (state.stopping ? t('Stopped. ', 'Gestoppt. ') : t('Finished. ', 'Fertig. ')) +
-            (state.done - state.missing.length) +
+            state.saved +
             t(' new takes', ' neue Aufnahmen') +
             (state.inherited ? ' · ' + state.inherited + t(' reused', ' übernommen') : '') +
             (state.missing.length

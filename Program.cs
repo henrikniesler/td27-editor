@@ -198,6 +198,11 @@ sealed class EditorForm : Form
             catch (Exception e) { Disconnect(); Reply(new { type = "error", error = e.Message }); }
         };
         web.Resize += (_, _) => Fit(); Fit();
+        edge.NavigationCompleted += (_, a) =>
+        {
+            if (a.IsSuccess) Reply(new { type = "runtimeInfo", os = Environment.OSVersion.Version.ToString(),
+                runtime = Environment.Version.ToString(), webview = env.BrowserVersionString, build = Application.ProductVersion });
+        };
 #if DEBUG
         if (test) edge.NavigationCompleted += async (_, a) =>
         {

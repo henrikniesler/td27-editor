@@ -14,6 +14,7 @@ function studio(opts = {}) {
   const kits = new Map([[original, f.device]])
   const disk = new Map()
   const programs = [],
+    log = [],
     shots = [],
     sessions = [],
     calls = []
@@ -118,7 +119,7 @@ function studio(opts = {}) {
         assert.deepEqual(armed, { zone: m.zone, velocity: m.velocity, start: f.events.length - 2 })
         assert.equal(f.events.at(-1)[0] & 240, 128)
         armed = undefined
-        if (opts.silentFirst && shots.length === 1) return 'silent'
+        if (opts.silent || (opts.silentFirst && shots.length === 1)) return 'silent'
         return
       case 'save': {
         assert(!armed)
@@ -150,6 +151,11 @@ function studio(opts = {}) {
     }
   }
   Object.assign(f.context, {
+    rehearsalLog: {
+      count() {},
+      native() {},
+      event: (key, facts, status, step) => log.push({ key, ...structuredClone(facts), status, step }),
+    },
     performance: opts.clock || performance,
     viActive: () => false,
     setTimeout(cb, ms) {
@@ -236,7 +242,7 @@ function studio(opts = {}) {
       )
     }
   }
-  return { f, u, run, estimate, shots, programs, sessions, disk, device, seed: (i) => register(snapshot(i)) }
+  return { f, u, run, estimate, shots, programs, sessions, disk, device, log, seed: (i) => register(snapshot(i)) }
 }
 
 async function estimates() {
@@ -471,6 +477,16 @@ async function main() {
     assert(prediction.rows.every((r) => r.title && r.unavailable === 23))
     const first = await t.run(slots, undefined, prediction)
     assert.equal(first.phase, 'finished')
+    assert.equal(t.log[0].key, 'batch.estimate')
+    assert.equal(t.log[0].step, '5.2')
+    assert.equal(t.log[0].seconds, prediction.seconds)
+    assert.equal(t.log[0].bytes, prediction.bytes)
+    assert.equal(t.log[0].takes, 8)
+    assert.equal(t.log.at(-1).key, 'batch.result')
+    assert.equal(t.log.at(-1).status, 'pass')
+    assert(t.log.at(-1).restored)
+    assert.equal(t.log.at(-1).reused, 32)
+    assert(!JSON.stringify(t.log).includes('"title"'))
     assert.equal(first.restored, true)
     assert.deepEqual(t.programs, [...slots, original])
     assert.deepEqual(
@@ -535,6 +551,8 @@ async function main() {
     const t = studio({ stopAfter: 2 })
     const first = await t.run([1, 3], undefined, await t.estimate([1, 3]))
     assert.equal(first.phase, 'stopped')
+    assert.equal(t.log.at(-1).status, 'warn')
+    assert.equal(t.log.at(-1).saved, 2)
     assert.equal(first.remaining, null)
     assert.deepEqual(t.programs, [1, original])
     assert.equal(first.saved, 2)
@@ -568,10 +586,22 @@ async function main() {
     assert.equal(t.u.state.batch.phase, 'error')
     assert.equal(t.u.state.batch.remaining, null)
     assert.equal(t.u.state.batch.saved, 9)
+    assert.equal(t.log.at(-1).status, 'fail')
+    assert.equal(t.log.at(-1).saved, 9)
+    assert(!JSON.stringify(t.log).includes('Disk full'))
     assert.deepEqual(t.programs, [0, 3, original])
     assert.equal(t.seed(0).masks[1], 255)
     assert.equal(t.seed(3).masks[1], 128)
     console.log('PASS | disk error preserves previous kit and partial hit set, no advance after failure')
+  }
+  {
+    const t = studio({ silent: true })
+    await assert.rejects(t.run([0]), /No signal/)
+    assert.equal(t.u.state.batch.saved, 0)
+    assert.equal(t.log.at(-1).status, 'fail')
+    assert.equal(t.log.at(-1).saved, 0)
+    assert.equal(t.log.at(-1).missing, 3)
+    console.log('PASS | fatal silence counts three missing hits and zero saved files')
   }
   {
     const t = studio({ ignorePC: true })

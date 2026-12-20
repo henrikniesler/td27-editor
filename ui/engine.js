@@ -348,6 +348,8 @@ const link = {
       const end = (fn) => (v) => {
         clearTimeout(timer)
         this.pending = null
+        if (fn === fail) globalThis.rehearsalLog?.event('midi.readFailed', { address: addr < 0 ? 'identity' : hex(split7(addr)), bytes: n }, 'fail')
+        else globalThis.rehearsalLog?.count('replies')
         fn(v)
       }
       let timer = setTimeout(
@@ -410,6 +412,7 @@ const link = {
     )
       throw Error('Write protected')
     this.send(packet(this.dev, 18, addr + o, bytes))
+    globalThis.rehearsalLog?.count('dt1Writes')
     this.record('DT1  →  ' + hex(split7(addr + o)) + '  ·  ' + bytes.length + ' B')
   },
   msg(b) {
@@ -437,6 +440,7 @@ const link = {
     if (b.length < 15 || !eq(b.slice(1, 8), [65, this.dev, 0, 0, 0, 99, 18])) return
     if (checksum(b.slice(8, -1)) !== 0 || !okBytes(b.slice(1, -1))) {
       this.record('Checksum error')
+      globalThis.rehearsalLog?.event('midi.checksum', {}, 'fail')
       return
     }
     let a = join7(b.slice(8, 12)),

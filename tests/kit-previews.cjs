@@ -9,12 +9,18 @@ function setup(mode = 'ok', slot = 99) {
   const f = fixture({ slot })
   const original = structuredClone(f.device)
   const messages = [],
+    log = [],
     copied = [],
     shots = []
   let receive,
     marked,
     count = 0
   Object.assign(f.context, {
+    rehearsalLog: {
+      count() {},
+      native() {},
+      event: (key, facts, status, step) => log.push({ key, ...structuredClone(facts), status, step }),
+    },
     performance,
     viActive: () => false,
     setTimeout(cb, ms) {
@@ -73,13 +79,13 @@ function setup(mode = 'ok', slot = 99) {
     kitNearest: nearest,
   } = f.run(source + '\n;({usbStudio,kitTakePlan,kitNearest})')
   const masks = Array(24).fill(0)
-  return { f, original, messages, u, masks, plan, nearest, copied, shots, receive }
+  return { f, original, messages, u, masks, plan, nearest, copied, shots, receive, log }
 }
 function previous(f, key = 'previous', masks = Array(24).fill(255)) {
   return { key, snapshot: f.run('kitSnapshot()'), slot: f.S.kit, masks }
 }
 async function selective() {
-  const { f, u, shots, copied } = setup()
+  const { f, u, shots, copied, log } = setup()
   const { k } = f
   const base = previous(f)
   u.state.catalog = [base]
@@ -125,6 +131,14 @@ async function selective() {
   assert.equal(copied.length, 23)
   assert(copied.every((s) => s.zone !== 1 && s.mask === 255))
   assert.equal(u.state.inherited, 184)
+  assert.equal(log[0].key, 'wav.recorded')
+  assert.equal(log[0].step, '5.5')
+  assert.equal(log[0].status, 'pass')
+  assert.equal(log[0].zone, 1)
+  assert.equal(log[0].saved, 8)
+  assert.equal(log[0].reused, 184)
+  assert.deepEqual(log[0].velocities, [127, 112, 96, 80, 64, 48, 32, 16])
+  assert(!JSON.stringify(log).includes('previous'))
   assert(!f.link.arm && !f.writes.length)
   assert.equal(u.planCapture().takes.length, 0)
   assert(u.matchingKit().masks.every((m) => m === 255))
@@ -376,7 +390,7 @@ async function crossKit() {
   console.log('PASS | cross-kit sound, MIDI, tempo and sample guards, source priority and partial velocities')
 }
 async function librarySwitch() {
-  const { f, u, receive } = setup()
+  const { f, u, receive, log } = setup()
   const requests = []
   f.context.chrome.webview.postMessage = (message) => requests.push(message)
   f.context.atob = atob
@@ -438,6 +452,15 @@ async function librarySwitch() {
   reply(requests.shift(), 'Aw==')
   await synced
   assert.deepEqual(heard, [2, 2, 3])
+  assert.deepEqual(log.map((e) => e.key), heard.map(() => 'wav.started'))
+  assert(log.every((e) => e.velocity === 80 && e.library && e.step === '3.8'))
+  f.S.live = false
+  await u.play(ctx, {}, { kit: u.previewKit(), zone: 1, velocity: 82 })
+  assert.equal(log.at(-1).step, '3.9')
+  assert(log.at(-1).offline && !log.at(-1).library)
+  assert.equal(log.at(-1).velocity, 80)
+  assert(!/same-kit|Laptop|Shared/.test(JSON.stringify(log)))
+  f.S.live = true
   const lost = u.index()
   reply(requests.shift(), { catalog: [], free: 0, folder: 'Shared', folderError: 'Offline drive' })
   await lost
@@ -453,7 +476,39 @@ async function librarySwitch() {
     'PASS | library switch ignores stale reads and scans, refresh reloads WAVs and offline drives block capture',
   )
 }
+async function monitorLog() {
+  const { f, u, log, receive } = setup()
+  const actions = {}
+  const panel = { addEventListener(type, cb) { actions[type] = cb } }
+  f.context.location = { protocol: 'file:' }
+  f.context.document.querySelector = (q) => q === '#usbPanel' ? panel : null
+  f.context.localStorage.setItem('studio.usbRoute', JSON.stringify({
+    input: 'Private', output: 'asio:Private', inputPair: 0, outputPair: 2, volume: 18,
+  }))
+  const calls = []
+  f.context.chrome.webview.postMessage = ({ request, op }) => {
+    calls.push(op)
+    const result = { rate: 48000, input: 'Private', output: 'Private' }
+    receive({ data: { type: 'usbReply', request, result } })
+  }
+  f.run(fs.readFileSync(path.join(__dirname, '../ui/usb.js'), 'utf8'))
+  for (const online of [true, false]) {
+    actions.click({ target: { closest: () => ({ dataset: { usb: 'toggle' } }) } })
+    await new Promise(setImmediate)
+    assert.equal(u.state.online, online)
+    const e = log.at(-1)
+    assert.equal(e.key, online ? 'usb.started' : 'usb.stopped')
+    assert.equal(e.step, online ? '3.4' : '3.5')
+    assert(e.asio && e.rate === 48000 && e.volume === 18)
+    assert.equal(e.inputFirstChannel, 1)
+    assert.equal(e.outputFirstChannel, 5)
+  }
+  assert.deepEqual(calls, ['on', 'off'])
+  assert(!JSON.stringify(log).includes('Private'))
+  console.log('PASS | USB monitor start and stop, ASIO channel pairs, private device labels omitted')
+}
 async function run() {
+  await monitorLog()
   await librarySwitch()
   await crossKit()
   await selective()
@@ -484,7 +539,7 @@ async function run() {
     'PASS | 24 x 8 complete takes, arm before MIDI, note off before save, mask and velocity selection',
   )
   for (const mode of ['error', 'close', 'quiet', 'retry', 'switch']) {
-    const { f, original, u, plan, masks, messages } = setup(mode)
+    const { f, original, u, plan, masks, messages, log } = setup(mode)
     const result = u.record({}, plan(masks, 3), () => {})
     if (['close', 'retry'].includes(mode)) await result
     else
@@ -493,6 +548,10 @@ async function run() {
         mode === 'error' ? /Disk error/ : mode === 'quiet' ? /No signal/ : /confirmed kit/,
       )
     assert.equal(messages.at(-1), 'end')
+    assert.equal(log.at(-1).status, mode === 'retry' ? 'pass' : mode === 'close' ? 'warn' : 'fail')
+    assert.equal(log.at(-1).saved, mode === 'retry' ? 8 : mode === 'close' ? 2 : 0)
+    if (mode === 'quiet') assert.equal(log.at(-1).missing, 3)
+    assert(!JSON.stringify(log).includes('Disk error'))
     assert(!u.state.running && !f.link.busy && !f.link.arm && !f.writes.length)
     assert.deepEqual(structuredClone(f.device), original)
     if (mode === 'switch') assert.equal(f.writes.length, 0)

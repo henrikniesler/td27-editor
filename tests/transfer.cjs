@@ -15,11 +15,21 @@ const sample = process.argv[2] ? JSON.parse(fs.readFileSync(process.argv[2], 'ut
 let tested = 0
 async function trial(mode) {
   const messages = [],
+    log = [],
     confirms = [],
     writes = [],
     prefs = {}
   let fetches = 0
   const c = vm.createContext({
+    rehearsalLog: {
+      count() {},
+      error() {},
+      event(key, facts, status, step) {
+        if (key !== 'kit.transfer') return
+        log.push({ key, ...structuredClone(facts), status, step })
+        if (mode === 'oneField') throw Error('Simulated log failure')
+      },
+    },
     setTimeout: (cb) => queueMicrotask(cb),
     clearTimeout: () => {},
     console: { warn: () => {} },
@@ -195,6 +205,20 @@ async function trial(mode) {
   })
   assert.equal(link.arm, false, mode)
   assert.equal(link.busy, false, mode)
+  assert.equal(log.length, 1)
+  assert.equal(log[0].key, 'kit.transfer')
+  assert.equal(log[0].step, '5.7')
+  assert.equal(log[0].kit, 100)
+  assert(!/td27kit|bytes|blocks|one\.|Simulated/.test(JSON.stringify(log)))
+  if (['valid', 'demo', 'dump', 'oneField'].includes(mode)) {
+    assert.equal(log[0].outcome, 'verified')
+    assert.equal(log[0].status, 'pass')
+    assert.equal(log[0].delivered, writes.length)
+    assert(log[0].backupSaved)
+  } else if (['same', 'ignored', 'cancel1', 'cancel2'].includes(mode)) {
+    assert.equal(log[0].status, 'info')
+    assert(!log[0].attemptedWrite)
+  } else assert.equal(log[0].status, 'fail')
   if (['valid', 'demo', 'dump'].includes(mode)) {
     assert.equal(S.live, true, mode + ' ' + messages.join(' '))
     assert(writes.length > 2, mode + ' ' + messages.join(' '))

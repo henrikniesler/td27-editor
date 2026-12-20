@@ -283,8 +283,16 @@ window.groove = (() => {
     if (!mode) return
     clearTimeout(timer)
     clearInterval(redraw)
+    if (mode === 'listen' && window.rehearsalLog?.active) {
+      const { count, doubles, cross } = stats.all
+      const rows = [...stats.rows.values()].slice(0, 64).map(({ z, count, min, max, sum, doubles, cross }) =>
+        ({ z, count, min, max, mean: Math.round(sum / count), doubles, cross }))
+      window.rehearsalLog.event('trigger.analysis', { count, doubles, cross, rows, limits: { ...limits } },
+        !count || doubles || cross ? 'warn' : 'info', '3.1')
+    }
     if (mode === 'record') {
       const result = take.finish(performance.now(), clipName())
+      window.rehearsalLog?.event('groove.record', { hits: take.hits, ms: result?.lengthMs || 0 }, result ? 'info' : 'warn', '6.3')
       if (result) newClip(result)
       else reason ||= t('No hits received.', 'Keine Schläge empfangen.')
     }
@@ -383,6 +391,7 @@ window.groove = (() => {
     }
     message = ''
     mode = next
+    if (mode === 'play') window.rehearsalLog?.event('groove.play', { vst: target === 'VSTi' }, 'info', '6.3')
     // Build the view before anchoring the playback clock.
     started = null
     render()

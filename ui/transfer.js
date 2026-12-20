@@ -10,7 +10,11 @@ async function transferKit(file) {
     device = link.dev,
     target = db
   let sent = false,
-    delivered = 0
+    delivered = 0,
+    phase = 'validation',
+    outcome = 'cancelled',
+    reads = 0,
+    backupSaved = false
   const requireState = (ok, message) => {
     if (!ok) throw Error(message)
   }
@@ -84,6 +88,7 @@ async function transferKit(file) {
     })
     await active()
     validate(data)
+    reads++
     return data
   }
   function unchanged(snapshot, reference) {
@@ -229,9 +234,11 @@ async function transferKit(file) {
         )
       )
         return
+      phase = 'target'
       const before = await readKit(t('Reading target', 'Lese Ziel'))
       unchanged(before)
       if (!differences(before, source, false).length) {
+        outcome = 'unchanged'
         toast(t('Kit already matches. Nothing written.', 'Kit stimmt bereits überein. Nichts geschrieben.'))
         return
       }
@@ -252,6 +259,7 @@ async function transferKit(file) {
       )
         return
       // Re-read after the blocking dialog so stale data cannot become a backup.
+      phase = 'backup'
       const fresh = await readKit(t('Backing up', 'Sichere Ziel'))
       unchanged(fresh, before)
       const backup = archive(fresh, slot, 'module')
@@ -262,9 +270,11 @@ async function transferKit(file) {
           'Notfallkopie konnte nicht gesichert werden. Nichts geschrieben.',
         ),
       )
+      backupSaved = true
       let baseline = fresh
       const select = differences(fresh, source, true)
       if (select.length) {
+        phase = 'selectors'
         await writeBatch(select)
         baseline = await readKit(t('Checking instruments and effects', 'Prüfe Instrumente und Effekte'))
         requireState(
@@ -272,7 +282,9 @@ async function transferKit(file) {
           t('The module did not accept a selector.', 'Das Modul hat eine Auswahl nicht übernommen.'),
         )
       }
+      phase = 'write'
       await writeBatch(differences(baseline, source, false))
+      phase = 'verify'
       const actual = await readKit(t('Verifying kit', 'Prüfe Ergebnis'))
       const mismatch = differences(actual, source, false)[0]
       if (mismatch)
@@ -281,6 +293,7 @@ async function transferKit(file) {
         )
       Object.assign(target, actual)
       resetHistory()
+      outcome = 'verified'
       toast(
         t(
           'Kit written and verified. Back in read-only mode.',
@@ -288,6 +301,7 @@ async function transferKit(file) {
         ),
       )
     } catch (error) {
+      outcome = 'failed'
       if (!sent) throw error
       link.arm = false
       if (S.live && session === guard) closeLink()
@@ -302,6 +316,16 @@ async function transferKit(file) {
       )
     } finally {
       if (session === guard) link.arm = false
+      // Emit only after transport and write protection have settled. Never
+      // include file names, raw addresses, parameter bytes or error messages.
+      try {
+        window.rehearsalLog?.event(
+          'kit.transfer',
+          { kit: slot + 1, outcome, phase, reads, backupSaved, attemptedWrite: sent, delivered },
+          outcome === 'verified' ? 'pass' : outcome === 'failed' ? 'fail' : 'info',
+          '5.7',
+        )
+      } catch {}
     }
   })
 }

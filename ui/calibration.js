@@ -14,6 +14,20 @@ window.padCalibration = (() => {
   const current = () => c.groups[c.index]
   const target = () => current()?.zones[c.side]
   const running = () => ['playing', 'reading', 'writing', 'paused'].includes(c.phase)
+  // Only numeric measurements and fixed outcome codes leave this dialog.
+  // A diagnostic log must never interrupt a write or the recovery path.
+  function record(key, facts, status = 'info', step) {
+    if (!c || c.demo || !S.live || !link.verified || !link.opened || c.session !== guard) return
+    try {
+      window.rehearsalLog?.event(
+        'calibration.' + key,
+        { kit: S.kit + 1, ...facts },
+        status,
+        step || (c.restoring ? '4.7' : c.auto ? '4.5' : '3.2'),
+      )
+    } catch {}
+  }
+  const sensitivity = (raw) => (Number.isInteger(raw) ? 1 + raw / 2 : null)
   const labels = () => ({
     waiting: t('Waiting', 'Wartet'),
     skipped: t('Skipped', 'Übersprungen'),
@@ -50,6 +64,7 @@ window.padCalibration = (() => {
   }
   function close() {
     if (!c) return
+    if (running()) record('interrupted', { phase: c.phase, zones: current()?.zones?.slice() || [] }, 'warn')
     release()
     c.voice.dispose()
     c = null
@@ -95,6 +110,7 @@ window.padCalibration = (() => {
   }
   function setupPage() {
     phase('setup')
+    c.restoring = false
     c.groups = []
     const d = c.layout
     const choices = c.order
@@ -226,9 +242,11 @@ window.padCalibration = (() => {
         c.journal = { kit: S.kit, dev: link.dev, time: Date.now(), entries: [] }
       }
       Object.assign(c, { groups, auto, index: 0, side: 0, stopped: false })
+      record('start', { auto, zones: groups.flatMap((g) => g.zones) })
       runPage()
       begin()
     } catch (e) {
+      record('blocked', { phase: 'setup' }, 'warn', q('#calAuto')?.checked ? '4.5' : '3.2')
       message(e.message, true)
     }
   }
@@ -396,6 +414,21 @@ window.padCalibration = (() => {
   }
   function advance(status, prefix) {
     current().status = status
+    const item = current()
+    record(
+      'input',
+      {
+        bank: c.snap.bank + 1,
+        zones: item.zones.slice(),
+        digital: item.digital,
+        initial: sensitivity(item.initial),
+        final: sensitivity(item.raw),
+        suggested: sensitivity(item.suggestion),
+        outcome: status,
+      },
+      ['verified', 'ok'].includes(status) ? 'pass' : 'warn',
+      c.auto ? '4.5' : '3.3',
+    )
     c.index++
     begin(prefix)
   }
@@ -409,6 +442,12 @@ window.padCalibration = (() => {
     message(t('Checking the setting…', 'Prüfe Einstellung…'))
     const again = (snap) => {
       c.snap = snap
+      record('adjusted', {
+        bank: snap.bank + 1,
+        zones: item.zones.slice(),
+        before: sensitivity(item.raw),
+        after: sensitivity(next),
+      })
       item.raw = next
       item.passes.push(new Map())
       c.hits = []
@@ -460,6 +499,20 @@ window.padCalibration = (() => {
     if (c.hits.length !== plan.count) return
     const item = current()
     const take = plan.assess(c.hits)
+    record(
+      'measurement',
+      {
+        z,
+        bank: c.snap.bank + 1,
+        digital: item.digital,
+        pass: item.passes.length,
+        sensitivity: sensitivity(item.raw),
+        velocities: take.hits.slice(),
+        median: take.median,
+        delta: take.delta === null ? null : take.delta / 2,
+      },
+      take.delta === null ? 'warn' : 'info',
+    )
     if (take.delta === null && !c.retried) {
       c.retried = true
       c.hits = []
@@ -505,6 +558,26 @@ window.padCalibration = (() => {
     )
   }
   function review(error = '') {
+    const checked = c.groups.filter((g) => ['ok', 'verified', 'restored'].includes(g.status)).length
+    record(
+      'review',
+      {
+        phase: c.phase,
+        inputs: c.groups.length,
+        checked,
+        stopped: c.stopped,
+        changed: c.groups.filter((g) => g.raw !== g.initial).length,
+        ...(error
+          ? {
+              zones: c.restoring
+                ? c.groups.filter((g) => g.status !== 'restored').map((g) => g.z)
+                : current()?.zones?.slice() || [],
+            }
+          : {}),
+      },
+      error ? 'fail' : c.stopped || checked !== c.groups.length ? 'warn' : 'pass',
+      c.auto ? undefined : error && c.phase === 'reading' ? '3.2' : '3.3',
+    )
     release()
     phase(error ? 'error' : 'review')
     const rows = c.groups
@@ -568,7 +641,13 @@ window.padCalibration = (() => {
   function restore() {
     const saved = plan.previous()
     if (!saved || link.busy || running() || c.demo) return
-    if (saved.dev !== link.dev || saved.kit !== S.kit)
+    if (saved.dev !== link.dev || saved.kit !== S.kit) {
+      record(
+        'blocked',
+        { phase: 'restore', kitMismatch: saved.kit !== S.kit, deviceMismatch: saved.dev !== link.dev },
+        'warn',
+        '4.7',
+      )
       return message(
         t(
           'Reconnect the original module and select kit ',
@@ -576,6 +655,7 @@ window.padCalibration = (() => {
         ) + padNum(saved.kit + 1),
         true,
       )
+    }
     try {
       const ctx = c
       const port = calibrationMidi()
@@ -599,6 +679,8 @@ window.padCalibration = (() => {
       )
         return
       c.auto = true
+      c.restoring = true
+      record('restore', { bank: saved.bank + 1, zones: saved.entries.map((e) => e.z) })
       c.midi = port
       c.index = 0
       c.stopped = false
@@ -633,6 +715,18 @@ window.padCalibration = (() => {
             if (raw !== item.raw) await port.set(snap, raw)
             item.raw = raw
             item.status = 'restored'
+            if (c === ctx)
+              record(
+                'restored',
+                {
+                  z: item.z,
+                  bank: snap.bank + 1,
+                  digital: item.digital,
+                  before: sensitivity(item.initial),
+                  after: sensitivity(raw),
+                },
+                'pass',
+              )
           }
         },
         () => {
@@ -642,6 +736,7 @@ window.padCalibration = (() => {
         },
       )
     } catch (e) {
+      record('blocked', { phase: 'restore' }, 'warn', '4.7')
       message(e.message, true)
     }
   }

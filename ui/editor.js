@@ -126,6 +126,7 @@ const resetHistory = () => {
   S.solo.clear()
 }
 function changeContext(k, tab) {
+  if (k !== S.kit) window.rehearsalPads?.cancel()
   if (k !== S.kit) window.padCalibration?.close()
   if (k !== S.kit) window.sensitivity?.close()
   if (k !== S.kit || S.live) window.kitHistory?.close?.()
@@ -403,6 +404,7 @@ function compareAB() {
 }
 function err(e) {
   let s = e?.message || String(e)
+  window.rehearsalLog?.error(s)
   link.record(s)
   toast(s)
   console.warn(s)
@@ -515,6 +517,8 @@ async function loadKit(i, program = false, step = -1) {
     window.kitInstruments?.follow()
 }
 function closeLink() {
+  window.rehearsalPads?.cancel()
+  if (S.live) window.rehearsalLog?.event('midi.disconnect')
   window.padCalibration?.close()
   window.sensitivity?.close()
   window.kitHistory?.close?.()
@@ -534,6 +538,7 @@ function closeLink() {
   changeContext(S.kit, 'kit')
 }
 async function connected() {
+  window.rehearsalPads?.cancel()
   window.padCalibration?.close()
   window.sensitivity?.close()
   window.groove?.stop()
@@ -547,6 +552,7 @@ async function connected() {
       liveKit = i
       S.live = true
       db = hw = data
+      window.rehearsalLog?.event('midi.connected', { kit: i + 1, revision: link.revision, channel: link.ch + 1, deviceId: link.dev + 1 }, 'pass', '1.7')
       resetHistory()
       changeContext(i, 'kit')
       toast(t('Connected in read-only mode.', 'Verbunden im Lesemodus.'))
@@ -581,9 +587,11 @@ function toggleArm() {
       return
     link.arm = true
   }
+  window.rehearsalLog?.event('midi.writeAccess', { enabled: link.arm }, 'info', link.arm ? '4.2' : '4.3')
   render()
 }
 function packetIncoming(m) {
+  window.rehearsalLog?.native(m)
   if (m.type === 'learnVoice') return padVoice.reply(m)
   if (m.type?.startsWith('vst')) return instrumentEvent(m)
   if (m.type === 'ports') {
@@ -607,11 +615,16 @@ link.onEdit = (a, v) => {
   let o = a - b.addr
   if (eq(db[b.addr].slice(o, o + v.length), v)) return
   put(db[b.addr], o, v)
+  window.rehearsalLog?.count('receivedEdits')
   window.moduleDisplay?.refresh()
   if (learnSession && b.addr === K().m) resetLearnHit()
   if (S.tab !== 'samples') queueRender()
 }
 function followKit(i) {
+  if (i !== liveKit) {
+    window.rehearsalPads?.cancel()
+    window.rehearsalLog?.event('midi.followKit', { from: liveKit + 1, to: i + 1 }, 'info', '1.9')
+  }
   if (i !== liveKit) window.padCalibration?.close()
   if (i !== liveKit) window.sensitivity?.close()
   if (learnSession && i !== liveKit) endPadLearn()
@@ -634,6 +647,8 @@ link.onVoice = (b) => {
   if ((b[0] & 240) !== 144 || b.length !== 3 || !b[2] || !okBytes(b.slice(1))) return
   window.padCalibration?.midi(b[1], b[0] & 15, b[2])
   if (S.live && link.opened && link.verified) {
+    window.rehearsalPads?.midi(b[1], b[0] & 15, b[2])
+    window.rehearsalLog?.count('noteOn')
     window.moduleDisplay?.midi(b[1], b[0] & 15, b[2])
     window.rearPanel?.midi(b[1], b[0] & 15)
   }

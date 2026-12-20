@@ -162,6 +162,9 @@ function renderStatus() {
     '  ' +
     S.vel +
     '</span><span class="split"></span>' +
+    (window.rehearsalLog?.active
+      ? btn('rehearsal', ico('check', 14) + 'Test', '', 'runLaunch', t('Return to rehearsal test', 'Zurück zum Proberaumtest'))
+      : '') +
     btn(
       'display',
       ico('display', 15) + t('Live display', 'Live-Anzeige'),
@@ -178,7 +181,7 @@ function renderStatus() {
       'usbLaunch ' + (window.usbStudio?.state.online ? 'online' : ''),
     ) +
     btn('monitor', 'MIDI  ↓ ' + link.inCount + '   ↑ ' + link.outCount, '', 'plain') +
-    '<span class="split"></span>v0.33.0'
+    '<span class="split"></span>v0.34.0'
   let busyEl = $('#busy')
   if (link.busy && !busyEl) {
     busyEl = document.createElement('div')
@@ -194,6 +197,7 @@ function renderStatus() {
   if (!link.busy) busyEl?.remove()
   window.usbStudio?.state.refreshCapture?.()
   window.moduleDisplay?.refresh()
+  window.rehearsal?.refresh?.()
 }
 function render() {
   let scrollers = $$('[data-scroll]'),

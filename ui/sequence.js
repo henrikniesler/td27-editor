@@ -49,9 +49,28 @@ function sequenceAdvance(q, hit, at) {
   const i = run.order.indexOf(q.z)
   if (hit) run.hits.set(q.z, hit)
   else run.hits.delete(q.z)
+  if (hit)
+    learnLog(q, 'hit', {
+      z: q.z,
+      received: hit.zone,
+      note: hit.note,
+      channel: hit.ch + 1,
+      velocity: hit.vel,
+      cableChoice: hit.choice,
+    })
+  else learnLog(q, 'skipped', { z: q.z }, 'warn')
   // Suppress a rebound or cross-trigger from the last pad.
   run.readyAt = at + 400
   sequenceStep(q, run.fixing ? undefined : run.order[i + 1], !hit)
+  if (run.review) {
+    const pending = [...run.hits.values()].filter((h) => h.choice && h.pair == null).length
+    learnLog(
+      q,
+      'review',
+      { identified: run.hits.size, total: run.order.length, pending },
+      run.hits.size < run.order.length || pending ? 'warn' : 'info',
+    )
+  }
   run.fixing = false
 }
 function sequenceStrike(q, hit, at) {
@@ -83,11 +102,13 @@ function sequenceAction(q, a, j) {
   const run = q.all
   if (a === 'learnAll' && !run && learnReady(q)) {
     q.all = newSequence(q.d, q.z)
+    learnLog(q, 'start', { zones: q.all.order.slice() })
     q.z = q.all.order[0]
     return resetLearnHit()
   }
   if (!run) return
   if (a === 'learnStop') {
+    learnLog(q, 'discarded', { identified: run.hits.size, total: run.order.length })
     q.z = run.home
     q.all = null
     return resetLearnHit()
@@ -117,6 +138,7 @@ function applySequence(q) {
   if (!run.review || !run.hits.size || !plan || plan.pending.length) return
   return withLearnMap(q, (map, kit) => {
     if (q.all !== run || !run.review || !sameLayout(run.base, q.nested ? draft : layout)) {
+      learnLog(q, 'layoutChanged', {}, 'warn', '2.4')
       q.issue = {
         title: t('Layout changed', 'Aufbau geändert'),
         info: t('Restart MIDI Learn.', 'Starte „Pad anlernen“ erneut.'),
@@ -126,6 +148,7 @@ function applySequence(q) {
     for (const [z, hit] of run.hits) {
       const zones = matchHits(map, kit, hit.note, hit.ch)
       if (zones.length !== 1 || zones[0] !== hit.zone) {
+        learnLog(q, 'mappingChanged', { z, zones }, 'warn', '2.4')
         run.fixing = true
         sequenceStep(q, z)
         q.issue = {
@@ -136,6 +159,18 @@ function applySequence(q) {
       }
     }
     if (!commitLearnLayout(q, plan.next, plan.targets.get(run.home))) return
+    learnLog(
+      q,
+      'applied',
+      {
+        draft: !!q.nested,
+        identified: run.hits.size,
+        zones: run.order.slice(),
+        targets: run.order.map((z) => plan.targets.get(z)),
+      },
+      'pass',
+      '2.4',
+    )
     q.all = null
     q.done = run.hits.size
     paintLearnKit()

@@ -4,6 +4,12 @@ const editorTools = (() => {
     check = $('#soundcheck')
   const entries = () => [
     [
+      'rehearsal',
+      'check',
+      t('Rehearsal test', 'Proberaumtest'),
+      t('Run checks, test pads and save a report', 'Checkliste, Pad-Test und Prüfprotokoll'),
+    ],
+    [
       'copy',
       'clone',
       t('Copy a sound', 'Sound kopieren'),
@@ -65,6 +71,8 @@ const editorTools = (() => {
   function run(id) {
     panel.close()
     switch (id) {
+      case 'rehearsal':
+        return window.rehearsal.open()
       case 'copy':
       case 'compare':
         return window.kitTools.open(id)

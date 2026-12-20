@@ -1,0 +1,194 @@
+#rehearsalPads {
+  width: min(1060px, 96vw);
+  max-height: 95dvh;
+  overflow: hidden;
+}
+#rehearsalPads[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+#rehearsalPads :is(.dhead, footer, label, .rpTop) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#rehearsalPads :is(.dhead, footer) {
+  padding: 13px 18px;
+  flex-wrap: wrap;
+  background: #20272f;
+}
+#rehearsalPads footer {
+  border-top: 1px solid var(--line);
+}
+#rehearsalPads h2 {
+  margin-right: auto;
+}
+#rehearsalPads input {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+#rpSpeak {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  padding: 0;
+}
+#rpVolume {
+  width: 94px;
+}
+#rpVoiceError:empty {
+  display: none;
+}
+#rpVoiceError {
+  flex-basis: 100%;
+}
+#rpStatus {
+  flex: 1;
+  min-width: 210px;
+  color: #c0d0dc;
+}
+#rpStatus.rpWarn,
+#rpVoiceError {
+  color: #ffb189;
+}
+.rpMain {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 350px;
+  height: min(500px, 69dvh);
+  overflow: auto;
+}
+#rpKit {
+  min-height: 320px;
+}
+#rpKit [data-zone] {
+  filter: brightness(0.56);
+}
+#rpKit [data-result='pass'] span {
+  background: #163b31;
+  color: #90f4d5;
+}
+#rpKit [data-result='warn'] span,
+#rpKit [data-result='fail'] span {
+  background: #533624;
+  color: #ffc697;
+}
+#rpKit [data-zone].picked {
+  outline: 4px solid var(--hot);
+  filter: none;
+  z-index: 20;
+}
+#rpKit .picked span {
+  color: #14171a;
+  background: var(--hot);
+  font-size: 16px;
+}
+.rpMain aside {
+  background: #181e24;
+  padding: 22px;
+  color: #b3c2d0;
+  overflow: auto;
+}
+.rpTop {
+  justify-content: space-between;
+  font-size: 13px;
+}
+#rpStep {
+  color: var(--text);
+}
+#rpTrack {
+  display: flex;
+  gap: 4px;
+  margin: 12px 0 22px;
+}
+#rpTrack i {
+  background: #3a4651;
+  height: 5px;
+  border-radius: 3px;
+  flex: 1;
+}
+#rpTrack .current {
+  background: var(--accent);
+}
+#rpTrack .pass {
+  background: #68ddbf;
+}
+#rpTrack .warn,
+#rpTrack .fail {
+  background: #ffc779;
+}
+#rpTrack .skip {
+  background: #8194a1;
+}
+#rpCue {
+  color: var(--hot);
+  font-weight: 650;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+#rehearsalPads #rpTarget {
+  font-size: clamp(34px, 3.8vw, 48px);
+  margin: 5px 0;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+  color: var(--text);
+}
+#rpBars {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 9px;
+  margin: 20px 0 8px;
+  text-align: center;
+}
+#rpBars > div > div {
+  background: #0f151c;
+  position: relative;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  height: clamp(60px, 11vh, 96px);
+  margin-bottom: 5px;
+}
+#rpBars i {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: linear-gradient(#287963, #19564a);
+}
+#rpBars b {
+  position: relative;
+  font-size: 26px;
+  color: var(--text);
+}
+#rpBars .rpCurrent {
+  color: var(--hot);
+}
+#rpBars .rpCurrent > div {
+  border-color: var(--hot);
+}
+#rpCount {
+  text-align: center;
+  font-size: 13px;
+}
+#rpNext {
+  margin-top: 18px;
+  color: var(--text);
+  font-weight: 600;
+}
+#rpGesture {
+  font-size: 13px;
+  margin-top: 6px;
+}
+@media (max-height: 680px) {
+  .rpMain aside {
+    padding: 16px 20px;
+  }
+  #rpTrack {
+    margin: 8px 0 14px;
+  }
+  #rpNext {
+    margin-top: 12px;
+  }
+}

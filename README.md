@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.33.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.34.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -17,6 +17,19 @@ Open **Tools** next to **Library**. On a small screen, use the orange two-row ic
 - **Kit versions** saves named snapshots and up to 30 automatic ones per slot in this PC's editor profile. Nearby edits are grouped. Use **Restore** to save the current state and load an earlier version offline. Download a version as a `.td27kit` for another PC. Back up set lists, WAVs and plug-in presets separately.
 - **Groove recorder** takes MIDI from the connected module or the host's selected input. Start recording, play the first hit and stop on the next downbeat. Minimize to play screen pads or edit while looping. Adjust length and speed. Save and reopen `.td27groove` files or export `.mid`. A take holds up to 10 minutes or 100,000 events. Offline playback uses detected zones on the selected kit and skips ambiguous hits. A running VSTi receives the original MIDI notes, velocities, pressure and CC 4, 16 and 17. Loop playback sends no notes to the module.
 - **Trigger analysis** shows velocity by pad, including split zones. Play one pad at a time. Repeats within 25 ms and much weaker hits on a second pad within 12 ms are clues. Intentional flams and simultaneous hits can look similar.
+
+### Run a rehearsal test
+
+Open **Tools → Rehearsal test**. For a first visit, complete sections 1–3 and 7. Make a full SD backup including samples before any live edits. Choose a spare kit. Leave write protection on for the checks.
+
+1. Connect the TD-27 and select its active kit. **Quick check** runs nine checks. The module checks read the active slot, common kit settings, MIDI map and trigger bank twice. When offline or unable to read safely, the editor marks unavailable checks and still inspects local data. The WAV count uses the last library index.
+2. **Pad test** follows the current layout. Play three separated hits per pad, soft, medium and hard. Voice guidance is optional. Three quick kicks skip a target. Use three snare hits when testing the kick. A split needs unique MIDI assignments for both sides. Trace the cables to verify the physical sockets.
+3. **Open** takes you to the matching tool. Return with **Test** in the status bar. After recording the snare, use **Check WAVs silently** in step 3.8 to decode up to eight matching snare-head WAVs and check their peaks. Listen separately to confirm the sound.
+4. Mark physical and listening checks yourself. A measured result stays separate from a manual decision. Select a result again to clear your decision. **Report → Save TXT** exports the preview, including timestamps, machine and app versions, measurements, the checklist and the latest 250 events. You can exclude your notes and pad names. There is no automatic upload.
+
+Closing the panel keeps the local log active. **End log** or exiting the editor stops collection. Reopening resumes the saved checklist on this PC. Earlier measurements are labelled. Save the report before **New run** replaces local results. The checks never arm editing, send a kit change or start recording. Normal recording, transfer and calibration tools still have their usual effects when you operate them.
+
+![Rehearsal checklist and a simulated TD-27 quick check](docs/rehearsal.png)
 
 ### Find a pad on the TD-27
 
@@ -324,7 +337,7 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.33.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.34.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
 **Versionshistorie zwischen Zuhause und Proberaum abgleichen**
 
@@ -342,6 +355,17 @@ Wenn du eine lokale Kopie löschst oder die Grenze von 30 automatischen Ständen
 - **Kit-Versionen** bewahrt auf diesem PC benannte Stände und bis zu 30 automatische Sicherungen pro Kit auf. Zeitlich nahe Änderungen werden gruppiert. Vor dem Wiederherstellen sichert der Editor den aktuellen Stand. Eine Version lässt sich als `.td27kit` exportieren. WAVs, Setlisten und Plug-in-Presets separat sichern.
 - **Groove-Recorder** nimmt am verbundenen Modul oder VSTi-Eingang auf. Aufnahme starten, spielen und auf der nächsten Eins stoppen. Zum Bearbeiten oder Anklicken der Pads minimieren. Länge und Tempo sind einstellbar. Als `.td27groove` speichern und wieder öffnen oder als `.mid` exportieren. Maximal zehn Minuten oder 100.000 Ereignisse. Offline nutzt der Loop die erkannten Zonen des gewählten Kits. Unklare Schläge werden ausgelassen. Ein laufendes VSTi erhält die ursprünglichen Noten, Anschlagstärken, Aftertouch und CC 4, 16 und 17. Die Wiedergabe sendet keine Noten ans Modul.
 - **Trigger-Analyse** zeigt die Anschlagstärke je Pad, auch bei geteilten Eingängen. Spiele die Pads einzeln. Wiederholungen innerhalb von 25 ms und deutlich schwächere Treffer auf einem zweiten Pad innerhalb von 12 ms sind Hinweise. Auch Flams und gleichzeitige Schläge können so aussehen.
+
+**Test am Schlagzeug**
+
+Öffne **Werkzeuge → Proberaumtest**. Für den ersten Besuch reichen die Abschnitte 1–3 und 7. Sichere das Modul mit allen Samples auf SD, bevor du live etwas änderst. Wähle ein entbehrliches Testkit. Lass den Schreibschutz für die Prüfungen eingeschaltet.
+
+1. Verbinde das TD-27 und wähle sein aktives Kit. **Schnelltest** prüft neun Punkte. Der Editor liest Kitnummer, allgemeine Kit-Einstellungen, MIDI-Zuordnung und Trigger-Bank zweimal. Ohne sichere Verbindung markiert er die fehlenden Messungen und prüft die lokalen Daten. Die WAV-Anzahl stammt aus dem letzten Bibliotheksindex.
+2. **Pad-Test** folgt deinem Aufbau. Spiele jedes Pad mit Abstand leise, mittel und kräftig. Die Sprachführung ist optional. Drei schnelle Kicks überspringen ein Pad. Bei der Kick nimmst du dafür die Snare. Bei einem Split müssen beide Seiten eindeutige MIDI-Zuordnungen haben. Prüfe die Buchsen am Kabel.
+3. **Öffnen** führt dich zum jeweiligen Werkzeug. Mit **Test** in der Statusleiste kommst du zurück. Nach der Snare-Aufnahme kannst du in Schritt 3.8 mit **WAVs lautlos prüfen** bis zu acht passende Snare-Fell-Aufnahmen lesen und deren Spitzenpegel prüfen lassen. Den Klang prüfst du selbst.
+4. Markiere Sicht- und Hörprüfungen selbst. Die Messung bleibt neben deiner Bewertung erhalten. Ein zweiter Klick hebt deine Bewertung auf. **Protokoll → TXT speichern** exportiert die Vorschau mit Zeiten, System- und App-Versionen, Messungen, Checkliste und den letzten 250 Ereignissen. Notizen und Pad-Namen kannst du ausblenden. Es gibt keinen automatischen Upload.
+
+Das Schließen des Fensters lässt die lokale Protokollierung weiterlaufen. **Test beenden** oder das Beenden des Editors stoppt sie. Beim nächsten Öffnen setzt du die gespeicherte Checkliste auf diesem PC fort. Frühere Messungen sind gekennzeichnet. Speichere das Protokoll, bevor **Neuer Test** die lokalen Ergebnisse ersetzt. Die Prüfungen schalten keine Schreibzugriffe frei und starten weder Kitwechsel noch Aufnahmen. Aufnahme, Übertragung und Kalibrierung bedienst du wie gewohnt selbst.
 
 **Ein Pad am TD-27 finden**
 
@@ -512,6 +536,11 @@ node tests/groove.cjs
 node tests/sensitivity.cjs
 node tests/calibration-plan.cjs
 node tests/calibration-midi.cjs
+node tests/rehearsal-steps.cjs
+node tests/rehearsal-checks.cjs
+node tests/rehearsal-pads.cjs
+node tests/rehearsal-wav.cjs
+node tests/rehearsal-log.cjs
 node tests/module-display.cjs
 node tests/soundcheck.cjs
 node tests/kit-tools.cjs

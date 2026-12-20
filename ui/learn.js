@@ -33,6 +33,14 @@ function learnReady(q) {
     q.ch === link.ch
   )
 }
+// Record only verified live actions. A pad name can be user-supplied, so
+// refer to zones by number and never include a dialog, issue or layout.
+function learnLog(q, key, facts, status = 'info', step = '2.2') {
+  if (!window.rehearsalLog || q !== learnSession || !learnReady(q)) return
+  try {
+    window.rehearsalLog.event('learn.' + key, { kit: q.kit + 1, guided: !!q.all, ...facts }, status, step)
+  } catch {}
+}
 function learnLabel(d, z) {
   const row = d.rows.find((r) => r.z === z)
   return row ? padLabel(row.name) : pads[phys(z)]
@@ -254,6 +262,7 @@ async function withLearnMap(q, action) {
       const [slot] = await link.request(0, 1)
       if (!valid()) return false
       if (slot === q.kit) return true
+      learnLog(q, 'kitChanged', { activeKit: slot + 1 }, 'warn')
       endPadLearn()
       if (kits[slot]) followKit(slot)
       toast(t('Kit changed. Start MIDI Learn again.', 'Kit gewechselt. „Pad anlernen“ erneut öffnen.'))
@@ -268,6 +277,7 @@ async function withLearnMap(q, action) {
       action({ [k.m]: b }, k)
     } catch (e) {
       if (valid()) {
+        if (!q.issue?.retry) learnLog(q, 'readFailed', { z: q.z }, 'fail')
         link.record(String(e))
         q.hit = null
         q.issue = {
@@ -296,6 +306,13 @@ function captureLearnHit(note, ch, vel) {
   return withLearnMap(q, (map, k) => {
     const zones = matchHits(map, k, note, ch)
     if (zones.length !== 1) {
+      if (!q.issue)
+        learnLog(
+          q,
+          zones.length ? 'ambiguous' : 'unmatched',
+          { z: q.z, note, channel: ch + 1, zones },
+          'warn',
+        )
       if (q.all) q.all.kicks = []
       q.issue = {
         ambiguous: zones.length > 1,
@@ -317,19 +334,24 @@ function captureLearnHit(note, ch, vel) {
     q.issue = null
     const zone = zones[0]
     if (q.all) return sequenceStrike(q, { zone, note, ch, vel }, at)
+    learnLog(q, 'hit', { z: q.z, received: zone, note, channel: ch + 1, velocity: vel })
     q.hit = { zone, note, ch, vel, pair: starts[phys(zone)] !== q.z || routingSplit(q.d, zone) }
   })
 }
 function commitLearnLayout(q, next, target) {
   if (q.nested) draft = next
   else {
-    if (!saveLayout(positionedLayout(next), true)) return false
+    if (!saveLayout(positionedLayout(next), true)) {
+      learnLog(q, 'saveFailed', { z: q.z }, 'fail', '2.4')
+      return false
+    }
     lastMove = null
     S.mute.clear()
     S.solo.clear()
     choosePad(phys(target), target)
   }
   q.d = q.nested ? draft : layout
+  if (!q.all) learnLog(q, 'applied', { z: q.z, target, draft: !!q.nested }, 'pass', '2.4')
   q.z = target
   q.hit = q.issue = null
   q.done = true
@@ -350,6 +372,7 @@ function learnAction(a, j) {
   return withLearnMap(q, (map, k) => {
     const zones = matchHits(map, k, hit.note, hit.ch)
     if (zones.length !== 1 || zones[0] !== hit.zone || q.d !== (q.nested ? draft : layout)) {
+      learnLog(q, 'mappingChanged', { z: q.z, zones }, 'warn', '2.4')
       q.hit = null
       q.issue = {
         title: t('Mapping changed', 'Zuordnung geändert'),
