@@ -12,7 +12,7 @@ internal sealed class InstrumentProfiles(string directory)
     sealed record Profile(InstrumentSetup Setup, Trust? Approved);
 
     static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
-    static bool Matches(string? plugin, string name) =>
+    internal static bool Matches(string? plugin, string name) =>
         !string.IsNullOrEmpty(plugin) && Path.IsPathFullyQualified(plugin) &&
         plugin.EndsWith(".vst3", StringComparison.OrdinalIgnoreCase) &&
         Same(Path.GetFileNameWithoutExtension(plugin), name);

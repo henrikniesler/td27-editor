@@ -31,7 +31,12 @@ function host(m) {
       listeners.forEach((f) => f({ data: { type: 'studioReply', request: m.request, result, error } })),
     )
   const previous = slots.get(m.name)
-  if (m.op === 'slots') return respond({ folder: 'Sync', entries: [...slots.values()], skipped: 0 })
+  if (m.op === 'slots')
+    return respond({
+      folder: 'Sync',
+      entries: m.name ? [previous].filter(Boolean) : [...slots.values()],
+      skipped: 0,
+    })
   if (m.op === 'cancelSlot') {
     held?.()
     held = null
@@ -69,7 +74,8 @@ const context = vm.createContext({
   chrome: { webview: { postMessage: host, addEventListener: (_, cb) => listeners.push(cb) } },
   document: { querySelector: () => null, querySelectorAll: () => [], addEventListener() {} },
   confirm: () => accept,
-  setTimeout(fn) {
+  setTimeout(fn, ms) {
+    if (context.vi.state === 'ready') assert(ms <= 20, 'avoidable delay for running instrument')
     timers.set(++serial, fn)
     return serial
   },
@@ -122,6 +128,8 @@ async function test() {
   await select(99)
   await flush()
   assert.deepEqual(recalls(), ['100'])
+  assert.equal(calls.filter((m) => m.op === 'slots').at(-1).name, '100')
+  assert.equal(api.get(1).name, '002', 'refreshing one slot keeps the other indicators')
   await select(99)
   await select(2)
   await flush()

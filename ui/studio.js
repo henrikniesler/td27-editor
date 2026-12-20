@@ -286,7 +286,7 @@ const studioFiles = (() => {
     return true
   }
   return {
-    slots: () => rpc('slots'),
+    slots: (name) => rpc('slots', name ? { name } : {}),
     saveSlot: (name, revision) => rpc('saveSlot', { name, revision }),
     removeSlot: ({ name, revision }) => rpc('removeSlot', { name, revision }),
     recallSlot: ({ name, revision }) =>

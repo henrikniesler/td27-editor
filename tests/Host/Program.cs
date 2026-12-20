@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Threading.Channels;
 
@@ -117,7 +118,7 @@ internal static class Program
         async Task<double> Play()
         {
             // Some samplers stream their kit asynchronously after activation.
-            for (int attempt = 0; attempt < 12; attempt++)
+            for (int attempt = 0; attempt < 55; attempt++)
             {
                 bridge.Send([0xB9, 4, 0]);
                 bridge.Send([0x99, 36, 112]);
@@ -128,15 +129,20 @@ internal static class Program
                 bridge.Send([0x99, 38, 0]);
                 double peak = report.GetProperty("peak").GetDouble();
                 if (peak > 0.0001) return peak;
-                await Task.Delay(750);
+                await Task.Delay(Math.Min(200, 20 * (attempt + 1)));
             }
             throw new InvalidOperationException($"{host} is silent. Check the kit and channel 10 notes 36 and 38.");
         }
 
         Console.WriteLine($"RUN  | {host} | offline 48000 Hz, 64 frames | restore {restore != null}");
+        var clock = Stopwatch.StartNew();
         bridge.Start(path, "offline", 10, 50, restore, host);
         await Expect("ready", 125);
+        double readyMs = clock.Elapsed.TotalMilliseconds;
+        int pid = bridge.ChildProcessId;
+        if (pid <= 0) throw new InvalidOperationException($"{host} has no child process.");
         double peak = await Play();
+        Console.WriteLine($"TIME | {host} cold | ready {readyMs:F1} ms, positive offline batch {clock.Elapsed.TotalMilliseconds:F1} ms");
         bridge.Panic();
         var panic = await Expect("metrics", 15, hits);
         if (panic.GetProperty("peak").GetDouble() != 0) throw new InvalidOperationException($"{host} panic failed. {panic}");
@@ -152,6 +158,62 @@ internal static class Program
         {
             await bridge.SavePresetAsync(save).WaitAsync(TimeSpan.FromSeconds(20));
             if (new FileInfo(save).Length <= 48) throw new InvalidDataException($"{host} saved an empty preset.");
+        }
+        if (!bridge.CanLoadPreset)
+        {
+            if (host != "native") throw new InvalidOperationException("The built-in host must support in-place loading.");
+            Console.WriteLine("SKIP | Older Universal Host without in-place preset loading.");
+        }
+        else
+        {
+            string preset = save ?? restore ?? throw new InvalidOperationException("No preset to reload.");
+            async Task Switch(string file, bool success)
+            {
+                if (await bridge.LoadPresetAsync(file).WaitAsync(TimeSpan.FromSeconds(125)) != success)
+                    throw new InvalidOperationException($"{host} returned the wrong load result.");
+                if (!bridge.CanLoadPreset || bridge.ChildProcessId != pid)
+                    throw new InvalidOperationException($"{host} replaced its process on preset load.");
+            }
+
+            // Time the acknowledgement separately from the first non-silent
+            // offline render. Neither measures the physical driver's dropout.
+            clock.Restart();
+            await Switch(preset, true);
+            double loadMs = clock.Elapsed.TotalMilliseconds;
+            double warmPeak = await Play();
+            Console.WriteLine($"TIME | {host} warm | applied {loadMs:F1} ms, positive offline batch {clock.Elapsed.TotalMilliseconds:F1} ms, peak {warmPeak:F4}");
+
+            // No Ping is queued between this note and the switch. Any stale
+            // note rendered after the load would make the hit count too high.
+            bridge.SetVolume(0);
+            bridge.Send([0x99, 38, 110]);
+            await Switch(preset, true);
+            bridge.Send([0x99, 36, 112]);
+            var quiet = await Expect("metrics", 15, ++hits);
+            if (quiet.GetProperty("peak").GetDouble() != 0)
+                throw new InvalidOperationException($"{host} lost mute during a preset change.");
+            bridge.Send([0x89, 36, 0]);
+            bridge.SetVolume(50);
+            await Play();
+
+            if (save != null)
+            {
+                // Change only one ASCII nibble of the test copy's VST3 class.
+                // No incompatible state should reach the plug-in.
+                string other = Path.ChangeExtension(save, ".other.vstpreset");
+                string id = PortablePreset.ReadClassId(save);
+                File.Copy(save, other);
+                using (var stream = File.OpenWrite(other))
+                {
+                    stream.Position = 8;
+                    stream.WriteByte(id[0] == 'A' ? (byte)'B' : (byte)'A');
+                }
+                if (PortablePreset.ReadClassId(other) == id) throw new InvalidDataException("Test class unchanged.");
+                await Switch(other, false);
+                await Play();
+                Console.WriteLine($"PASS | {host} | wrong class rejected, playback preserved");
+            }
+            Console.WriteLine($"PASS | {host} | same child {pid}, retained mute, stale MIDI dropped, cumulative hit counts");
         }
         bridge.Stop();
         await Expect("stopped", 5);

@@ -213,6 +213,8 @@ internal static class StudioStoreTests
         var layout = pc.SaveWithInstrument("001", "", plain, plugin, capture);
         var first = pc.SaveSlot("001", "", plugin, capture);
         var last = pc.SaveSlot("100", "", plugin, capture);
+        Check(pc.Slot("001") == first && pc.Slot("100") == last && pc.Slot("099") == null);
+        Fails<ArgumentException>(() => pc.Slot("../001"));
         Check(first.kind == "slot" && first.name == "001" && first.instrument == layout.instrument &&
             last.instrument == first.instrument && last.revision != first.revision);
         string presets = Path.Combine(pc.Folder, "Instruments");

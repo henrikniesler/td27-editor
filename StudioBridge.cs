@@ -101,9 +101,12 @@ internal sealed class StudioBridge(Action<object> reply, bool test, Form owner, 
             if (op == "slots")
             {
                 var store = library.Store;
+                string? number = data.TryGetProperty("name", out var selected) ? selected.GetString() : null;
                 var snapshot = await Task.Run(() =>
                 {
-                    var entries = store.Slots(out int skipped);
+                    int skipped = 0;
+                    StudioStore.Entry[] entries = number == null ? store.Slots(out skipped) :
+                        store.Slot(number) is { } entry ? [entry] : [];
                     return new { folder = store.Folder, entries, skipped };
                 });
                 if (!owner.IsDisposed) reply(new { type = "studioReply", request, result = snapshot });

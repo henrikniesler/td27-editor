@@ -45,6 +45,19 @@ internal static class Program
         var both = events.GetTiming();
         Check(both.Hits == 2 && both.MaxMs >= first.MaxMs && both.MeanMs <= both.MaxMs);
         Console.WriteLine("PASS | cumulative timing of timestamped note-ons at render block entry");
+        var old = new InstrumentEvents();
+        old.Send(0, 9, 36, 112, start);
+        old.BeginBlock();
+        old.Send(1, 9, 36, 0); // Pending release of an already sounding note.
+        old.Send(0, 9, 38, 112, start); // This note should never reach the new preset.
+        old.ReleaseForPreset();
+        old.BeginBlock();
+        Check(old.GetEventCount() == 1 && old.GetEvent(0, out var off) == 0 &&
+              off.Type == 1 && off.Channel == 9 && off.Pitch == 36 && old.GetTiming().Hits == 1);
+        old.ReleaseForPreset();
+        old.BeginBlock();
+        Check(old.GetEventCount() == 0);
+        Console.WriteLine("PASS | in-place load releases sounding notes and discards queued hits");
         if (args.Length != 1) return 0;
 
         ApplicationConfiguration.Initialize();
@@ -78,6 +91,17 @@ internal static class Program
                 var metrics = engine.GetMetrics();
                 Check(metrics.Hits == 1 && metrics.MeanMs >= 0 && metrics.MeanMs == metrics.MaxMs);
                 Console.WriteLine("PASS | offline 64-frame engine and metrics");
+                engine.Send([0x99, 38, 112], Stopwatch.GetTimestamp());
+                Check(engine.LoadPreset(snapshot));
+                Check(engine.RenderOffline() == 0 && engine.GetMetrics().Hits == 1);
+                File.Delete(snapshot);
+                Check(!engine.LoadPreset(snapshot));
+                engine.Send([0x99, 36, 112], Stopwatch.GetTimestamp());
+                engine.RenderOffline();
+                Check(engine.GetMetrics().Hits == 2);
+                engine.SavePreset(snapshot);
+                Check(new FileInfo(snapshot).Length > 48);
+                Console.WriteLine("PASS | in-place VST3 state, missing file rejection, retained timing and re-save");
             }
             catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
             finally { File.Delete(snapshot); ctx.ExitThread(); }

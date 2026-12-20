@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 
 // Exercise the actual editor capture and recall path on the WinForms thread.
@@ -35,12 +36,25 @@ internal sealed partial class LiveInstrument
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var captured = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
         Action? verifyStaging = null;
+        var changes = new List<(string? Slot, string? State)>();
+        int restarts = 0;
         void Notify(object data)
         {
             var m = JsonSerializer.SerializeToElement(data);
             string type = m.GetProperty("type").GetString()!;
             if (type == "vstCaptured") captured.TrySetResult(m);
-            if (type == "vstRestore") verifyStaging?.Invoke();
+            if (type == "vstPreset")
+            {
+                string? status = m.GetProperty("state").GetString();
+                changes.Add((m.GetProperty("kitSlot").GetString(), status));
+                if (status == "loading") verifyStaging?.Invoke();
+                return;
+            }
+            if (type == "vstRestore")
+            {
+                restarts++;
+                verifyStaging?.Invoke();
+            }
             if (type != "vst") return;
             string state = m.GetProperty("state").GetString()!;
             if (state == "ready") ready.TrySetResult();
@@ -79,6 +93,10 @@ internal sealed partial class LiveInstrument
         }
         async Task Recall(StudioStore.Entry entry)
         {
+            int before = player.generation, pid = player.bridge.ChildProcessId;
+            bool warm = entry.kind == "slot" && player.bridge.CanLoadPreset;
+            restarts = 0;
+            changes.Clear();
             ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
             // Verify the exact bytes at handoff. A plug-in is free to serialize
             // the same state differently if saved again after restoration.
@@ -90,10 +108,25 @@ internal sealed partial class LiveInstrument
                 using var preset = new PortablePreset(path, expected.name, expected);
                 handoffs++;
             };
+            var clock = Stopwatch.StartNew();
             if (!await player.RecallShared(laptop, entry.name, entry.revision, () => true, () => false,
                     35, 40, false, kind: entry.kind))
                 throw new InvalidOperationException("Failed to prepare the saved host.");
-            await ready.Task.WaitAsync(TimeSpan.FromSeconds(125));
+            if (warm)
+            {
+                if (pid <= 0 || player.bridge.ChildProcessId != pid || player.generation != before ||
+                    restarts != 0 || ready.Task.IsCompleted)
+                    throw new InvalidOperationException("A linked kit replaced its running instrument.");
+                if (changes.Count != 2 || changes[0] != (entry.name, "loading") || changes[1] != (entry.name, "ready"))
+                    throw new InvalidOperationException("Expected one in-place notification pair for the selected slot.");
+                Console.WriteLine($"TIME | {host} slot {entry.name} | applied in {clock.Elapsed.TotalMilliseconds:F1} ms including staging and digest check");
+            }
+            else
+            {
+                await ready.Task.WaitAsync(TimeSpan.FromSeconds(125));
+                if (changes.Count != 0 || restarts != 1)
+                    throw new InvalidOperationException("Expected a single new host.");
+            }
             verifyStaging = null;
             if (handoffs != 1) throw new InvalidDataException("Expected a single preset handoff.");
             CheckPlayer();
@@ -101,6 +134,9 @@ internal sealed partial class LiveInstrument
 
         await Recall(first);
         Console.WriteLine("PASS | live capture and local layout export → second editor profile, automatic restore, local host and mute");
+        bool supportsLoad = player.bridge.CanLoadPreset;
+        if (!supportsLoad)
+            Console.WriteLine("SKIP | Older Universal Host. Linked kit changes will exercise restart fallback.");
 
         // Take the second snapshot on the other host when available. Do not
         // assume two captures must differ: deterministic plug-ins may dedupe.
@@ -117,6 +153,11 @@ internal sealed partial class LiveInstrument
         await Recall(kit2);
         await Recall(kit1);
         int token = player.generation;
+        int pid = player.bridge.ChildProcessId;
+        if (supportsLoad)
+            Console.WriteLine($"PASS | {host} | linked kits 001 → 002 → 001 in the same child {pid} and editor generation");
+        restarts = 0;
+        changes.Clear();
         try
         {
             // Model a newer selection arriving while the target file is being staged.
@@ -126,7 +167,8 @@ internal sealed partial class LiveInstrument
         }
         catch (OperationCanceledException) { }
         CheckPlayer();
-        if (player.generation != token) throw new InvalidOperationException("Cancelled switch interrupted playback.");
+        if (player.generation != token || player.bridge.ChildProcessId != pid || changes.Count != 0 || restarts != 0)
+            throw new InvalidOperationException("Cancelled switch interrupted playback.");
         laptop.RemoveSlot(kit2.name, kit2.revision);
         try
         {
@@ -135,7 +177,8 @@ internal sealed partial class LiveInstrument
         }
         catch (Exception ex) when (ex is StudioConflictException or PresetUnavailableException) { }
         CheckPlayer();
-        if (player.generation != token) throw new InvalidOperationException("Stale link interrupted playback.");
+        if (player.generation != token || player.bridge.ChildProcessId != pid || changes.Count != 0 || restarts != 0)
+            throw new InvalidOperationException("Stale link interrupted playback.");
         int distinct = kit1.instrument == kit2.instrument ? 1 : 2;
         Console.WriteLine($"PASS | synced slots 001 → 002 → 001 ({distinct} distinct preset files), staged digests, local host and mute, superseded and stale links rejected");
     }

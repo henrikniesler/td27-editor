@@ -172,6 +172,17 @@ internal sealed class StudioStore(string root, bool isDefault)
     // Kit changes only need the small binding files, never all kits or plug-in binaries.
     public Entry[] Slots(out int skipped) => Scan(["slot"], out skipped);
 
+    // The slot file name is canonical. A live switch should never enumerate
+    // every other slot in a potentially cloud-backed folder.
+    public Entry? Slot(string name)
+    {
+        ValidateDocumentName("slot", name);
+        var dir = Subfolder("slot", create: false);
+        if (dir == null) return null;
+        try { return Open("slot", Path.Combine(dir, name + Kind("slot").extension)).Info; }
+        catch (FileNotFoundException) { return null; }
+    }
+
     Entry[] Scan(string[] kinds, out int skipped)
     {
         skipped = 0;
@@ -206,8 +217,11 @@ internal sealed class StudioStore(string root, bool isDefault)
         ValidateDocumentName(kind, name);
         var dir = Subfolder(kind, create: false);
         if (dir == null || string.IsNullOrEmpty(revision)) throw new StudioConflictException();
-        var path = Find(dir, name + Kind(kind).extension) ?? throw new StudioConflictException();
-        return Open(kind, path, revision);
+        string filename = name + Kind(kind).extension;
+        string path = kind == "slot" ? Path.Combine(dir, filename) :
+            Find(dir, filename) ?? throw new StudioConflictException();
+        try { return Open(kind, path, revision); }
+        catch (FileNotFoundException) { throw new StudioConflictException(); }
     }
 
     public string Read(string kind, string name, string revision) => Utf8.GetString(Current(kind, name, revision).Bytes);

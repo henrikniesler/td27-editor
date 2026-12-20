@@ -126,7 +126,11 @@ internal sealed partial class LiveInstrument
                     : $"VSTi preset missing or damaged. Check OneDrive sync and reload {target}.");
             }
             Check();
-            Discover(false);
+            // A linked slot uses the current host and its open devices. Scanning
+            // the VST3 trees and all system endpoints is only needed on startup
+            // or when switching to another instrument.
+            if (!slot || !playing || !InstrumentProfiles.Matches(active?.Plugin, reference.name))
+                Discover(false);
             var (setup, approved) = profiles.Resolve(reference, files.Folder, playing ? active : null, plugins, volume, latency);
             if (setup == null)
                 throw new PresetUnavailableException(de
@@ -153,8 +157,56 @@ internal sealed partial class LiveInstrument
             // The folder may have synchronized during the confirmation dialog.
             _ = await Task.Run(() => files.Read(kind, name, revision));
             Check();
-            return Restore(setup, path, connected(), new(files.Folder, reference.classId), slot ? name : null);
+            var trust = new InstrumentProfiles.Trust(files.Folder, reference.classId);
+            if (slot && playing && active != null &&
+                string.Equals(active.Plugin, setup.Plugin, StringComparison.OrdinalIgnoreCase))
+            {
+                if (bridge.CanLoadPreset)
+                    return await SwitchSlot(name, path, approved ? null : trust, de);
+                // A protocol-1 host predating command 6 must never receive it.
+                reply(new { type = "vstWarning", error = de
+                    ? "Älterer Host startet neu. Für direkte Wechsel Universal Host ab 0.2.0 verwenden."
+                    : "Older host restarting. Use Universal Host 0.2.0 or later for in-place switching." });
+            }
+            return Restore(setup, path, connected(), trust, slot ? name : null);
         }
         finally { if (stagedPath != path) RemoveStaging(path); }
+    }
+
+    // Keep the existing instance, audio stream, MIDI callback, mute and editor
+    // window. No stop/start fallback after a rejected preset. Once setState
+    // begins it must finish before the most recent queued slot can be applied.
+    async Task<bool> SwitchSlot(string name, string path, InstrumentProfiles.Trust? approval, bool de)
+    {
+        int token = generation;
+        stagedPath = path;
+        try
+        {
+            reply(new { type = "vstPreset", state = "loading", kitSlot = name });
+            bool ok = await bridge.LoadPresetAsync(path);
+            if (disposed || generation != token || !playing) throw new InvalidOperationException();
+            if (!ok)
+                throw new PresetUnavailableException(de
+                    ? $"Kit {name} · Preset abgelehnt. Das bisherige Instrument bleibt aktiv."
+                    : $"Kit {name} · Preset rejected. The previous instrument is still active.");
+            if (approval != null) RememberSetup(approval);
+            reply(new { type = "vstPreset", state = "ready", kitSlot = name });
+            return true;
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or TimeoutException)
+        {
+            if (!disposed && generation == token)
+                reply(new { type = "vstPreset", state = "error", kitSlot = name });
+            if (e is PresetUnavailableException) throw;
+            throw new PresetUnavailableException(de
+                ? $"Kit {name} · Preset konnte nicht geladen werden. VSTi-Status prüfen."
+                : $"Kit {name} · Preset load failed. Check the VSTi status.");
+        }
+        finally
+        {
+            // RecallShared removes our verified copy on return. A newer
+            // generation may already own a different staging file.
+            if (stagedPath == path) stagedPath = null;
+        }
     }
 }

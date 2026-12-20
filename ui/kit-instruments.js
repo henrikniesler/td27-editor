@@ -22,12 +22,14 @@ window.kitInstruments = (() => {
     if (list && $('#kitList')) fillKitList()
     paintInstrument()
   }
-  function apply(view) {
+  function apply(view, slot) {
     const previous = new Map(links)
-    links.clear()
+    const partial = slot !== undefined && view.folder === folder
+    if (partial) links.delete(slot)
+    else links.clear()
     folder = view.folder || ''
     error = view.folderError || ''
-    skipped = view.skipped || 0
+    if (!partial) skipped = view.skipped || 0
     ready = !!folder && !error
     if (ready)
       for (const entry of view.entries)
@@ -45,18 +47,18 @@ window.kitInstruments = (() => {
     // dedicated slot scan has a meaningful count for the VSTi dialog.
     apply({ ...view, skipped: 0 })
   }
-  function refresh() {
+  function refresh(slot) {
     if (reading) return reading
     if (editing) return
     const id = ++scan
     reading = studioFiles
-      .slots()
+      .slots(slot === undefined ? undefined : number(slot))
       .then(
         (view) => {
-          if (scan === id) apply(view)
+          if (scan === id) apply(view, slot)
         },
         (e) => {
-          if (scan === id) apply({ folder, folderError: e.message, entries: [] })
+          if (scan === id) apply({ folder, folderError: e.message, entries: [] }, slot)
         },
       )
       .finally(() => {
@@ -139,8 +141,8 @@ window.kitInstruments = (() => {
     }
   }
 
-  // Coalesce quick selections. An RPC finishes when the child starts, so
-  // wait for its ready/error notification before processing a newer kit.
+  // Keep the latest selection while the host applies a preset. A cold start
+  // has a separate ready notification and needs a longer debounce.
   function schedule(manual) {
     cancel()
     if (!manual && !enabled) return
@@ -156,10 +158,13 @@ window.kitInstruments = (() => {
     }
     pending = { slot: S.kit, manual }
     if (manual) return run()
-    timer = setTimeout(() => {
-      timer = undefined
-      run()
-    }, 160)
+    timer = setTimeout(
+      () => {
+        timer = undefined
+        run()
+      },
+      vi.state === 'ready' ? 16 : 160,
+    )
     paint()
   }
   async function run() {
@@ -170,7 +175,7 @@ window.kitInstruments = (() => {
     // delayed scan or an already superseded host request win the race.
     if (!job.manual && !job.scanned) {
       job.scanned = true
-      return refresh()
+      return refresh(job.slot)
     }
     const entry = links.get(job.slot)
     if (!entry) {

@@ -28,6 +28,7 @@ internal sealed class InstrumentEngine : IDisposable
     private AsioDevice? asio;
     private EditorWindow? editor;
     private volatile bool disposed;
+    private bool switching;
 
     public string Name { get; }
     public string Format { get; }
@@ -127,14 +128,37 @@ internal sealed class InstrumentEngine : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         if (Environment.CurrentManagedThreadId != uiThread)
             throw new InvalidOperationException("Save on the instrument's UI thread.");
+        if (switching) throw new InvalidOperationException("A preset change is in progress.");
         renderer.SavePreset(path);
+    }
+
+    public bool LoadPreset(string path)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (Environment.CurrentManagedThreadId != uiThread)
+            throw new InvalidOperationException("Load on the instrument's UI thread.");
+        if (switching) return false;
+        // Validate and read the complete file while the old kit is still playable.
+        var state = new PresetState(renderer.Plugin);
+        Vst3PresetContents next;
+        try { next = state.Read(path); }
+        catch (Exception e) when (e is IOException or InvalidDataException or ArgumentException or
+                                      UnauthorizedAccessException or NotSupportedException or OverflowException)
+        {
+            return false;
+        }
+        // Never block the pipe worker on state changes or play a burst of
+        // accumulated hits once the new samples are available.
+        lock (midiGate) switching = true;
+        try { return renderer.LoadPreset(next, offline: player == null && asio == null); }
+        finally { lock (midiGate) switching = false; }
     }
 
     public void Send(byte[] packet, long qpcTicks = 0)
     {
         lock (midiGate)
         {
-            if (!disposed) renderer.Send(packet, qpcTicks);
+            if (!disposed && !switching) renderer.Send(packet, qpcTicks);
         }
     }
 
@@ -157,7 +181,7 @@ internal sealed class InstrumentEngine : IDisposable
     {
         lock (midiGate)
         {
-            if (!disposed) renderer.Panic();
+            if (!disposed && !switching) renderer.Panic();
         }
     }
 
@@ -205,6 +229,7 @@ internal sealed class InstrumentEngine : IDisposable
         private readonly System.Threading.Lock renderGate = new();
         private volatile float gain;
         private volatile bool silenced;
+        private bool failed;
         private bool disposed;
         public WaveFormat WaveFormat { get; }
 
@@ -221,7 +246,12 @@ internal sealed class InstrumentEngine : IDisposable
                 Plugin = module.CreatePlugin(cls, rate, 1024);
                 if (!Plugin.IsInstrument || Plugin.OutputChannelCount < 1)
                     throw new InvalidOperationException("The instrument has no usable audio output.");
-                if (restorePath != null) new PresetState(Plugin).Restore(restorePath);
+                if (restorePath != null)
+                {
+                    var state = new PresetState(Plugin);
+                    var initial = state.Read(restorePath);
+                    state.Restore(initial.ComponentState, initial.ControllerState);
+                }
                 source = new Vst3InstrumentSampleProvider(Plugin);
                 events.Install(Plugin);
                 channels = source.WaveFormat.Channels;
@@ -237,6 +267,80 @@ internal sealed class InstrumentEngine : IDisposable
         }
 
         public void SetVolume(int volume) => gain = Math.Clamp(volume, 0, 100) / 100f;
+
+        public bool LoadPreset(Vst3PresetContents next, bool offline)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var state = new PresetState(Plugin);
+            (byte[] component, byte[] controller) previous;
+            lock (renderGate)
+            {
+                try { previous = state.Capture(); }
+                catch (Exception e) when (e is InvalidDataException or InvalidOperationException or
+                                              TargetInvocationException or NotSupportedException)
+                {
+                    // This plug-in cannot give us a recovery point.
+                    return false;
+                }
+                events.ReleaseForPreset();
+                silenced = true;
+                state.DiscardPendingChanges();
+                if (!state.ContinueProcessing) return TryRestore(state.Restore);
+            }
+
+            // SD3 waits for its audio thread inside IComponent.setState. The
+            // VST3 SDK permits that call on the UI thread during processing.
+            // Only this call overlaps rendering, with the output silenced and
+            // MIDI suspended. Controller and queue changes stay exclusive.
+            return TryRestore((component, controller) =>
+            {
+                if (offline) ApplyOffline(state, component);
+                else state.ApplyComponent(component);
+                lock (renderGate) state.SyncController(component, controller);
+            });
+
+            bool TryRestore(Action<byte[], byte[]?> restore)
+            {
+                try
+                {
+                    restore(next.ComponentState, next.ControllerState);
+                    return true;
+                }
+                catch (Exception)
+                {
+                    try { restore(previous.component, previous.controller); }
+                    catch (Exception ex)
+                    {
+                        lock (renderGate) failed = true;
+                        throw new InvalidOperationException("The instrument could not restore its previous state.", ex);
+                    }
+                    return false;
+                }
+            }
+        }
+
+        private void ApplyOffline(PresetState state, byte[] component)
+        {
+            // The offline test harness has no driver. Simulate its callback
+            // only while SD3 waits for blocks, and join before touching the
+            // controller, completing the request or attempting rollback.
+            using var stop = new ManualResetEventSlim();
+            var pump = Task.Factory.StartNew(() =>
+            {
+                Span<float> stereo = stackalloc float[OfflineFrames * 2];
+                while (!stop.IsSet)
+                {
+                    Read(stereo);
+                    stop.Wait(1);
+                }
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            try { state.ApplyComponent(component); }
+            finally
+            {
+                stop.Set();
+                pump.GetAwaiter().GetResult();
+            }
+        }
 
         public void SavePreset(string path)
         {
@@ -314,13 +418,18 @@ internal sealed class InstrumentEngine : IDisposable
         public int Read(Span<float> output)
         {
             if (output.Length >= 2) callbackFrames = output.Length / 2;
-            // Never wait on a potentially slow getState inside a driver callback.
+            // Never wait on potentially slow state calls inside a driver callback.
             if (!renderGate.TryEnter())
             {
                 output.Clear();
                 return output.Length & ~1;
             }
-            try { return Render(output); }
+            try
+            {
+                if (!failed) return Render(output);
+                output.Clear();
+                return output.Length & ~1;
+            }
             finally { renderGate.Exit(); }
         }
 
@@ -371,6 +480,10 @@ internal sealed class InstrumentEngine : IDisposable
     private sealed class PresetState(Vst3Plugin plugin)
     {
         private const int NotImplemented = unchecked((int)0x80004001);
+        // NAudio exposes the raw Windows TUID, not the preset header's text.
+        private const string SuperiorDrummer3 = "535453563344736175706572696F7220";
+        public bool ContinueProcessing => Processing(plugin) &&
+            string.Equals(plugin.ClassInfo.ClassId, SuperiorDrummer3, StringComparison.OrdinalIgnoreCase);
 
         [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "CaptureBlob")]
         private static extern byte[] CaptureBlob(Vst3Plugin? type, Func<nint, int> write);
@@ -380,6 +493,10 @@ internal sealed class InstrumentEngine : IDisposable
         private static extern ref bool HasSeparateController(Vst3Plugin plugin);
         [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_processing")]
         private static extern ref bool Processing(Vst3Plugin plugin);
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_immediateParamChanges")]
+        private static extern ref ConcurrentQueue<(uint, double)> PendingParameters(Vst3Plugin plugin);
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_midiCcToParam")]
+        private static extern ref Dictionary<short, uint> MidiMap(Vst3Plugin plugin);
 
         // The three COM interfaces are internal to NAudio. Use their generated
         // interop methods so no raw native vtable offsets are needed.
@@ -410,7 +527,7 @@ internal sealed class InstrumentEngine : IDisposable
             return (component, controller);
         }
 
-        public void Restore(string path)
+        public Vst3PresetContents Read(string path)
         {
             CheckPath(path);
             var state = Vst3Preset.Read(path);
@@ -418,18 +535,51 @@ internal sealed class InstrumentEngine : IDisposable
                 throw new InvalidDataException("Unsupported or empty VST3 preset.");
             if (!string.Equals(state.ClassId, plugin.ClassInfo.ClassId, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("This preset belongs to a different VST3 instrument.");
+            return state;
+        }
 
-            // Only during construction, before the audio device starts. On failure
-            // the constructor disposes the stopped instance without playing a note.
-            Call("_processor", "SetProcessing", (byte)0, optional: true);
-            Processing(plugin) = false;
-            Apply("_component", "SetState", state.ComponentState);
-            if (HasSeparateController(plugin))
-                Apply("_controller", "SetComponentState", state.ComponentState, optional: true);
-            if (state.ControllerState is { Length: > 0 } controller)
-                Apply("_controller", "SetState", controller);
+        public void Restore(byte[] component, byte[]? controller)
+        {
+            // A rejected setState leaves the processor stopped for rollback.
+            if (Processing(plugin))
+            {
+                Call("_processor", "SetProcessing", (byte)0, optional: true);
+                Processing(plugin) = false;
+            }
+            ApplyComponent(component);
+            SyncController(component, controller);
             Call("_processor", "SetProcessing", (byte)1, optional: true);
             Processing(plugin) = true;
+        }
+
+        public void ApplyComponent(byte[] component) => Apply("_component", "SetState", component);
+
+        public void SyncController(byte[] component, byte[]? controller)
+        {
+            if (HasSeparateController(plugin))
+                Apply("_controller", "SetComponentState", component, optional: true);
+            if (controller is { Length: > 0 }) Apply("_controller", "SetState", controller);
+            DiscardPendingChanges();
+            RefreshMidiMap();
+        }
+
+        public void DiscardPendingChanges()
+        {
+            // Do not let a queued CC or an edit from the previous kit override
+            // a restored parameter on the first process block.
+            while (PendingParameters(plugin).TryDequeue(out _)) { }
+        }
+
+        private void RefreshMidiMap()
+        {
+            // NAudio caches the channel-zero controller assignments once at
+            // startup. A preset can change them, including the hi-hat CC.
+            var field = typeof(Vst3Plugin).GetField("_controller", BindingFlags.NonPublic | BindingFlags.Instance);
+            if (field?.GetValue(plugin) is not IInstrumentMidiMapping mapping) return;
+            var map = MidiMap(plugin);
+            map.Clear();
+            for (short cc = 0; cc <= 129; cc++)
+                if (mapping.GetMidiControllerAssignment(0, 0, cc, out uint param) == 0) map[cc] = param;
         }
 
         private void Apply(string field, string method, byte[] data, bool optional = false)
@@ -495,6 +645,13 @@ internal sealed class InstrumentEngine : IDisposable
     }
 }
 
+[GeneratedComInterface, Guid("DF0FF9F7-49B7-4669-B63A-B7327ADBF5E5")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal partial interface IInstrumentMidiMapping
+{
+    [PreserveSig] int GetMidiControllerAssignment(int bus, short channel, short cc, out uint parameter);
+}
+
 // VST3 IEventList ABI on Windows x64. NAudio.Vst3 3.4.0's managed Event
 // has a 48-byte payload in addition to the 24-byte header. A native plug-in
 // passes a 48-byte *total* destination to getEvent. Supply an exact-size
@@ -528,6 +685,7 @@ internal sealed partial class InstrumentEvents : IInstrumentEvents
     private readonly ConcurrentQueue<(InstrumentEvent Event, long QpcTicks)> queue = new();
     private readonly InstrumentEvent[] block = new InstrumentEvent[2048];
     private readonly bool[] held = new bool[16 * 128];
+    private readonly bool[] playing = new bool[16 * 128];
     private int count;
     private int timingVersion;
     private long hits, sumTicks, maxTicks;
@@ -561,13 +719,27 @@ internal sealed partial class InstrumentEvents : IInstrumentEvents
             if (held[i]) Send(1, i / 128, i % 128, 0);
     }
 
+    // Both producer and renderer are paused. Ignore unsounded hits and send
+    // releases only for notes the processor actually received. A matching
+    // note-off may still be queued even when the key is no longer held.
+    public void ReleaseForPreset()
+    {
+        queue.Clear();
+        Array.Clear(held);
+        count = 0;
+        for (int i = 0; i < playing.Length; i++)
+            if (playing[i]) Send(1, i / 128, i % 128, 0);
+    }
+
     public void BeginBlock()
     {
         count = 0;
         long newHits = 0, total = 0, longest = 0;
         while (count < block.Length && queue.TryDequeue(out var pending))
         {
-            block[count++] = pending.Event;
+            var ev = pending.Event;
+            block[count++] = ev;
+            if (ev.Type is 0 or 1) playing[128 * ev.Channel + ev.Pitch] = ev.Type == 0;
             if (pending.QpcTicks <= 0) continue;
             long elapsed = Stopwatch.GetTimestamp() - pending.QpcTicks;
             if (elapsed < 0) continue;

@@ -3,6 +3,8 @@
 // The web view displays status and sends audition notes for screen hits.
 const vi = {
   state: 'stopped',
+  switching: '',
+  canLoadPreset: false,
   host: 'naudio',
   nativeAvailable: false,
   showLatency: false,
@@ -115,6 +117,21 @@ function viKitPane() {
   const save = entry
     ? t('Update preset', 'Preset aktualisieren')
     : t('Link current preset', 'Aktuelles Preset verknüpfen')
+  const hint =
+    vi.state !== 'ready'
+      ? t(
+          'Load an instrument to link its settings to this kit number. The pad layout stays the same.',
+          'Lade ein Instrument, um seine Einstellungen mit dieser Kitnummer zu verknüpfen. Der Aufbau bleibt gleich.',
+        )
+      : vi.canLoadPreset
+        ? t(
+            'The same plug-in stays open on kit changes. Samples may take time to load.',
+            'Beim Kitwechsel bleibt dasselbe Plug-in geöffnet. Samples können noch Ladezeit benötigen.',
+          )
+        : t(
+            'This host restarts on kit changes. Use Universal Host 0.2.0 or later to keep the plug-in open.',
+            'Dieser Host startet beim Kitwechsel neu. Ab Universal Host 0.2.0 bleibt das Plug-in geöffnet.',
+          )
   return `<div class="viKit">
     <div class="viKitCard">
       <div class="row"><strong>Kit ${padNum(S.kit + 1)}</strong><h3>${esc(titleOf(S.kit))}</h3></div>
@@ -131,17 +148,7 @@ function viKitPane() {
             : ''
         }
       </div>
-      <div class="note">${
-        vi.state === 'ready'
-          ? t(
-              'Save the current plug-in settings for this kit number. The pad layout stays the same.',
-              'Speichere die aktuellen Plug-in-Einstellungen für diese Kitnummer. Der Aufbau bleibt gleich.',
-            )
-          : t(
-              'Load an instrument to link its settings to this kit number. The pad layout stays the same.',
-              'Lade ein Instrument, um seine Einstellungen mit dieser Kitnummer zu verknüpfen. Der Aufbau bleibt gleich.',
-            )
-      }</div>
+      <div class="note">${hint}</div>
     </div>
     ${btn(
       'vstKitAuto',
@@ -203,7 +210,9 @@ function paintInstrument() {
   const info =
     vi.error ||
     (playing
-      ? vi.format
+      ? vi.switching
+        ? t('Changing preset · Kit ', 'Presetwechsel · Kit ') + vi.switching
+        : vi.format
       : t(
           'Only open plug-ins you trust. Audio plays on this PC.',
           'Öffne nur vertrauenswürdige Plug-ins. Die Audioausgabe läuft auf diesem PC.',
@@ -424,6 +433,13 @@ function instrumentAction(a) {
   }
 }
 function instrumentEvent(m) {
+  if (m.type === 'vstPreset') {
+    // The existing audio session stays ready and its latency counters continue.
+    vi.switching = m.state === 'loading' ? m.kitSlot : ''
+    paintInstrument()
+    renderStatus()
+    return
+  }
   if (m.type === 'vstMetrics') {
     // Cumulative snapshots. Refresh only the readout, preserving focus and volume drags.
     if (m.host !== vi.host || !['ready', 'stopping'].includes(vi.state)) return
@@ -529,6 +545,8 @@ function instrumentEvent(m) {
     return
   }
   if (m.type !== 'vst') return
+  vi.switching = ''
+  vi.canLoadPreset = m.state === 'ready' && !!m.canLoadPreset
   if (m.state === 'ready' && vi.state !== 'ready') vi.runs[vi.host] = null
   Object.assign(vi, { state: m.state, name: m.name || '', format: m.format || '', error: m.error || '' })
   if (vi.state === 'ready' && vi.missingInput)
