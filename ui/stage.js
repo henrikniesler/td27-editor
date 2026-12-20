@@ -18,6 +18,7 @@ window.stage = (() => {
     last = -Infinity,
     warning = '',
     painting,
+    picker,
     moving = false
   function info(index) {
     const slot = steps()[index]
@@ -31,13 +32,19 @@ window.stage = (() => {
       tempo: song.bpm || (common ? val(common, 46, 4) : 0) || '—',
     }
   }
+  function mode() {
+    if (!S.live) return 'Offline'
+    return link.arm
+      ? t('TD-27 · Program Change', 'TD-27 · Programmwechsel')
+      : t('Read only · PC switch only', 'Lesemodus · Wechsel nur am PC')
+  }
   function paint() {
-    if (!panel.open) return
+    // Keep focus and scroll stationary while the player reports preload progress.
+    if (!panel.open || picker) return
     const index = setPlayer.index,
       list = steps(),
       current = info(index),
       next = info(index + 1)
-    const readOnly = S.live && !link.arm
     const error = warning || kitInstruments.error
     const hint = learning
       ? t(
@@ -48,11 +55,7 @@ window.stage = (() => {
         ? 'CH ' + ((binding[0] & 15) + 1) + ' · ' + (binding[0] >= 176 ? 'CC ' : 'Note ') + binding[1]
         : t('Space or → to advance', 'Weiter mit Leertaste oder →')
     const state = [
-      S.live
-        ? readOnly
-          ? t('Read only · PC switch only', 'Lesemodus · Wechsel nur am PC')
-          : t('TD-27 · Program Change', 'TD-27 · Programmwechsel')
-        : 'Offline',
+      mode(),
       S.busy || (setPlayer.enabled || vi.tail ? setPlayer.message() : vi.state === 'ready' ? 'VSTi' : ''),
     ]
       .filter(Boolean)
@@ -62,6 +65,7 @@ window.stage = (() => {
         <strong>${esc(textAt(db[sets[S.set]], 12, 2))} <b>${padNum(index + 1, 2)} / ${padNum(list.length, 2)}</b></strong>
         <span class="space"></span>
         <span class="stageHint">${esc(hint)}</span>
+        <button data-stage="jump" aria-keyshortcuts="J" title="${t('Jump to song', 'Song wählen')} (J)" ${learning || moving || link.busy || !list.length ? 'disabled' : ''}>${ico('list')}${t('Jump to song', 'Song wählen')}</button>
         <button data-stage="learn" class="${learning ? 'lit' : ''}">${learning ? t('Cancel', 'Abbrechen') : t('Learn MIDI', 'MIDI lernen')}</button>
         ${binding && !learning ? `<button data-stage="clear" title="${t('Forget switch', 'Schalter entfernen')}">${ico('trash')}</button>` : ''}
         <button data-stage="exit">Esc ${ico('close')}</button>
@@ -92,10 +96,49 @@ window.stage = (() => {
     if (button && !button.disabled) button.focus({ preventScroll: true })
     else panel.focus({ preventScroll: true })
   }
-  async function go(delta) {
-    if (!panel.open || learning || moving || link.busy) return
-    const target = setPlayer.index + delta
-    if (steps()[target] === undefined || (setPlayer.index < 0 && delta < 0)) return
+  function browse() {
+    const list = steps()
+    if (!panel.open || !list.length || picker || learning || moving || link.busy) return
+    picker = { set: S.set, source: db, block: db[sets[S.set]].slice() }
+    const index = setPlayer.index
+    const rows = list.map((_, i) => {
+      const song = info(i)
+      return `<button data-stage="pick" data-song-index="${i}" ${index === i ? 'aria-current="step"' : ''}>
+        <b>${padNum(i + 1, 2)}</b><span>${esc(song.title)}<small>${esc(song.kit)}</small></span>
+        <span>${song.tempo} BPM</span>${ico(index === i ? 'check' : 'play', 21)}</button>`
+    })
+    panel.innerHTML = `<div class="stagePicker">
+      <div class="stageTop">
+        <h2>${t('Jump to song', 'Song wählen')} · ${esc(textAt(picker.block, 12, 2))}</h2>
+        <span class="space"></span><button data-stage="back">${t('Cancel', 'Abbrechen')} · Esc ${ico('close')}</button>
+      </div>
+      <div class="stageStatus">${mode()} · ${t('↑ ↓ to browse · Enter to switch · Footswitch paused', '↑ ↓ zum Blättern · Eingabe zum Wechseln · Fußschalter pausiert')}</div>
+      <div class="stageChoices">${rows.join('')}</div>
+    </div>`
+    painting = ''
+    panel.querySelectorAll('[data-stage="pick"]')[Math.max(0, index)]?.focus()
+  }
+  function dismiss() {
+    picker = null
+    paint()
+    panel.querySelector('[data-stage="jump"]')?.focus?.()
+  }
+  function pick(index) {
+    if (!picker) return
+    if (picker.source !== db || S.set !== picker.set || !eq(picker.block, db[sets[S.set]] || [])) {
+      warning = t('Set list changed. Choose again.', 'Setliste geändert. Erneut wählen.')
+      return dismiss()
+    }
+    if (link.busy || moving) {
+      warning = t('Editor busy. Try again shortly.', 'Editor beschäftigt. Gleich erneut versuchen.')
+      return dismiss()
+    }
+    if (steps()[index] === undefined || index === setPlayer.index) return dismiss()
+    picker = null
+    go(index)
+  }
+  async function go(target) {
+    if (!panel.open || picker || learning || moving || link.busy || steps()[target] === undefined) return
     moving = true
     warning = ''
     paint()
@@ -140,7 +183,7 @@ window.stage = (() => {
     // Pads can omit note-off. CC pedals must be released before the next press.
     if (pressed && (!cc || !down) && now - last >= 250) {
       last = now
-      go(1)
+      go(setPlayer.index + 1)
     }
     down = pressed
     return true
@@ -149,14 +192,26 @@ window.stage = (() => {
     if (!panel.open) return
     panel.close()
     sendHost('stageFullscreen', { value: false })
+    picker = null
     learning = false
   }
   panel.oncancel = (e) => {
     e.preventDefault()
-    close()
+    if (picker) dismiss()
+    else close()
   }
   panel.onclick = (e) => {
-    switch (e.target.closest('button')?.dataset.stage) {
+    const button = e.target.closest('button')
+    switch (button?.dataset.stage) {
+      case 'jump':
+        browse()
+        break
+      case 'back':
+        dismiss()
+        break
+      case 'pick':
+        pick(Number(button.dataset.songIndex))
+        break
       case 'learn':
         learning = !learning
         paint()
@@ -168,28 +223,44 @@ window.stage = (() => {
         close()
         break
       case 'next':
-        go(1)
+        go(setPlayer.index + 1)
         break
       case 'prev':
-        go(-1)
+        go(setPlayer.index - 1)
         break
     }
   }
   panel.onkeydown = (e) => {
     e.stopPropagation()
     if (e.altKey || e.ctrlKey || e.metaKey) return
+    if (e.repeat && ['Enter', 'Escape'].includes(e.key)) return e.preventDefault()
     if (e.key === 'Escape') {
       e.preventDefault()
-      if (learning) {
+      if (picker) dismiss()
+      else if (learning) {
         learning = false
         paint()
       } else close()
       return
     }
+    if (picker) {
+      // Space and horizontal arrows may be sent by a keyboard-style pedal.
+      if ([' ', 'PageUp', 'PageDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) e.preventDefault()
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {
+        e.preventDefault()
+        const rows = [...panel.querySelectorAll('[data-stage="pick"]')]
+        const i = rows.indexOf(document.activeElement)
+        if (e.key === 'Home') rows[0]?.focus()
+        else if (e.key === 'End') rows.at(-1)?.focus()
+        else rows[i + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
+      }
+      return
+    }
+    if (e.key.toLowerCase() === 'j' && !e.repeat) return browse()
     const next = [' ', 'PageDown', 'ArrowRight'].includes(e.key)
     if (next || ['PageUp', 'ArrowLeft'].includes(e.key)) {
       e.preventDefault()
-      if (!e.repeat) go(next ? 1 : -1)
+      if (!e.repeat) go(setPlayer.index + (next ? 1 : -1))
     }
   }
   function open() {

@@ -91,25 +91,44 @@ const grooveData = (() => {
 
   // End only the notes belonging to this take, including when playback
   // is stopped mid-bar. Avoid All Notes Off while someone is playing live.
-  function voices() {
+  function voices(audible) {
     const active = new Map()
+    // Keep a FIFO per channel and note, including silent strikes. A late
+    // note-off from a muted hit must not stop a subsequent audible one.
+    function release(send, mutedOnly = false) {
+      for (const [key, q] of active) {
+        for (let i = q.first; i < q.groups.length; i++) {
+          const group = q.groups[i]
+          if (group < 0 || (mutedOnly && audible(group))) continue
+          send([128 + (key >> 7), key & 127, 64])
+          q.groups[i] = -1
+        }
+      }
+      if (!mutedOnly) active.clear()
+    }
     return {
-      track(bytes) {
+      track(bytes, group = 0) {
         const [status, note] = bytes,
-          key = (status & 15) * 128 + note
-        if (strike(bytes)) active.set(key, (active.get(key) || 0) + 1)
-        else if ([128, 144].includes(status & 240)) {
-          const n = active.get(key)
-          if (!n) return false
-          if (n === 1) active.delete(key)
-          else active.set(key, n - 1)
+          type = status & 240,
+          key = (status & 15) * 128 + note,
+          q = active.get(key)
+        if (strike(bytes)) {
+          const queue = q || { first: 0, groups: [] }
+          if (!q) active.set(key, queue)
+          const play = !audible || audible(group)
+          queue.groups.push(play ? group : -1)
+          return play
+        }
+        if (type === 128 || type === 144) return !!q && q.first < q.groups.length && q.groups[q.first++] >= 0
+        // Poly pressure follows its note (including cymbal chokes after
+        // release). CC and channel pressure serve the whole channel.
+        if (type === 160 && audible) {
+          const last = q?.groups.at(-1) ?? 5
+          return last >= 0 && audible(last)
         }
         return true
       },
-      release(send) {
-        for (const [key, n] of active) for (let i = 0; i < n; i++) send([128 + (key >> 7), key & 127, 64])
-        active.clear()
-      },
+      release,
     }
   }
   function midiFile(clip) {
@@ -134,7 +153,15 @@ const grooveData = (() => {
     return result
   }
 
-  function analysis() {
+  function thresholds(input) {
+    return {
+      doubleMs: integer(input?.doubleMs, 1, 100) ? input.doubleMs : 25,
+      crossMs: integer(input?.crossMs, 1, 60) ? input.crossMs : 12,
+      percent: integer(input?.percent, 1, 100) ? input.percent : 40,
+    }
+  }
+  function analysis(options) {
+    const { doubleMs, crossMs, percent } = thresholds(options)
     const rows = new Map(),
       recent = []
     function group() {
@@ -145,20 +172,25 @@ const grooveData = (() => {
       const key = [z, ch, note].join('-')
       let row = rows.get(key)
       if (!row) {
-        row = { ...group(), key, z, ch, note }
+        row = { ...group(), key, z, ch, note, pairs: new Map() }
         rows.set(key, row)
       }
-      const repeat = row.count && ms - row.last <= 25
-      while (recent.length && ms - recent.at(-1).ms > 12) recent.pop()
+      const repeat = row.count && ms - row.last <= doubleMs
+      while (recent.length && ms - recent.at(-1).ms > crossMs) recent.pop()
       const other = recent.find(
         (h) =>
           z >= 0 &&
-          h.z >= 0 &&
           h.z !== z &&
-          h.v >= 50 &&
-          v <= h.v * 0.4 &&
+          v * 100 <= h.v * percent &&
           (phys(z) !== phys(h.z) || routingSplit(layout, z)),
       )
+      const detail = (time, velocity) => ({ lag: ms - time, from: velocity, to: v })
+      if (repeat) row.repeat = detail(row.last, row.velocity)
+      row.velocity = v
+      if (other) {
+        const previous = row.pairs.get(other.z)
+        row.pairs.set(other.z, { ...detail(other.ms, other.v), count: (previous?.count || 0) + 1 })
+      }
       for (const r of [row, all]) {
         r.count++
         r.last = ms
@@ -172,16 +204,19 @@ const grooveData = (() => {
           r.source = other.z
         }
       }
-      recent.unshift({ ms, z, v })
-      if (recent.length > 24) recent.pop()
+      if (z >= 0 && v >= 50) recent.unshift({ ms, z, v })
+      if (recent.length > 128) recent.pop()
     }
     return { rows, all, add }
   }
-  return { maxTime, valid, strike, read, recorder, voices, midiFile, analysis }
+  return { maxTime, maxEvents, valid, strike, read, recorder, voices, midiFile, thresholds, analysis }
 })()
 
 window.groove = (() => {
-  const { maxTime, valid, strike, recorder, voices, analysis } = grooveData
+  const { maxTime, maxEvents, valid, strike, recorder, voices, analysis, thresholds } = grooveData
+  const muted = new Set(),
+    solos = new Set(),
+    audible = (group) => !muted.has(group) && (!solos.size || solos.has(group))
   let panel,
     compact,
     page = 'record',
@@ -190,7 +225,9 @@ window.groove = (() => {
     clip = null,
     name = '',
     take,
-    stats = analysis(),
+    limits = thresholds(pref('grooveThresholds', null)),
+    stats = analysis(limits),
+    measured = [],
     selected = '',
     fromClip = false,
     started,
@@ -229,6 +266,15 @@ window.groove = (() => {
           ? target + ' · ' + speed + '%'
           : t('Stopped', 'Gestoppt')
   const clipName = () => name.trim() || t('My groove', 'Mein Groove')
+  function resetMix() {
+    muted.clear()
+    solos.clear()
+  }
+  function newClip(value) {
+    clip = value
+    resetMix()
+    if (fromClip) clearAnalysis()
+  }
   const stem = () =>
     clipName()
       .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
@@ -239,7 +285,7 @@ window.groove = (() => {
     clearInterval(redraw)
     if (mode === 'record') {
       const result = take.finish(performance.now(), clipName())
-      if (result) clip = result
+      if (result) newClip(result)
       else reason ||= t('No hits received.', 'Keine Schläge empfangen.')
     }
     if (mode === 'play' && target === 'VSTi') playing.release(output)
@@ -249,7 +295,7 @@ window.groove = (() => {
     if (!panel.open && reason) toast(reason)
   }
   function capture(bytes, screenZone) {
-    if ((mode !== 'record' && mode !== 'listen') || !valid(bytes)) return
+    if (!valid(bytes)) return
     const now = performance.now(),
       [status, note, v] = bytes,
       ch = status & 15
@@ -261,11 +307,18 @@ window.groove = (() => {
         const k = K()
         const matches = matchHits(db, k, note, ch)
         z = matches.length > 1 ? -2 : (matches[0] ?? (db[k.m] === undefined ? matchHit(db, k, note, ch) : -1))
+        // A default preview mapping cannot identify the physical pad to adjust.
+        if (matches.length === 1 && window.sensitivity?.active) window.sensitivity.hit(z, v)
       }
     }
     if (mode === 'listen') {
-      if (hit && screenZone == null) stats.add(now - started, z, ch, note, v)
-    } else if (!take.push(bytes, z, now, screenZone != null))
+      if (hit && screenZone == null) {
+        const event = [now - started, z, ch, note, v]
+        measured.push(event)
+        stats.add(...event)
+        if (measured.length >= maxEvents) stop(t('Hit limit reached.', 'Schlaglimit erreicht.'))
+      }
+    } else if (mode === 'record' && !take.push(bytes, z, now, screenZone != null))
       stop(t('Take limit reached.', 'Aufnahmelimit erreicht.'))
   }
   function hit(z, v) {
@@ -292,9 +345,10 @@ window.groove = (() => {
     while (index < events.length && events[index][0] <= playhead) {
       const [, z, ...bytes] = events[index++]
       if (target === 'VSTi') {
-        if (playing.track(bytes)) output(bytes)
+        if (!playing.track(bytes, lane(z))) continue
+        output(bytes)
         if (strike(bytes) && z >= 0) flash(phys(z), bytes[2], z)
-      } else if (strike(bytes) && z >= 0 && !S.live) audition(z, bytes[2])
+      } else if (strike(bytes) && z >= 0 && !S.live && audible(lane(z))) audition(z, bytes[2])
     }
     if (playhead >= lengthMs) {
       if (!loop) return stop()
@@ -320,13 +374,11 @@ window.groove = (() => {
         return
       take = recorder()
     } else if (next === 'listen') {
-      stats = analysis()
-      selected = ''
-      fromClip = false
+      clearAnalysis()
     } else {
       target = destination()
       if (!target || !clip) return render()
-      playing = voices()
+      playing = voices(audible)
       index = 0
     }
     message = ''
@@ -343,15 +395,31 @@ window.groove = (() => {
     }, 100)
     if (mode === 'play') tick()
   }
-  function inspect() {
-    stats = analysis()
+  function clearAnalysis() {
+    stats = analysis(limits)
+    measured = []
     selected = ''
-    fromClip = true
-    for (const [ms, z, ...bytes] of clip.events) {
-      if (strike(bytes)) stats.add(ms, z, bytes[0] & 15, bytes[1], bytes[2])
+    fromClip = false
+  }
+  function recheck() {
+    stats = analysis(limits)
+    if (fromClip) {
+      for (const [ms, z, ...bytes] of clip.events) {
+        if (strike(bytes)) stats.add(ms, z, bytes[0] & 15, bytes[1], bytes[2])
+      }
+    } else {
+      for (const event of measured) stats.add(...event)
     }
-    page = 'analysis'
-    render()
+  }
+  function setLimits(options) {
+    limits = thresholds(options)
+    $('#gDoubleMs').value = limits.doubleMs
+    $('#gCrossMs').value = limits.crossMs
+    $('#gPercent').value = limits.percent
+    if (!savePref('grooveThresholds', limits))
+      toast(t('Settings only applied for this session.', 'Einstellungen gelten nur für diese Sitzung.'))
+    recheck()
+    showStats()
   }
   async function load(file) {
     if (!file || mode || loading) return
@@ -360,7 +428,7 @@ window.groove = (() => {
       if (file.size > 4000000) throw Error()
       const next = grooveData.read(JSON.parse(await file.text()))
       if (clip && !confirm(t('Replace current take?', 'Aktuelle Aufnahme ersetzen?'))) return
-      clip = next
+      newClip(next)
       name = next.name
       message = ''
     } catch {
@@ -395,6 +463,38 @@ window.groove = (() => {
     if (row !== -1) return row < layout.nt ? 3 : 4
     return p <= 4 ? 3 : p <= 8 ? 4 : 5
   }
+  function changeMix(cmd, group) {
+    if (!clip || mode === 'record') return
+    if (cmd === 'resetMix') resetMix()
+    else {
+      const state = cmd === 'solo' ? solos : muted
+      if (!state.delete(group)) {
+        const other = state === solos ? muted : solos
+        other.delete(group)
+        state.add(group)
+      }
+    }
+    if (mode === 'play' && target === 'VSTi') playing.release(output, true)
+    paintMix()
+  }
+  function paintMix() {
+    $('#gResetMix').disabled = !muted.size && !solos.size
+    for (let i = 0; i < 6; i++) {
+      $('#gMute' + i).setAttribute('aria-pressed', muted.has(i))
+      $('#gSolo' + i).setAttribute('aria-pressed', solos.has(i))
+      $('#gShade' + i).hidden = audible(i)
+      $('#gLabel' + i).style.opacity = audible(i) ? '1' : '.55'
+    }
+  }
+  function trackControls(name, i, enabled) {
+    const control = (label, cmd, id) => {
+      const title = esc(label + ' · ' + name)
+      return `<button type="button" id="g${id}${i}" data-g="${cmd}" data-lane="${i}"
+        aria-label="${title}" title="${title}" ${enabled ? '' : 'disabled'}>${id[0]}</button>`
+    }
+    return `<div class="gLane"><small id="gLabel${i}">${name}</small>
+      ${control(t('Mute', 'Stumm'), 'mute', 'Mute')}${control('Solo', 'solo', 'Solo')}</div>`
+  }
   function drawTake(events, length) {
     const canvas = $('#gScope')
     const ctx = canvas.getContext('2d')
@@ -419,12 +519,16 @@ window.groove = (() => {
   const minLength = () => Math.max(250, clip.events.at(-1)[0])
   function recorderPanel() {
     const canPlay = destination()
+    const mixing = clip && mode !== 'record',
+      used = new Set(),
+      groups = count(24, lane)
     let countHits = 0,
       skipped = 0
     if (clip)
       for (const [ms, z, ...bytes] of clip.events) {
         if (strike(bytes)) {
           countHits++
+          used.add(z < 0 ? 5 : groups[z])
           if (z < 0) skipped++
         }
       }
@@ -459,11 +563,16 @@ window.groove = (() => {
       <section class="gScreen">
         <div class="row gTop"><b id="gStatus">${status()}</b><span id="gHits">${hits(countHits)}</span>
         <span class="space"></span>${mode !== 'record' && skipped ? `<span class="gFlag">${skipped} ${t('without a unique zone', 'ohne eindeutige Zone')}</span>` : ''}
+        ${mixing ? `<button type="button" id="gResetMix" data-g="resetMix">${t('Reset mix', 'Mix zurücksetzen')}</button>` : ''}
         <strong id="gTime"></strong></div>
-        <div class="gScore"><div>${labels()
-          .map((x) => `<small>${x}</small>`)
+        <div class="gScore ${mixing ? 'gMix' : ''}"><div>${labels()
+          .map((x, i) =>
+            mixing ? trackControls(x, i, used.has(i) || muted.has(i) || solos.has(i)) : `<small>${x}</small>`,
+          )
           .join('')}</div>
-        <div class="gPlot"><canvas id="gScope" width="1600" height="264"></canvas><i id="gPlayhead"></i>
+        <div class="gPlot"><canvas id="gScope" width="1600" height="264"></canvas>
+        ${mixing ? `<div class="gShades">${count(6, (i) => `<i id="gShade${i}" style="grid-row:${i + 1}"></i>`).join('')}</div>` : ''}
+        <i id="gPlayhead"></i>
         ${!mode && !clip ? `<span>${t('Record up to 10 min of MIDI or open a groove.', 'Bis zu 10 Min. MIDI aufnehmen oder einen Groove öffnen.')}</span>` : ''}
         </div></div>
       </section>
@@ -486,7 +595,7 @@ window.groove = (() => {
         <label>${t('Speed', 'Tempo')} <input id="gSpeed" type="range" min="50" max="150" step="5" value="${speed}"><output id="gRate">${speed}%</output></label>
         ${button('resetSpeed', '100%', '', 'plain')}
       </div>
-      <p class="note">${help}</p>`
+      <p class="note">${help} ${mixing ? t('Mute (M) and Solo (S) affect playback only. Files keep all hits.', 'Stumm (M) und Solo (S) gelten nur für die Wiedergabe. Dateien enthalten alle Schläge.') : ''}</p>`
   }
   const padName = (z) =>
     z === -2
@@ -494,10 +603,19 @@ window.groove = (() => {
       : z < 0
         ? t('Unknown', 'Unbekannt')
         : zoneLabel(z) + (routingSplit(layout, z) ? ' · 2× Mono' : '')
+  function sensitivityButton(z) {
+    if (z < 0 || !window.sensitivity) return ''
+    const text = t('Adjust sensitivity', 'Empfindlichkeit einstellen')
+    return z === undefined
+      ? button('sensitivity', t('Sensitivity', 'Empfindlichkeit'))
+      : `<button type="button" class="gSens" title="${text}" aria-label="${text} · ${esc(zoneLabel(z))}"
+          data-g="sensitivity" data-sens-zone="${z}">${ico('mix', 14)}</button>`
+  }
   function analysisPanel() {
     return `<div class="row gControls">
       ${mode ? stopButton() : button('listen', t('Start MIDI test', 'MIDI-Test starten'), 'wave', 'primary', !window.usbStudio?.state.running)}
       ${button('inspect', t('Analyze groove', 'Groove analysieren'), 'mix', '', !mode && clip)}
+      ${sensitivityButton()}
       <span class="space"></span>
       <small>${fromClip ? 'Groove' : mode ? t('Listening for hits…', 'Warte auf Schläge…') : t('MIDI input', 'MIDI-Eingang')}</small>
       ${button('clear', t('Clear', 'Leeren'), 'trash', 'plain')}
@@ -508,6 +626,12 @@ window.groove = (() => {
         <b id="gSummary"></b><small id="gRange"></small>
       </div>
       <div id="gBins"></div>
+    </div>
+    <div class="row gControls gLimits">
+      <label>${t('Double hit', 'Doppelschlag')} ≤ <input type="number" id="gDoubleMs" min="1" max="100" value="${limits.doubleMs}"> ms</label>
+      <label>${t('Crosstalk', 'Übersprechen')} ≤ <input type="number" id="gCrossMs" min="1" max="60" value="${limits.crossMs}"> ms</label>
+      <label>${t('Velocity', 'Anschlag')} ≤ <input type="number" id="gPercent" min="1" max="100" value="${limits.percent}"> %</label>
+      ${button('defaults', t('Defaults', 'Standardwerte'), '', 'plain')}
     </div>
     <div class="gTable"><table><thead><tr>${[
       t('Pad · Input', 'Pad · Eingang'),
@@ -521,11 +645,18 @@ window.groove = (() => {
       .join('')}</tr></thead>
       <tbody id="gRows"></tbody></table></div>
     <p class="note">${t(
-      'Test one pad at a time. Flags mark repeats within 25 ms or a hit at ≤40% within 12 ms after another pad (velocity ≥50). Flams and chords can also trigger them.',
-      'Ein Pad nach dem anderen testen. Markiert werden Wiederholungen bis 25 ms oder Schläge mit ≤40 % binnen 12 ms nach einem anderen Pad (Velocity ≥50). Auch Flams und gleichzeitige Schläge sind möglich.',
+      'Test one pad at a time. Each flag shows the latest velocities and delay. Crosstalk compares a second pad to the preceding hit (velocity ≥50). Flams or chords can also trigger flags. These limits only change the analysis.',
+      'Teste die Pads einzeln. Jeder Hinweis zeigt die letzten Anschlagstärken und den Zeitabstand. Beim Übersprechen zählt die Stärke im Verhältnis zum vorausgehenden Schlag (ab 50). Auch Flams oder Akkorde können auffallen. Die Grenzen gelten nur für die Analyse.',
     )}</p>`
   }
   const range = (r) => (r.count ? [r.min, Math.round(r.sum / r.count), r.max].join(' · ') : '—')
+  const pairInfo = (p) => `<small>${p.from} → ${p.to} · ${Math.round(p.lag * 10) / 10} ms</small>`
+  function pairs(row) {
+    if (!row.cross) return '—'
+    return [...row.pairs]
+      .map(([z, p]) => `<div><b>${p.count}</b> ← ${esc(nameZ(z))}${pairInfo(p)}</div>`)
+      .join('')
+  }
   function showStats() {
     const list = $('#gZone')
     const rows = [...stats.rows.values()]
@@ -551,10 +682,10 @@ window.groove = (() => {
       ? rows
           .map(
             (row) => `<tr class="${selected === row.key ? 'chosen' : ''}">
-      <td>${esc(padName(row.z))}</td><td>${row.ch + 1} / ${row.note}</td>
+      <td>${sensitivityButton(row.z)}${esc(padName(row.z))}</td><td>${row.ch + 1} / ${row.note}</td>
       <td>${row.count}</td><td>${range(row)}</td>
-      <td>${row.doubles ? `<b>${row.doubles}</b>` : '—'}</td>
-      <td>${row.cross ? `<b>${row.cross}</b> ← ${esc(nameZ(row.source))}` : '—'}</td>
+      <td>${row.doubles ? `<b>${row.doubles}</b>${pairInfo(row.repeat)}` : '—'}</td>
+      <td>${pairs(row)}</td>
       </tr>`,
           )
           .join('')
@@ -624,7 +755,10 @@ window.groove = (() => {
     </div><div class="gBody">${page === 'record' ? recorderPanel() : analysisPanel()}
       ${message ? `<p role="status" class="gFlag">${esc(message)}</p>` : ''}</div>`
     shown = -1
-    if (page === 'record' && mode !== 'record' && clip) drawTake(clip.events, clip.lengthMs)
+    if (page === 'record' && mode !== 'record' && clip) {
+      drawTake(clip.events, clip.lengthMs)
+      paintMix()
+    }
     refresh()
   }
   function action(e) {
@@ -632,6 +766,11 @@ window.groove = (() => {
     if (!btn || btn.disabled || loading) return
     e.stopPropagation()
     switch (btn.dataset.g) {
+      case 'mute':
+      case 'solo':
+      case 'resetMix':
+        changeMix(btn.dataset.g, +btn.dataset.lane)
+        break
       case 'close':
         stop()
         panel.close()
@@ -657,12 +796,20 @@ window.groove = (() => {
         open(btn.dataset.g === 'analysis' ? 'analysis' : 'record')
         break
       case 'inspect':
-        inspect()
+        measured = []
+        selected = ''
+        fromClip = true
+        recheck()
+        render()
+        break
+      case 'sensitivity':
+        window.sensitivity?.open(btn.dataset.sensZone === undefined ? S.z : +btn.dataset.sensZone)
+        break
+      case 'defaults':
+        setLimits()
         break
       case 'clear':
-        stats = analysis()
-        selected = ''
-        fromClip = false
+        clearAnalysis()
         render()
         break
       case 'load':
@@ -708,6 +855,11 @@ window.groove = (() => {
       })
       panel.addEventListener('change', ({ target: el }) => {
         if (el.id === 'gFile') load(el.files[0])
+        if (['gDoubleMs', 'gCrossMs', 'gPercent'].includes(el.id)) {
+          const field = { gDoubleMs: 'doubleMs', gCrossMs: 'crossMs', gPercent: 'percent' }[el.id]
+          const value = el.value === '' ? limits[field] : clamp(Math.round(+el.value), +el.min, +el.max)
+          setLimits({ ...limits, [field]: value })
+        }
         if (el.id === 'gZone') {
           selected = el.value
           showStats()
@@ -729,7 +881,8 @@ window.groove = (() => {
     stop,
     hit,
     midi(bytes) {
-      if (mode === 'record' || mode === 'listen') capture(Array.from(bytes))
+      if (mode === 'record' || mode === 'listen' || (window.sensitivity?.active && bytes && strike(bytes)))
+        capture(Array.from(bytes))
     },
     get active() {
       return !!mode

@@ -32,6 +32,58 @@
 .songContext {
   justify-content: space-between;
 }
+#songs .studioButtons {
+  flex-wrap: wrap;
+}
+#songPreview .studioButtons {
+  padding: 14px 20px;
+}
+#songPreviewName {
+  flex: 1;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+#songPreviewTable {
+  max-height: 53vh;
+  overflow: auto;
+  user-select: text;
+}
+#songPreviewTable table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  text-align: left;
+}
+#songPreviewTable th,
+#songPreviewTable td {
+  vertical-align: top;
+  padding: 10px 14px;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--line);
+}
+#songPreviewTable thead th {
+  position: sticky;
+  top: 0;
+  background: #232b34;
+}
+#songPreviewTable th:first-child {
+  width: 72px;
+}
+#songPreviewTable small {
+  display: block;
+  color: #b6c3d0;
+}
+#songPreviewTable td div {
+  white-space: pre-wrap;
+  margin-top: 4px;
+}
+#songPreviewTable .songDiff {
+  background: #32261f;
+}
+#songPreviewTable .songDiff th {
+  color: var(--hot);
+}
 .songEdit section,
 .songEdit label {
   display: flex;
@@ -68,8 +120,28 @@
 }
 .songInputs {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 116px;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr) 110px auto;
+  gap: 7px 12px;
+  align-items: end;
+}
+#songTap {
+  min-height: 37px;
+  color: var(--hot);
+  touch-action: manipulation;
+}
+#songTapStatus {
+  grid-column: 1 / -1;
+  color: #b6c3d0;
+  text-align: right;
+  font-size: 12px;
+}
+@media (max-width: 470px) {
+  .songInputs {
+    grid-template-columns: 1fr auto;
+  }
+  .songInputs label:first-child {
+    grid-column: 1 / -1;
+  }
 }
 .songContext {
   display: flex;
@@ -135,4 +207,54 @@
   user-select: text;
   overflow-wrap: anywhere;
   margin-bottom: 5px;
+}
+#stage .stagePicker {
+  grid-row: 1 / -1;
+  min-width: 0;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 1.8vh;
+}
+#stage .stagePicker h2 {
+  font-size: clamp(24px, 2.4vw, 52px);
+  overflow-wrap: anywhere;
+}
+#stage .stageChoices {
+  overflow: auto;
+  padding: 4px;
+  scroll-padding: 6px;
+}
+#stage .stageChoices button {
+  display: grid;
+  grid-template-columns: 2.5ch minmax(0, 1fr) auto auto;
+  gap: 2vw;
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 1.4vh 1.6vw;
+  font-size: clamp(20px, 2vw, 52px);
+  text-align: left;
+}
+#stage .stageChoices button[aria-current] {
+  background: #392721;
+  color: var(--hot);
+  border-color: #aa532f;
+}
+#stage .stageChoices b {
+  color: var(--hot);
+}
+#stage .stageChoices span:first-of-type {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#stage .stageChoices small {
+  font-size: 0.7em;
+}
+@media (max-width: 1100px) {
+  #stage .stageTop {
+    flex-wrap: wrap;
+  }
+  #stage .stageHint {
+    order: 1;
+    min-width: 100%;
+  }
 }

@@ -42,6 +42,10 @@ const context = vm.createContext({
   esc: String,
   t: (en) => en,
   pref: (key, def) => def,
+  savePref(key, value) {
+    context[key] = plain(value)
+    return true
+  },
   confirm: () => true,
   S: { live: false },
   vi: { state: 'stopped' },
@@ -84,9 +88,9 @@ for (const name of ['names', 'params', 'engine', 'routing', 'layout', 'groove'])
 run('const db=makeKit(0), K=()=>kits[0]')
 const model = run('grooveData'),
   groove = context.groove
-const click = (key, panel = '#groove') =>
-  element(panel).listeners.click({
-    target: { closest: () => ({ dataset: { g: key } }) },
+const click = (key, extra = {}) =>
+  element('#groove').listeners.click({
+    target: { closest: () => ({ dataset: { g: key, ...extra } }) },
     stopPropagation() {},
   })
 function advance(ms) {
@@ -220,6 +224,107 @@ assert.deepEqual(
 assert.ok(outputs.every((x) => x.cmd === 'vstGroove'))
 assert.equal(run('link.outCount'), 0)
 
+// Mute while a hit is sounding. Only that hit is released and its later
+// recorded note-off and pressure are discarded. Keep CC and channel pressure.
+outputs.length = 0
+click('resetSpeed')
+click('play')
+advance(5)
+click('mute', { lane: '0' })
+assert.equal(element('#gShade0').hidden, false)
+advance(395)
+assert.deepEqual(
+  outputs.map((x) => x.bytes),
+  [
+    [185, 4, 61],
+    [153, 36, 90],
+    [137, 36, 64],
+    [217, 80],
+    [153, 38, 110],
+    [137, 38, 64],
+  ],
+)
+outputs.length = 0
+click('play')
+advance(400)
+assert.deepEqual(
+  outputs.map((x) => x.bytes),
+  [
+    [185, 4, 61],
+    [217, 80],
+    [153, 38, 110],
+    [137, 38, 64],
+  ],
+)
+click('save')
+assert.deepEqual(saved.value, clip)
+assert.deepEqual(Buffer.from(model.midiFile(saved.value)), smf)
+const fifo = model.voices((group) => group === 1)
+assert.equal(fifo.track([153, 38, 90], 0), false)
+assert.equal(fifo.track([153, 38, 120], 1), true)
+assert.equal(fifo.track([153, 38, 0]), false)
+assert.equal(fifo.track([169, 38, 40]), true)
+assert.equal(fifo.track([137, 38, 10]), true)
+assert.equal(fifo.track([137, 38, 10]), false)
+
+// Solo is exclusive with mute on its lane. Other solo buttons can be added.
+context.vi.state = 'stopped'
+context.S.live = false
+const meter = [],
+  opened = []
+context.sensitivity = {
+  active: true,
+  hit: (...pair) => meter.push(pair),
+  open: (zone) => opened.push(zone),
+}
+previews.length = 0
+click('solo', { lane: '0' })
+click('play')
+advance(400)
+assert.deepEqual(
+  previews.map((p) => p[1]),
+  [0],
+)
+click('solo', { lane: '1' })
+click('play')
+advance(400)
+assert.deepEqual(
+  previews.map((p) => p[1]),
+  [0, 0, 1],
+)
+click('resetMix')
+assert.equal(element('#gResetMix').disabled, true)
+assert.deepEqual(meter, [])
+
+// One split input serves both groups. The mix resets with a new take.
+click('record')
+groove.hit(20, 100)
+advance(10)
+groove.hit(21, 33)
+advance(300)
+click('stop')
+click('solo', { lane: '4' })
+previews.length = 0
+click('play')
+advance(310)
+assert.deepEqual(
+  previews.map((p) => p[1]),
+  [21],
+)
+assert.deepEqual(meter, [])
+click('analysis')
+click('inspect')
+assert.match(element('#gRows').innerHTML, /100 → 33 · 10 ms/)
+const threshold = (id, value) =>
+  element('#groove').listeners.change({
+    target: { id, value: String(value), min: '1', max: id === 'gCrossMs' ? '60' : '100' },
+  })
+threshold('gPercent', 32)
+assert.doesNotMatch(element('#gRows').innerHTML, /100 → 33/)
+click('defaults')
+assert.match(element('#gRows').innerHTML, /100 → 33/)
+click('recorder')
+
 // Unknown and ambiguous notes remain available to a VSTi, but no
 // physical pad is guessed. No hits means retain the previous take.
 run('db[K().m].splice(4,4,0,0,2,4)')
@@ -227,6 +332,8 @@ click('record')
 groove.midi([153, 36, 91])
 groove.midi([153, 127, 99])
 groove.stop()
+assert.equal(element('#gResetMix').disabled, true)
+assert.deepEqual(meter, [])
 click('record')
 groove.stop()
 click('save')
@@ -238,6 +345,19 @@ click('analysis')
 click('inspect')
 assert.match(element('#gRows').innerHTML, /Ambiguous/)
 assert.match(element('#gRows').innerHTML, /Unknown/)
+assert.doesNotMatch(element('#gRows').innerHTML, /data-sens-zone/)
+context.S.z = 20
+click('sensitivity')
+context.sensitivity.active = false
+groove.midi([153, 29, 90])
+assert.deepEqual(meter, [])
+context.sensitivity.active = true
+run('const savedMidi=db[K().m]; delete db[K().m]')
+groove.midi([153, 36, 80]) // default preview notes must not select physical pads
+assert.deepEqual(meter, [])
+run('db[K().m]=savedMidi')
+groove.midi([153, 29, 96])
+assert.deepEqual(meter, [[20, 96]])
 click('listen')
 groove.hit(0, 90)
 groove.midi([153, 29, 100])
@@ -250,8 +370,33 @@ assert.equal(element('#gSummary').textContent, '3 hits')
 assert.match(element('#gRows').innerHTML, /2× Mono/)
 assert.match(element('#gRows').innerHTML, /Tom 5/)
 assert.match(element('#gRows').innerHTML, /Cymbal 5/)
+assert.match(element('#gRows').innerHTML, /data-sens-zone="21"/)
+click('sensitivity', { sensZone: '21' })
+assert.deepEqual(opened, [20, 21])
+assert.deepEqual(meter.slice(1), [
+  [20, 100],
+  [21, 30],
+  [21, 127],
+])
+assert.match(element('#gRows').innerHTML, /100 → 30 · 10 ms/)
+assert.match(element('#gRows').innerHTML, /30 → 127 · 20 ms/)
+threshold('gCrossMs', 9)
+threshold('gDoubleMs', 19)
+assert.doesNotMatch(element('#gRows').innerHTML, /100 → 30|30 → 127/)
+assert.deepEqual(context.grooveThresholds, { crossMs: 9, doubleMs: 19, percent: 40 })
+threshold('gCrossMs', 999)
+assert.equal(context.grooveThresholds.crossMs, 60)
 element('#groove').listeners.cancel()
 assert.equal(groove.active, false)
+click('defaults')
+assert.match(element('#gRows').innerHTML, /100 → 30 · 10 ms/)
+assert.match(element('#gRows').innerHTML, /30 → 127 · 20 ms/)
+assert.equal(element('#gSummary').textContent, '3 hits')
+assert.deepEqual(plain(model.thresholds({ doubleMs: -1, crossMs: 0, percent: '100' })), {
+  doubleMs: 25,
+  crossMs: 12,
+  percent: 40,
+})
 
 const stats = model.analysis()
 stats.add(0, 20, 9, 29, 100)
@@ -271,4 +416,19 @@ crowded.add(0, 20, 9, 29, 100)
 crowded.add(10, 0, 9, 36, 45)
 crowded.add(20, 21, 9, 30, 30)
 assert.equal(crowded.all.cross, 0)
-console.log('Groove recording, JSON/SMF, loop timing, offline/VST playback and trigger analysis passed')
+const pairs = model.analysis({ doubleMs: 10, crossMs: 20, percent: 55 })
+pairs.add(0, 20, 9, 29, 100)
+pairs.add(20, 21, 9, 30, 55)
+pairs.add(50, 0, 9, 36, 100)
+pairs.add(65, 21, 9, 30, 52)
+pairs.add(100, 20, 9, 29, 120)
+pairs.add(103, 21, 9, 30, 50)
+const row = pairs.rows.get('21-9-30')
+assert.equal(row.cross, 3)
+assert.equal(row.pairs.size, 2)
+assert.deepEqual(plain(row.pairs.get(20)), { count: 2, lag: 3, from: 120, to: 50 })
+assert.deepEqual(plain(row.pairs.get(0)), { count: 1, lag: 15, from: 100, to: 52 })
+assert.equal(run('link.outCount'), 0)
+console.log(
+  'Groove recording, JSON/SMF, loop timing, offline/VST solo and mute, threshold replay, split pairs and sensitivity meter passed',
+)

@@ -7,7 +7,7 @@ const editorTools = (() => {
       'copy',
       'clone',
       t('Copy a sound', 'Sound kopieren'),
-      t('One pad to several kits', 'Ein Pad in mehrere Kits'),
+      t('From a kit or saved version', 'Aus Kit oder gespeicherter Version'),
     ],
     [
       'compare',
@@ -25,13 +25,13 @@ const editorTools = (() => {
       'analysis',
       'fx',
       t('Trigger analysis', 'Trigger-Analyse'),
-      t('Velocity, doubles and crosstalk', 'Dynamik, Doppeltrigger und Übersprechen'),
+      t('Measure hits and adjust sensitivity', 'Anschläge messen und Empfindlichkeit einstellen'),
     ],
     [
       'versions',
       'undo',
       t('Kit versions', 'Kit-Versionen'),
-      t('Local versions and folder sync', 'Lokale Stände und Ordnerabgleich'),
+      t('Compare, restore and sync', 'Vergleichen und abgleichen'),
     ],
     [
       'songs',
@@ -81,16 +81,58 @@ const editorTools = (() => {
     if (id === 'check') return soundcheck()
   }
 
+  // Match auto capture: only audible strikes on playable zones are expected.
+  // Compatible takes from other slots and previous versions also count.
+  function coverage(data, slot, catalog, zones, used) {
+    const { masks } = resolveKitTakes(catalog, kitSnapshot(data, slot), data, slot)
+    const missing = []
+    let total = 0,
+      available = 0,
+      skipped = 0
+    for (const { z } of used) {
+      if (zones[z].reason) {
+        skipped++
+        continue
+      }
+      const absent = []
+      for (const [bit, v] of kitVelocities.entries()) {
+        if (!captureZoneAudible(data, kits[slot], z, v)) continue
+        total++
+        if (masks[z] & (1 << bit)) available++
+        else absent.push(v)
+      }
+      if (absent.length) missing.push(zoneLabel(z) + ' · ' + absent.join(', '))
+    }
+    const label =
+      t('Offline previews', 'Offline-Vorschau') +
+      ' · ' +
+      (total
+        ? available +
+          '/' +
+          total +
+          t(' audible strikes available locally', ' hörbare Anschläge lokal verfügbar')
+        : t('No playable strikes', 'Keine spielbaren Anschläge')) +
+      (skipped
+        ? ' · ' +
+          skipped +
+          (skipped === 1 ? t(' pad skipped', ' Pad ausgelassen') : t(' pads skipped', ' Pads ausgelassen'))
+        : '')
+    return { label, missing }
+  }
   // Check primary zones of the visible pads, including both halves of a
   // split. Look for user-sample references on all active kit layers.
-  function inspect(data, slot, slots, catalog) {
+  function analyze(data, slot, slots, catalog) {
     const k = kits[slot],
-      issues = [],
-      missing = new Set()
+      issues = []
     if (!k.all.every((a) => full(a, data[a])))
-      return [
-        t('Kit data incomplete. Read or load this kit.', 'Kitdaten unvollständig. Kit einlesen oder laden.'),
-      ]
+      return {
+        issues: [
+          t(
+            'Kit data incomplete. Read or load this kit.',
+            'Kitdaten unvollständig. Kit einlesen oder laden.',
+          ),
+        ],
+      }
     const zones = captureKitZones(data, k)
     const used = layoutChannels()
     for (const { z } of used) if (zones[z].reason) issues.push(zoneLabel(z) + ' · ' + zones[z].reason)
@@ -98,20 +140,21 @@ const editorTools = (() => {
       for (let l = 0; l <= Number(data[k.common[z]][7] === 1); l++) {
         const inst = data[k.inst[l][z]],
           number = val(inst, 0, 4) + 1
-        if (inst[8] === 1 && !slots?.has(number)) missing.add('U' + padNum(number))
+        if (inst[8] === 1 && slots && !slots.has(number))
+          issues.push(
+            zoneLabel(z) +
+              (l ? ' · Sub' : ' · Main') +
+              t(' · Local WAV not found for U', ' · Lokale WAV fehlt für U') +
+              padNum(number),
+          )
       }
     }
-    if (missing.size)
-      issues.push(t('Local WAV not found for ', 'Lokale WAV fehlt für ') + [...missing].join(', '))
-    if (catalog) {
-      const { masks } = resolveKitTakes(catalog, kitSnapshot(data, slot), data, slot)
-      const absent = used.filter(({ z }) => !zones[z].reason && masks[z] !== 255)
-      if (absent.length)
-        issues.push(
-          t('Incomplete offline previews for ', 'Unvollständige Offline-Vorschau für ') +
-            absent.map((p) => p.name).join(', '),
-        )
-    }
+    if (!slots) issues.push(t('Sample inventory unavailable', 'Sample-Bestand nicht lesbar'))
+    return { issues, preview: catalog && coverage(data, slot, catalog, zones, used) }
+  }
+  function inspect(data, slot, slots, catalog) {
+    const { issues, preview } = analyze(data, slot, slots, catalog)
+    if (preview?.missing.length) issues.push(preview.label, ...preview.missing)
     return issues
   }
   function pluginIssues(report, required) {
@@ -132,47 +175,128 @@ const editorTools = (() => {
     }
     return labels[report?.state] ?? t('Preset not checked', 'Preset nicht geprüft')
   }
-  let scan = 0,
-    checking = false,
-    reading = false
+  const missingLabel = () => t('Missing velocities by pad', 'Fehlende Anschlagstärken pro Pad')
+  function rowView({ number, title, detail, issues, preview, warning }) {
+    const row = document.createElement('div')
+    row.className = 'checkRow' + (warning ? ' checkWarning' : '')
+    const missing = preview?.missing || []
+    row.innerHTML = `<b>${number}</b><div><strong>${esc(title)}</strong>
+      <small>${esc(detail)}</small>
+      ${issues.map((m) => `<div>${esc(m)}</div>`).join('')}
+      ${preview ? `<small>${esc(preview.label)}</small>` : ''}
+      ${
+        missing.length
+          ? `<details><summary>${missingLabel()} (${missing.length})</summary>
+        ${missing.map((m) => `<div>${esc(m)}</div>`).join('')}</details>`
+          : ''
+      }
+      </div><b>${warning ? t('Check', 'Prüfen') : ico('check')}</b>`
+    return row
+  }
+  function reportText({ title, summary, checks, entries }) {
+    const lines = [
+      'TD-27 Editor · ' + title,
+      new Date().toLocaleString(S.lang === 'de' ? 'de-DE' : 'en-US'),
+      summary,
+      '',
+      ...checks,
+    ]
+    for (const { number, title, detail, issues, preview, warning } of entries) {
+      lines.push('', number + ' · ' + title + ' · ' + (warning ? t('Review', 'Prüfen') : 'OK'), '  ' + detail)
+      for (const issue of issues) lines.push('  - ' + issue)
+      if (preview) lines.push('  ' + preview.label)
+      if (preview?.missing.length) {
+        lines.push('  ' + missingLabel())
+        for (const pad of preview.missing) lines.push('    - ' + pad)
+      }
+    }
+    return lines.join('\r\n') + '\r\n'
+  }
+  function exportReport(set, text) {
+    const url = URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/plain;charset=utf-8' }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'TD27-Soundcheck-' + padNum(set + 1, 2) + '.txt'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 20000)
+  }
+  let scan = 0
   function soundcheck() {
-    const list = stepsOf(db[sets[S.set]]),
-      names = [...new Set(list.map((i) => padNum(i + 1)))]
     const source = db,
       set = S.set,
+      live = S.live,
+      session = guard,
+      block = source[sets[set]].slice(),
+      list = stepsOf(block),
+      names = [...new Set(list.map((i) => padNum(i + 1)))],
       serial = ++scan
-    let inspected = null
+    let inspected = null,
+      readRequested = false,
+      checking = false,
+      reading = false,
+      report = ''
     const valid = () =>
-      check.open && serial === scan && source === db && S.set === set && eq(list, stepsOf(db[sets[set]]))
-    check.innerHTML = `<div class="dhead"><h2>Soundcheck · ${esc(textAt(db[sets[set]], 12, 2))}</h2>
+      check.open &&
+      serial === scan &&
+      source === db &&
+      S.set === set &&
+      live === S.live &&
+      session === guard &&
+      eq(block, db[sets[set]] || [])
+    const title = 'Soundcheck · ' + padNum(set + 1, 2) + ' · ' + textAt(block, 12, 2)
+    const scope = t(
+      'Checks primary pad assignments, local WAV slots and linked presets. Check samples on the TD-27, plug-in libraries and audio output by ear.',
+      'Prüft Hauptzonen der Pads, lokale WAV-Slots und verknüpfte Presets. Samples im TD-27, Plug-in-Libraries und Audioausgabe bitte probehören.',
+    )
+    check.innerHTML = `<div class="dhead"><h2>${esc(title)}</h2>
       <button data-check="close" aria-label="${t('Close', 'Schließen')}">${ico('close')}</button></div>
       <div class="content">
       <div class="checkOpts">
         <label><input id="needVst" type="checkbox" ${list.some((i) => kitInstruments.get(i)) ? 'checked' : ''}> ${t('Require VSTi on every step', 'VSTi für jeden Schritt erforderlich')}</label>
         <label><input id="needPreview" type="checkbox"> ${t('Check offline previews', 'Offline-Vorschau prüfen')}</label>
         <button data-check="refresh">${ico('reload')} ${t('Refresh', 'Aktualisieren')}</button>
-        ${S.live ? `<button data-check="read">${ico('dl')} ${t('Read kits', 'Kits lesen')}</button>` : ''}
+        ${live ? `<button data-check="read">${ico('dl')} ${t('Read kits', 'Kits lesen')}</button>` : ''}
       </div>
-      <p>${t('Checks editor data, primary pad assignments, local WAV slot numbers and linked presets. No kit switches. Check actual TD-27 samples, plug-in libraries and audio output by ear.', 'Prüft Editor-Daten, Hauptzonen der Pads, lokale WAV-Slots und verknüpfte Presets ohne Kitwechsel. Samples im TD-27, Plug-in-Libraries und Audioausgabe bitte probehören.')}</p>
+      <p>${scope}</p>
+      <div class="checkOpts checkActions">
+        <label><input id="checkProblems" type="checkbox" disabled> ${t('Problems only', 'Nur Probleme')}</label>
+        <button data-check="export" disabled>${ico('dl')} ${t('Full report (.txt)', 'Gesamtbericht (.txt)')}</button>
+      </div>
       <div class="checkSummary" role="status"></div><div class="checkList"></div></div>`
     const summary = check.querySelector('.checkSummary'),
-      rows = check.querySelector('.checkList')
-    const buttons = check.querySelectorAll('.checkOpts button,.checkOpts input')
+      rows = check.querySelector('.checkList'),
+      filter = check.querySelector('#checkProblems'),
+      save = check.querySelector('[data-check="export"]'),
+      buttons = check.querySelectorAll('.checkOpts button,.checkOpts input')
+    function reset(message) {
+      rows.replaceChildren()
+      report = ''
+      filter.disabled = save.disabled = true
+      summary.textContent = message
+    }
+    function stale() {
+      reset(
+        t(
+          'List or connection changed. Reopen Soundcheck.',
+          'Liste oder Verbindung geändert. Soundcheck erneut öffnen.',
+        ),
+      )
+    }
+    function filterRows() {
+      for (const row of rows.children) row.hidden = filter.checked && !row.classList.contains('checkWarning')
+    }
     async function runCheck(read = false) {
-      if (!valid()) {
-        summary.textContent = t('Reopen the check after changing lists.', 'Nach Listenwechsel erneut öffnen.')
-        return
-      }
-      if (checking || !list.length) {
-        summary.textContent = t('Empty list', 'Leere Liste')
-        return
-      }
+      if (!valid()) return stale()
+      if (checking) return
+      if (!list.length) return reset(t('Empty list', 'Leere Liste'))
       checking = true
       buttons.forEach((b) => (b.disabled = true))
-      summary.textContent = t('Checking…', 'Prüfe…')
-      rows.replaceChildren()
+      reset(t('Checking…', 'Prüfe…'))
       try {
-        if (read && S.live && !link.busy) {
+        if (read && live) {
+          readRequested = true
+          inspected = null
+          if (link.busy) throw Error(t('MIDI busy. Retry later.', 'MIDI belegt. Später erneut versuchen.'))
           const keys = names.flatMap((n) => kits[+n - 1].all)
           reading = true
           let result
@@ -182,6 +306,7 @@ const editorTools = (() => {
             })
           })
           reading = false
+          if (!valid()) return
           if (!result)
             throw Error(
               t(
@@ -194,63 +319,92 @@ const editorTools = (() => {
         const data = inspected || source
         const required = $('#needVst').checked,
           previews = $('#needPreview').checked
-        const [reports, slots] = await Promise.all([
+        const [reports, slots, catalog] = await Promise.all([
           studioFiles.soundcheck(names).catch(() => null),
           window.td27SampleSlots().catch(() => null),
-          previews ? usbStudio.index() : null,
+          previews
+            ? usbStudio
+                .index()
+                .then(() => (usbStudio.state.folderError ? null : usbStudio.state.catalog))
+                .catch(() => null)
+            : null,
         ])
         if (!valid()) return
-        if (previews && usbStudio.state.folderError) throw Error(usbStudio.state.folderError)
-        let count = 0
-        const cache = new Map()
+        const cache = new Map(),
+          entries = []
         for (const [i, slot] of list.entries()) {
           if (!valid()) return
           const name = padNum(slot + 1),
-            report = reports?.[name],
+            plugin = reports?.[name],
             song = songs.get(i)
           if (!cache.has(slot)) {
-            const issues = inspect(data, slot, slots, previews ? usbStudio.state.catalog : null)
-            const reason = pluginIssues(report, required)
-            if (reason) issues.push('VSTi · ' + reason)
-            if (!slots) issues.push(t('Sample inventory unavailable', 'Sample-Bestand nicht lesbar'))
-            cache.set(slot, issues)
+            const result = analyze(data, slot, slots, catalog)
+            const reason = pluginIssues(plugin, required)
+            if (reason) result.issues.push('VSTi · ' + reason)
+            if (previews && !catalog)
+              result.issues.push(
+                t(
+                  'Offline previews not checked. Verify the preview folder.',
+                  'Offline-Vorschau nicht geprüft. Aufnahmeordner prüfen.',
+                ),
+              )
+            cache.set(slot, result)
           }
-          const issues = cache.get(slot)
-          if (issues.length) count++
-          const row = document.createElement('div')
-          row.className = 'checkRow' + (issues.length ? ' checkWarning' : '')
-          row.innerHTML = `<b>${padNum(i + 1, 2)}</b><div><strong>${esc(song.title || textAt(data[kits[slot].c]) || titleOf(slot))}</strong>
-            <small>Kit ${name} · ${esc(report?.plugin || (report?.state === 'unlinked' ? t('No VSTi link', 'Keine VSTi-Verknüpfung') : 'VSTi'))}</small>
-            ${issues.map((m) => `<div>${esc(m)}</div>`).join('')}</div><b>${issues.length ? t('Check', 'Prüfen') : ico('check')}</b>`
-          rows.appendChild(row)
+          const { issues, preview } = cache.get(slot)
+          const kit = textAt(data[kits[slot].c])
+          const instrument =
+            plugin?.plugin?.split(/[\\/]/).pop() ||
+            (plugin?.state === 'unlinked' ? t('No VSTi link', 'Keine VSTi-Verknüpfung') : 'VSTi')
+          entries.push({
+            number: padNum(i + 1, 2),
+            title: song.title || kit || titleOf(slot),
+            detail: ['Kit ' + name, song.title && kit, song.bpm && song.bpm + ' BPM', instrument]
+              .filter(Boolean)
+              .join(' · '),
+            issues,
+            preview,
+            warning: !!(issues.length || preview?.missing.length),
+          })
           if (i % 3 === 2) await delay(1)
         }
-        summary.textContent =
-          list.length +
-          ' ' +
-          t('steps', 'Schritte') +
-          ' · ' +
-          names.length +
-          ' Kits · ' +
-          count +
-          ' ' +
-          t('to review', 'zu prüfen') +
-          (inspected ? ' · TD-27' : t(' · editor data', ' · Editor-Daten'))
+        if (!valid()) return
+        const count = entries.filter((row) => row.warning).length
+        const result = [
+          list.length + ' ' + (list.length === 1 ? t('step', 'Schritt') : t('steps', 'Schritte')),
+          names.length + (names.length === 1 ? ' Kit' : ' Kits'),
+          count + ' ' + t('to review', 'zu prüfen'),
+          inspected ? t('TD-27 read', 'TD-27 ausgelesen') : t('editor data', 'Editor-Daten'),
+        ].join(' · ')
+        const checks = [
+          scope,
+          required
+            ? t('VSTi required on every step', 'VSTi bei jedem Schritt erforderlich')
+            : 'VSTi optional',
+          previews
+            ? t(
+                'Offline previews · audible velocities of visible primary pads',
+                'Offline-Vorschau · hörbare Anschlagstärken der sichtbaren Hauptzonen',
+              )
+            : t('Offline previews not requested', 'Offline-Vorschau nicht angefordert'),
+        ]
+        rows.replaceChildren(...entries.map(rowView))
+        filterRows()
+        summary.textContent = result
+        report = reportText({ title, summary: result, checks, entries })
       } catch (e) {
-        if (valid()) summary.textContent = e.message
+        if (valid()) reset(e.message)
       } finally {
         if (serial === scan) {
           buttons.forEach((b) => (b.disabled = false))
+          filter.disabled = save.disabled = !report
           checking = reading = false
-          if (!valid())
-            summary.textContent = t('Reopen after list changes.', 'Nach Listenwechsel erneut öffnen.')
+          if (!valid()) stale()
         }
       }
     }
     function close() {
       if (reading) link.cancel = true
       scan++
-      checking = reading = false
       check.close()
     }
     check.oncancel = (e) => {
@@ -259,10 +413,20 @@ const editorTools = (() => {
     }
     check.onclick = (e) => {
       const action = e.target.closest('button')?.dataset.check
-      if (action === 'close') close()
-      else if (action) runCheck(action === 'read' || !!inspected)
+      if (!action) return
+      if (action === 'close') return close()
+      if (!valid()) return stale()
+      if (action === 'export') {
+        if (report) exportReport(set, report)
+        return
+      }
+      return runCheck(action === 'read' || readRequested)
     }
-    check.onchange = () => runCheck()
+    check.onchange = (e) => {
+      if (!valid()) return stale()
+      if (e.target === filter) return filterRows()
+      return runCheck()
+    }
     check.showModal()
     return runCheck()
   }

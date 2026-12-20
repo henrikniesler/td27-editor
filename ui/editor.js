@@ -126,6 +126,7 @@ const resetHistory = () => {
   S.solo.clear()
 }
 function changeContext(k, tab) {
+  if (k !== S.kit) window.sensitivity?.close()
   if (k !== S.kit || S.live) window.kitHistory?.close?.()
   if (k !== S.kit) {
     resetHistory()
@@ -513,6 +514,7 @@ async function loadKit(i, program = false, step = -1) {
     window.kitInstruments?.follow()
 }
 function closeLink() {
+  window.sensitivity?.close()
   window.kitHistory?.close?.()
   window.groove?.stop()
   window.stage?.close()
@@ -530,6 +532,7 @@ function closeLink() {
   changeContext(S.kit, 'kit')
 }
 async function connected() {
+  window.sensitivity?.close()
   window.groove?.stop()
   window.stage?.close()
   window.kitInstruments?.cancel()
@@ -605,6 +608,7 @@ link.onEdit = (a, v) => {
   if (S.tab !== 'samples') queueRender()
 }
 function followKit(i) {
+  if (i !== liveKit) window.sensitivity?.close()
   if (learnSession && i !== liveKit) endPadLearn()
   liveKit = i
   if (link.busy) {

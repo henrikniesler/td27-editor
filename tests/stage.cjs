@@ -87,7 +87,13 @@ for (const state of ['missing', 'online', 'unknown', 'untrusted', 'invalid'])
   assert(pluginIssues({ state }, false))
 assert.equal(pluginIssues({ state: 'ready' }, true), '')
 const stage = sandbox.stage
-const click = (key) => panel.onclick({ target: { closest: () => ({ dataset: { stage: key } }) } })
+const click = (key, songIndex) =>
+  panel.onclick({ target: { closest: () => ({ dataset: { stage: key, songIndex } }) } })
+function key(key, repeat = false) {
+  let blocked = false
+  panel.onkeydown({ key, repeat, stopPropagation() {}, preventDefault: () => (blocked = true) })
+  return blocked
+}
 const flush = () => new Promise((r) => setImmediate(r))
 async function test() {
   stage.open()
@@ -108,8 +114,30 @@ async function test() {
   assert.equal(sandbox.follows, 1)
   assert.match(panel.innerHTML, /Song 0/)
   assert.match(panel.innerHTML, /&lt;cue&gt;/)
+  // Browsing, including release and re-press of the learned CC, must never
+  // change the kit. A key held through Esc cannot exit the stage by accident.
+  key('j')
+  assert.match(panel.innerHTML, /data-song-index="0" aria-current="step"/)
+  assert.match(panel.innerHTML, /Song 2/)
+  for (const k of [' ', 'ArrowRight', 'PageDown', 'ArrowDown', 'End']) assert(key(k))
+  stage.midi([185, 64, 0])
+  now += 300
+  assert(stage.midi([185, 64, 127]))
+  await flush()
+  assert.equal(sandbox.setPlayer.index, 0)
+  key('Escape')
+  key('Escape', true)
+  assert(stage.active)
+  assert.doesNotMatch(panel.innerHTML, /stagePicker/)
+  now += 300
+  stage.midi([185, 64, 127])
+  assert.equal(sandbox.setPlayer.index, 0)
+  click('jump')
+  click('pick', '0')
+  assert.equal(sandbox.follows, 1)
   run('S.live=true;liveKit=0;link.arm=true')
-  click('next')
+  click('jump')
+  click('pick', '1')
   await flush()
   run('S.live=false;liveKit=-1;link.arm=false')
   assert.equal(sandbox.setPlayer.index, 1)
@@ -127,6 +155,25 @@ async function test() {
   click('next')
   await flush()
   assert.equal(sandbox.setPlayer.index, 2)
+  click('jump')
+  run("db[sets[0]]=setData('Live',[0,2,0])")
+  click('pick', '0')
+  assert.match(panel.innerHTML, /Set list changed/)
+  run("db[sets[0]]=setData('Live',[0,0,2])")
+  assert.equal(sandbox.setPlayer.index, 2)
+  key('J')
+  click('pick', '0')
+  await flush()
+  assert.equal(sandbox.setPlayer.index, 0)
+  assert.equal(sandbox.follows, 3)
+  click('jump')
+  click('back')
+  assert.equal(sandbox.setPlayer.index, 0)
+  key('ArrowRight')
+  await flush()
+  assert.equal(sandbox.setPlayer.index, 1)
+  assert.equal(sandbox.follows, 3)
+  console.log('PASS | stage jump, duplicate slots, locked pedal and keys while browsing, stale list guard')
   stage.close()
   assert.equal(stage.midi([153, 90, 90]), false)
   assert.deepEqual(

@@ -1,0 +1,149 @@
+#sensitivity {
+  width: min(810px, 96vw);
+  max-height: 96dvh;
+}
+#sensitivity [hidden] {
+  display: none !important;
+}
+#sensitivity .sensBody {
+  display: grid;
+  padding: 18px 22px 14px;
+  gap: 12px;
+}
+#sensitivity .sensSelect,
+#sensitivity .sensFooter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#sensZone {
+  flex: 1;
+  min-width: 154px;
+}
+#sensRouting,
+#sensMessage {
+  font-size: 13px;
+  color: #b7c5d2;
+  min-height: 18px;
+}
+#sensitivity .sensWarn {
+  color: #ffc081;
+}
+#sensitivity .sensMeter {
+  border-radius: 9px;
+  background: #10161c;
+  border: 1px solid var(--line);
+  padding: 10px 18px 16px;
+  margin-bottom: 4px;
+}
+#sensVelocity {
+  color: #85e7c4;
+  font-size: 46px;
+  letter-spacing: -0.03em;
+  min-width: 1.75em;
+  text-align: right;
+}
+#sensitivity .sensTrack {
+  flex: 1;
+  height: 23px;
+  border-radius: 4px;
+  background: #26323b;
+  position: relative;
+  margin: 0 12px;
+}
+#sensLevel {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #32ad9c, #8ee6b0);
+}
+#sensLevel.atLimit {
+  background: var(--hot);
+}
+#sensPeak {
+  height: 135%;
+  width: 3px;
+  top: -17%;
+  position: absolute;
+  background: white;
+  border-radius: 4px;
+}
+#sensInfo {
+  color: #d7e4f0;
+  font-weight: 600;
+}
+#sensGuide {
+  color: #afc1ce;
+  font-size: 13px;
+  margin-top: 6px;
+}
+#sensTarget {
+  color: var(--hot);
+  font-size: 16px;
+}
+#sensitivity .sensParam {
+  display: grid;
+  grid-template-columns: minmax(138px, auto) 44px minmax(100px, 1fr) 44px 85px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+}
+#sensitivity .sensParam small {
+  display: block;
+  font-weight: normal;
+  color: #aab8c5;
+  margin-top: 4px;
+}
+#sensitivity .sensParam input {
+  accent-color: var(--accent);
+  height: 24px;
+  cursor: pointer;
+}
+#sensitivity .sensParam button {
+  font-size: 22px;
+  padding: 6px;
+}
+#sensitivity .sensParam output {
+  font-size: 21px;
+  text-align: right;
+  font-weight: 600;
+}
+#sensitivity .sensParam select {
+  grid-column: 2/5;
+}
+#sensitivity details output {
+  font-size: 16px;
+}
+#sensitivity .dirty {
+  color: var(--hot);
+}
+#sensitivity summary {
+  cursor: pointer;
+  padding: 10px 0 5px;
+  color: #c6d3e2;
+}
+#sensitivity .sensFooter {
+  background: #20262d;
+  border-top: 1px solid var(--line);
+  padding: 14px 22px;
+  position: sticky;
+  bottom: 0;
+}
+@media (max-height: 730px) {
+  #sensitivity .sensBody {
+    gap: 8px;
+    padding: 12px 18px;
+  }
+  #sensitivity .sensMeter {
+    padding: 5px 14px 11px;
+  }
+  #sensitivity .sensParam {
+    padding: 2px 0;
+  }
+  #sensitivity .sensParam button {
+    padding: 2px;
+  }
+  #sensitivity .sensFooter {
+    padding-block: 9px;
+  }
+}

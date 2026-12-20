@@ -163,18 +163,54 @@ function kitWholePad(from, to) {
   return size(from) > 1 && size(from) === size(to) && single(from) && single(to)
 }
 
+function validateToolKit(k, data) {
+  const invalid = t('Invalid kit data in slot ', 'Ungültige Kitdaten auf Platz ') + padNum(k.i + 1)
+  for (const a of k.all) {
+    const b = data[a],
+      type = byAddr.get(a).type
+    if (!full(a, b)) throw Error(invalid)
+    for (const f of fields(a, data)) {
+      const n = readField(b, f)
+      if (n < f.min || n > f.max || !eq(pack(f.n, n), b.slice(f.o, f.o + f.n)))
+        throw Error(invalid + ' · ' + f.name)
+    }
+    if (type === 'KitPadInst' && b[8] === 1 && val(b, 0, 4) >= 500) throw Error(invalid + ' · User Sample')
+    if (type === 'KitPadCommon' && val(b, 9, 4) > val(b, 42, 4)) throw Error(invalid + ' · Fade')
+  }
+}
+
+// A historical kit is independent of the current contents of its slot.
+// Validate it, then retain a private read-only copy across both tool tabs.
+function kitVersionSnapshot({ slot, blocks, title, date }) {
+  const k = kits[slot]
+  if (!k || slot !== S.kit || S.live || link.opened || db !== offline)
+    throw Error(t('Reopen the version offline.', 'Version offline erneut öffnen.'))
+  if (Object.keys(checkProject(blocks)).length !== k.all.length)
+    throw Error(t('Invalid kit version.', 'Ungültige Kit-Version.'))
+  const copy = relocate(blocks, slot, slot)
+  validateToolKit(k, copy)
+  for (const a of k.all) Object.freeze(copy[a])
+  return Object.freeze({
+    k,
+    blocks: Object.freeze(copy),
+    version: Object.freeze({ title, date, session: guard }),
+  })
+}
+
 async function commitKitEdits(source, plans, reason) {
   const patch = {}
   const changed = plans.filter((plan) => plan.rows.some((r) => r.parts.length))
   if (!changed.length) return 0
   function check(snapshot) {
-    const { k, live, demo, blocks } = snapshot,
+    const { k, live, demo, blocks, version } = snapshot,
       data = live ? hw : offline
+    const history = source.version
     if (
       (live && (!S.live || S.kit !== k.i)) ||
+      (history && (S.live || link.opened || db !== offline || guard !== history.session || S.kit !== source.k.i)) ||
       link.busy ||
       window.usbStudio?.state.running ||
-      !k.all.every((a) => (demo ? data[a] === undefined : full(a, data[a]) && eq(data[a], blocks[a])))
+      (!version && !k.all.every((a) => (demo ? data[a] === undefined : full(a, data[a]) && eq(data[a], blocks[a]))))
     )
       throw Error(
         t(
@@ -183,26 +219,11 @@ async function commitKitEdits(source, plans, reason) {
         ),
       )
   }
-  function validate(k, data) {
-    const invalid = t('Invalid kit data in slot ', 'Ungültige Kitdaten auf Platz ') + padNum(k.i + 1)
-    for (const a of k.all) {
-      const b = data[a],
-        type = byAddr.get(a).type
-      if (!full(a, b)) throw Error(invalid)
-      for (const f of fields(a, data)) {
-        const n = readField(b, f)
-        if (n < f.min || n > f.max || !eq(pack(f.n, n), b.slice(f.o, f.o + f.n)))
-          throw Error(invalid + ' · ' + f.name)
-      }
-      if (type === 'KitPadInst' && b[8] === 1 && val(b, 0, 4) >= 500) throw Error(invalid + ' · User Sample')
-      if (type === 'KitPadCommon' && val(b, 9, 4) > val(b, 42, 4)) throw Error(invalid + ' · Fade')
-    }
-  }
   check(source)
-  validate(source.k, source.blocks)
+  validateToolKit(source.k, source.blocks)
   for (const { target, rows } of changed) {
     const { k } = target
-    if (target.live || patch[k.c]) throw Error(t('Invalid destination', 'Ungültiges Ziel'))
+    if (target.live || target.version || patch[k.c]) throw Error(t('Invalid destination', 'Ungültiges Ziel'))
     check(target)
     const draft = subset(target.blocks, k.all)
     for (const row of rows)
@@ -211,7 +232,7 @@ async function commitKitEdits(source, plans, reason) {
           throw Error(t('Invalid change', 'Ungültige Änderung'))
         put(draft[a], o, bytes)
       }
-    validate(k, draft)
+    validateToolKit(k, draft)
     Object.assign(patch, draft)
   }
   // Wait for every backup before publishing even the first change. A second
@@ -231,7 +252,7 @@ async function commitKitEdits(source, plans, reason) {
 }
 
 window.kitTools = (() => {
-  function open(mode = 'copy') {
+  function open(mode = 'copy', version = null, afterApply = null) {
     const dlg = $('#kitTools')
     if (dlg.open || link.busy || window.usbStudio?.state.running || learnSession) return
     const q = (s) => dlg.querySelector(s),
@@ -241,16 +262,20 @@ window.kitTools = (() => {
     )
     const local = slots.filter((k) => offline[k.c])
     const live = S.live && K().all.every((a) => full(a, hw[a])) ? kitToolSnapshot(S.kit, true) : null
-    if ((!local.length && !live) || !slots.length)
+    const archived = version && kitVersionSnapshot(version)
+    if (archived && !slots.includes(archived.k))
+      throw Error(t('Offline kit is incomplete.', 'Offline-Kit ist unvollständig.'))
+    if ((!local.length && !live && !archived) || !slots.length)
       return toast(
         t('Read or import a complete kit first.', 'Zuerst ein vollständiges Kit einlesen oder importieren.'),
       )
-    let source = live || kitToolSnapshot(local.includes(K()) ? S.kit : local[0].i)
+    let source = archived || live || kitToolSnapshot(local.includes(K()) ? S.kit : local[0].i)
     let target,
       rows = [],
       busy = false
     const options = { from: S.z, to: S.z, whole: false, level: false, eq: false, comp: false, routing: false }
     const selected = new Map()
+    if (archived) selected.set(archived.k.i, kitToolSnapshot(archived.k.i))
     const label = (k, data = offline) =>
       padNum(k.i + 1) + '  ' + (textAt(data[k.c]) || TITLES[k.i][0]) + (data[k.c] ? '' : ' · Demo')
     const radio = (id, name, on = false, disabled = false) =>
@@ -271,15 +296,20 @@ window.kitTools = (() => {
       `<input type="search" class="kt-search" aria-label="${label}" placeholder="${label}">`
     const copyTitle = t('Copy sound', 'Sound kopieren'),
       compareTitle = t('Compare kits', 'Kits vergleichen')
-    const destList = () => slots.filter((k) => source.live || k !== source.k)
+    const destList = () => slots.filter((k) => archived || source.live || k !== source.k)
     function initTarget() {
       const choices = destList()
       const k =
-        choices.find((k) => k === K() && offline[k.c]) || choices.find((k) => offline[k.c]) || choices[0]
+        archived?.k || choices.find((k) => k === K() && offline[k.c]) || choices.find((k) => offline[k.c]) || choices[0]
       target = k && kitToolSnapshot(k.i)
       rows = target ? kitDifferences(source, target) : []
     }
     function sourcePicker() {
+      if (archived)
+        return `<div class="kt-picker kt-version">
+          <span>${t('Version · read-only', 'Version · schreibgeschützt')} · ${esc(archived.version.date)}</span>
+          <strong>${esc(archived.version.title)}</strong>
+          <small>${esc(label(archived.k, archived.blocks))}</small></div>`
       return picker(
         'kt-source',
         t('Source kit', 'Quellkit'),
@@ -315,7 +345,7 @@ window.kitTools = (() => {
         <div class="kt-list">${slots
           .map((k) => {
             const exclude =
-              k === source.k && !source.live && (from === to || (options.whole && phys(from) === phys(to)))
+              !archived && k === source.k && !source.live && (from === to || (options.whole && phys(from) === phys(to)))
             if (exclude) {
               selected.delete(k.i)
               return ''
@@ -338,7 +368,7 @@ window.kitTools = (() => {
           <input type="checkbox" data-kt-row="${i}" ${row.parts.length ? '' : 'disabled'}>${esc(row.name)}</span>
           <span>${esc(row.left)}</span><span>${esc(row.right)}</span></label>`)
       })
-      const swap = source.live || target.demo ? '→' : button('swap', t('Swap', 'Tauschen'))
+      const swap = archived || source.live || target.demo ? '→' : button('swap', t('Swap', 'Tauschen'))
       return `<div class="kt-compare">
         <div class="kt-pair">${sourcePicker()}${swap}
           ${picker(
@@ -422,6 +452,7 @@ window.kitTools = (() => {
       const shared = plans.some((plan) => plan.rows.some((r) => r.shared))
       const demos = plans.filter((plan) => plan.target.demo).length
       const msg = [
+        archived ? 'Version · ' + archived.version.title + ' · ' + archived.version.date : '',
         t('Apply changes to these offline slots?', 'Änderungen an diesen Offline-Plätzen übernehmen?'),
         numbers,
         changes + (changes === 1 ? t(' change', ' Änderung') : t(' changes', ' Änderungen')),
@@ -447,6 +478,7 @@ window.kitTools = (() => {
       try {
         const n = await commitKitEdits(source, plans, mode)
         dlg.close()
+        afterApply?.()
         render()
         toast(
           n +
@@ -474,7 +506,7 @@ window.kitTools = (() => {
       if (busy) return
       const el = e.target,
         key = el.dataset.ktOption
-      if (el.id === 'kt-source') {
+      if (el.id === 'kt-source' && !archived) {
         source = el.value === 'live' ? live : kitToolSnapshot(+el.value)
         selected.clear()
         if (mode === 'compare') initTarget()
@@ -501,6 +533,7 @@ window.kitTools = (() => {
         if (mode === 'compare') initTarget()
         paint()
       } else if (key === 'swap') {
+        if (archived) return
         ;[source, target] = [target, source]
         selected.clear()
         rows = kitDifferences(source, target)
@@ -520,6 +553,7 @@ window.kitTools = (() => {
     if (mode === 'compare') initTarget()
     paint()
     dlg.showModal()
+    return true
   }
   return { open }
 })()

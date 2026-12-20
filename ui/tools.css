@@ -167,6 +167,10 @@
 .checkOpts button:first-of-type {
   margin-left: auto;
 }
+.checkActions {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
 .checkSummary {
   font-weight: 600;
   padding: 10px 0 16px;
@@ -176,11 +180,30 @@
 }
 .checkRow {
   display: grid;
-  grid-template-columns: 32px 1fr auto;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
   gap: 14px;
   padding: 12px 0;
   border-top: 1px solid var(--line);
   overflow-wrap: anywhere;
+}
+.checkRow[hidden] {
+  display: none;
+}
+.checkRow details {
+  margin-top: 7px;
+  font-size: 13px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.checkRow details[open] {
+  background: #141a20;
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+.checkRow summary {
+  cursor: pointer;
+  color: #ffb58c;
+  font-weight: 600;
 }
 .checkRow > b {
   color: var(--muted);
@@ -196,6 +219,9 @@
 .checkWarning > div div {
   margin-top: 5px;
   font-size: 13px;
+}
+.checkWarning details div {
+  color: #d5dde5;
 }
 #stage {
   width: 100vw;

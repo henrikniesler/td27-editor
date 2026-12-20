@@ -59,6 +59,62 @@
 #kitTools #kt-source {
   color: var(--kt-source);
 }
+#kitTools .kt-version {
+  gap: 3px;
+  padding: 8px 12px;
+  background: var(--field);
+  border-left: 3px solid var(--kt-source);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+#kitTools .kt-version strong {
+  font-size: 15px;
+  color: var(--kt-source);
+}
+#versions .versionFilters,
+#versions .versionFilters label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#versions .versionFilters {
+  padding-bottom: 12px;
+  gap: 16px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+#versions .versionFilters[hidden],
+#versions .versionRow[hidden] {
+  display: none;
+}
+#versionSearch {
+  flex: 1;
+  min-width: 175px;
+}
+#versions .versionFilters label {
+  cursor: pointer;
+}
+#versionNamed {
+  accent-color: var(--accent);
+  margin: 0;
+}
+#versionCount {
+  min-width: 60px;
+  text-align: right;
+}
+@media (max-width: 780px) {
+  #versions .versionRow {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  #versions .versionRow > div {
+    flex: 1 0 100%;
+  }
+  #versions .versionOrigin {
+    margin-right: auto;
+    text-align: left;
+  }
+}
 #kitTools .kt-copy {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);

@@ -53,6 +53,46 @@
   grid-template-rows: repeat(6, 1fr);
   align-items: center;
 }
+.gScore.gMix {
+  grid-template-columns: 134px minmax(0, 1fr);
+}
+.gMix #gScope {
+  min-height: 168px;
+}
+.gLane {
+  display: grid;
+  grid-template-columns: 1fr 24px 24px;
+  gap: 5px;
+  align-items: center;
+  padding-right: 11px;
+}
+.gLane button,
+#gResetMix,
+.gSens {
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+.gLane button[aria-pressed='true'] {
+  background: #e88762;
+  color: #22130c;
+  border-color: #ff9868;
+}
+.gLane [data-g='solo'][aria-pressed='true'] {
+  background: #72d7c3;
+  color: #0c2621;
+  border-color: #95e9d8;
+}
+.gShades {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: repeat(6, 1fr);
+  pointer-events: none;
+}
+.gShades i {
+  background: #0a0e13ba;
+}
 .gPlot {
   position: relative;
   background:
@@ -199,6 +239,28 @@
 .gTable td[colspan] {
   color: var(--muted);
   padding: 16px;
+}
+.gLimits {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+#groove .gLimits input {
+  width: 62px;
+  padding: 4px 6px;
+}
+.gLimits button {
+  font-size: 13px;
+}
+.gSens {
+  margin-right: 7px;
+  vertical-align: middle;
+}
+#gRows small {
+  display: block;
+  white-space: nowrap;
+}
+#gRows td > div + div {
+  margin-top: 6px;
 }
 #grooveTransport:empty {
   display: none;

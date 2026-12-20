@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.31.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.32.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -18,6 +18,23 @@ Open **Tools** next to **Library**. On a small screen, use the orange two-row ic
 - **Groove recorder** takes MIDI from the connected module or the host's selected input. Start recording, play the first hit and stop on the next downbeat. Minimize to play screen pads or edit while looping. Adjust length and speed. Save and reopen `.td27groove` files or export `.mid`. A take holds up to 10 minutes or 100,000 events. Offline playback uses detected zones on the selected kit and skips ambiguous hits. A running VSTi receives the original MIDI notes, velocities, pressure and CC 4, 16 and 17. Loop playback sends no notes to the module.
 - **Trigger analysis** shows velocity by pad, including split zones. Play one pad at a time. Repeats within 25 ms and much weaker hits on a second pad within 12 ms are clues. Intentional flams and simultaneous hits can look similar.
 
+### Adjust a pad while playing
+
+1. Connect the TD-27 via MIDI and open **Tools → Trigger analysis → Sensitivity**. Choose **Select by hit** and strike the zone once, or start a MIDI test and use the slider icon on its row. Only a uniquely mapped incoming MIDI note can select a zone. Screen hits and groove playback are excluded.
+2. Check the active bank and input. For digital pads, choose the correct **Digital** registration number on the module's list. The note alone cannot identify it. The editor remembers this assignment while the window is open. An analog splitter uses the same trigger settings for both pads. Measure each zone separately.
+3. Play six strong, even strokes. The meter shows the latest velocity, mean, maximum and number of hits at 127 over the last 12 strokes. Two or more hits at 127 suggest trying one step lower. If the maximum stays below 110 on strong hits, try one step higher. These are starting points. Test soft hits and accents as well.
+4. Use **+ / −** on the screen or keyboard for 0.5 steps, or drag the slider. Expand **Rim gain, threshold and curve** for more control. The time and velocity limits in the analysis table only change the diagnostic flags. Adjust them to recheck the same take.
+5. After an SD backup, enable live editing, choose **Apply to TD-27** and check the values in the confirmation. Trigger settings affect **every kit using that bank**. The editor rechecks the bank and input, writes only changed parameters and reads back the result. Compare your next strokes with the previous average and peak. **Original values** recalls the first reading per input while the window is open. Apply again to send it. Use **Lock editing** when done. If interrupted, read again before continuing. Some changes may already be on the module.
+
+**Offline** saves trigger edits in the local project. Missing inputs start with example settings. Connecting reads the hardware values. Kit versions contain kit data only. See the [Roland MIDI specification](https://static.roland.com/assets/media/pdf/TD-27_MIDI_Imple_eng04_W.pdf) for trigger banks, analog and digital inputs. Hardware tests are pending.
+
+![Sensitivity and velocity measurements with a simulated split input](docs/sensitivity.png)
+
+### Recover a sound or isolate a groove
+
+- In **Kit versions**, search by version, kit name or date. Use **Named only** to hide automatic snapshots. Offline, choose **Compare** on a local or shared version to bring back just the snare tuning. Use **Copy sound** to send that pad to several offline kits. The selected version stays read-only. Cancel to return to the filtered list.
+- During groove playback, use **M** or **S** to mute or solo kick, snare, hi-hat, toms, cymbals and other hits. The mix applies to this take's playback. Groove and MIDI exports keep all events.
+
 ### Share kit history between home and rehearsal
 
 1. Open **Tools → Kit versions** on your home PC. If your Studio folder is already in OneDrive, choose **Sync history**. Otherwise use **Choose folder…**, select your synced Studio folder and confirm **Use folder and sync**. This changes the folder for kits, layouts, set lists and VSTi presets as well. You can copy missing Studio files. A folder change elsewhere pauses history sync.
@@ -30,6 +47,8 @@ The shared folder keeps its copies when local history rolls over or you remove a
 ![Kit versions from this PC and the shared folder](docs/versions.png)
 
 ### Prepare a set
+
+Use **Tap tempo** in a song to enter BPM, then apply and save the list. In **Sync → Compare**, review changes to the order, kit numbers, names, notes and BPM before loading. In **Soundcheck**, expand missing velocities by pad, filter **Problems only** or save the **Full report (.txt)** with every song. On stage press **J** to jump to a song, **↑ / ↓** to browse, **Enter** to switch or **Esc** to cancel. The pedal pauses while the picker is open.
 
 1. Edit each row with the pencil under **Set Lists**. Song titles, BPM and stage notes follow the row through drag, move and undo, including consecutive songs with the same kit.
 2. **Sync** saves or opens a named `SetLists/*.td27set` in the Studio Files folder. Choose your synced folder on both PCs and wait for OneDrive. Save the kit files and VSTi links separately. The file holds the list name, kit numbers and cues. Open it offline before transferring the list to the TD-27. If the name and order already match the connected list, load just the cues locally.
@@ -277,7 +296,7 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.31.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.32.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
 **Versionshistorie zwischen Zuhause und Proberaum abgleichen**
 
@@ -296,7 +315,24 @@ Wenn du eine lokale Kopie löschst oder die Grenze von 30 automatischen Ständen
 - **Groove-Recorder** nimmt am verbundenen Modul oder VSTi-Eingang auf. Aufnahme starten, spielen und auf der nächsten Eins stoppen. Zum Bearbeiten oder Anklicken der Pads minimieren. Länge und Tempo sind einstellbar. Als `.td27groove` speichern und wieder öffnen oder als `.mid` exportieren. Maximal zehn Minuten oder 100.000 Ereignisse. Offline nutzt der Loop die erkannten Zonen des gewählten Kits. Unklare Schläge werden ausgelassen. Ein laufendes VSTi erhält die ursprünglichen Noten, Anschlagstärken, Aftertouch und CC 4, 16 und 17. Die Wiedergabe sendet keine Noten ans Modul.
 - **Trigger-Analyse** zeigt die Anschlagstärke je Pad, auch bei geteilten Eingängen. Spiele die Pads einzeln. Wiederholungen innerhalb von 25 ms und deutlich schwächere Treffer auf einem zweiten Pad innerhalb von 12 ms sind Hinweise. Auch Flams und gleichzeitige Schläge können so aussehen.
 
+**Empfindlichkeit beim Spielen einstellen**
+
+1. TD-27 per MIDI verbinden und **Werkzeuge → Trigger-Analyse → Empfindlichkeit** öffnen. **Per Schlag wählen** anklicken und die Zone einmal anschlagen. Alternativ den MIDI-Test starten und am gewünschten Pad das Reglersymbol wählen. Der Editor benötigt eine eindeutig zugeordnete MIDI-Note. Bildschirm-Pads und laufende Grooves zählen nicht mit.
+2. Aktive Bank und Eingang prüfen. Bei digitalen Pads die **Digital**-Nummer nach der Registrierfolge am Modul auswählen. Die MIDI-Note verrät diese Nummer nicht. Die Auswahl bleibt im offenen Fenster erhalten. Zwei Mono-Pads am selben Eingang teilen sich die Trigger-Einstellungen. Beide Zonen einzeln testen.
+3. Sechs kräftige, gleichmäßige Schläge spielen. Die Anzeige zeigt den letzten Anschlag, Durchschnitt, Maximum und Treffer bei 127 für die letzten zwölf Schläge. Bei mindestens zwei Treffern mit 127 eine Stufe weniger ausprobieren. Bleibt das Maximum trotz kräftiger Schläge unter 110, eine Stufe mehr testen. Das sind Anhaltspunkte. Leise Schläge und Akzente ebenfalls prüfen.
+4. Mit **+ / −** am Bildschirm oder auf der Tastatur in 0,5er-Schritten justieren oder den Regler ziehen. Bei Bedarf **Rim Gain, Schwelle und Kurve** aufklappen. Die Zeit- und Prozentgrenzen in der Trigger-Analyse verändern nur die Auswertung. Du kannst dieselben Anschläge mit anderen Grenzen prüfen.
+5. Nach einem SD-Backup die Live-Bearbeitung freigeben, **Am TD-27 übernehmen** wählen und die Änderung bestätigen. Trigger-Werte wirken auf **alle Kits dieser Bank**. Der Editor prüft Bank und Eingang erneut, sendet nur geänderte Parameter und liest das Ergebnis zurück. Vergleiche die nächsten Schläge mit dem bisherigen Durchschnitt und Maximum. **Ausgangswerte** holt je Eingang die erste Messung im offenen Fenster zurück. Zum Senden erneut übernehmen. Danach **Schreibschutz aktivieren**. Nach einem Abbruch zuerst erneut lesen, da einzelne Werte schon geändert sein können.
+
+**Offline** speichert der Editor Trigger-Einstellungen im lokalen Projekt. Fehlen Werte, startet er mit Beispieldaten. Beim Verbinden liest er die Modulwerte ein. Die Kit-Versionen enthalten nur Kitdaten. Der Test am echten TD-27 steht noch aus.
+
+**Einzelne Sounds zurückholen und im Groove hören**
+
+- In **Kit-Versionen** nach Versionsname, Kitname oder Datum suchen und bei Bedarf auf **Nur benannte** filtern. Offline bei einer lokalen oder synchronisierten Version **Vergleichen** wählen und etwa nur die Snare-Stimmung übernehmen. Über **Sound kopieren** lässt sich das Pad in mehrere Offline-Kits übertragen. Die Version bleibt schreibgeschützt. Abbrechen führt zur gefilterten Liste zurück.
+- Im Groove mit **M** oder **S** Kick, Snare, Hi-Hat, Toms, Becken und sonstige Schläge stummschalten oder solo hören. Die Auswahl gilt für die Wiedergabe dieser Aufnahme. Groove- und MIDI-Export enthalten alle Ereignisse.
+
 **Für die Bühne**
+
+Im Song mit **Tempo tippen** die BPM bestimmen, dann übernehmen und die Liste speichern. Unter **Abgleich → Vergleichen** vor dem Laden Reihenfolge, Kits, Namen, Notizen und BPM vergleichen. Im **Soundcheck** fehlende Anschlagstärken pro Pad aufklappen, **Nur Probleme** anzeigen oder den **Gesamtbericht (.txt)** mit allen Songs speichern. Auf der Bühne mit **J** die Songwahl öffnen, mit **↑ / ↓** blättern und mit **Enter** wechseln oder mit **Esc** abbrechen. Der Fußschalter pausiert während der Auswahl.
 
 1. Unter **Setlisten** am Stift jeder Zeile Songtitel, BPM und Notizen hinterlegen. Die Angaben bleiben beim Verschieben und Rückgängigmachen am Song, auch wenn zwei Songs dasselbe Kit verwenden.
 2. Unter **Abgleich** eine benannte `.td27set` im gemeinsamen Studio-Ordner speichern und am zweiten Rechner nach dem OneDrive-Abgleich öffnen. Die Datei enthält Listenname, Kitnummern und Songangaben. Kits und VSTi-Presets separat sichern. Zum Übertragen die Liste offline öffnen. Stimmen Name und Reihenfolge bereits mit dem TD-27 überein, kannst du im verbundenen Zustand nur die Songangaben lokal übernehmen.
@@ -423,6 +459,8 @@ Use Windows x64 with the .NET 10 SDK. Node.js is needed only for the offline tes
 dotnet build TD27.csproj
 node tests/protocol.cjs
 node tests/groove.cjs
+node tests/sensitivity.cjs
+node tests/soundcheck.cjs
 node tests/kit-tools.cjs
 node tests/songs.cjs
 node tests/stage.cjs

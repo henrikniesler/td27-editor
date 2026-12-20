@@ -41,11 +41,12 @@ const {
   readField,
   fields,
   kitToolSnapshot: snap,
+  kitVersionSnapshot,
   kitDifferences: diff,
   kitWholePad,
   commitKitEdits: save,
 } = vm.runInContext(
-  '({S,link,hw,offline,kits,makeKit,pack,put,readField,fields,kitToolSnapshot,kitDifferences,kitWholePad,commitKitEdits})',
+  '({S,link,hw,offline,kits,makeKit,pack,put,readField,fields,kitToolSnapshot,kitVersionSnapshot,kitDifferences,kitWholePad,commitKitEdits})',
   context,
 )
 const [a, b, c] = kits
@@ -178,15 +179,74 @@ async function test() {
   put(offline[c.inst[1][1]], 0, pack(4, 500))
   const invalid = snap(2)
   await assert.rejects(save(invalid, [stage(invalid, 1)], 'compare'), /User Sample/)
+  // An older version of the same kit may supply a single row or serve as
+  // source for many kits. It can never become a write destination.
+  const saved = {
+    blocks: snap(0).blocks,
+    title: 'Archived <Snare>',
+    date: '12/20/2026',
+    slot: 0,
+  }
+  saved.blocks[common][7] = 0
+  saved.blocks[common][13] = 0
+  saved.blocks[a.c][0] = 90
+  saved.blocks[a.m][116] = 8
+  assert.throws(() => kitVersionSnapshot({ ...saved, slot: 1 }), /offline/)
+  assert.throws(() => kitVersionSnapshot({ ...saved, blocks: { ...saved.blocks, [b.c]: offline[b.c] } }))
+  const damaged = structuredClone(saved)
+  delete damaged.blocks[a.c]
+  assert.throws(() => kitVersionSnapshot(damaged))
+  const version = kitVersionSnapshot(saved)
+  saved.blocks[common][7] = 1
+  assert.equal(version.blocks[common][7], 0)
+  assert.throws(() => (version.blocks[common][7] = 1))
+  const diffFromVersion = stage(version, 0)
+  const eqOnly = diffFromVersion.rows.find((row) =>
+    row.parts.some(([addr, offset]) => addr === common && offset === 13),
+  )
+  assert(eqOnly)
+  const previous = snap(0).blocks
+  await assert.rejects(save(source, [{ target: version, rows: [eqOnly] }], 'compare'), /destination/)
+  await save(version, [{ target: snap(0), rows: [eqOnly] }], 'compare')
+  assert.deepEqual(backups.at(-1), [0, 'compare'])
+  assert.equal(offline[common][13], 0)
+  assert.equal(offline[common][7], 1)
+  for (const addr of a.all) if (addr !== common) assertBytes(offline[addr], previous[addr])
+  await assert.rejects(save(version, [diffFromVersion], 'compare'), /changed/)
+  const batchFromVersion = [0, 1].map((i) => stage(version, i, { from: 1, to: 1 }))
+  const beforeCopy = JSON.stringify(offline)
+  const writeCount = writes.length
+  context.kitHistory.checkpoint = async (slot) => slot === 0
+  await assert.rejects(save(version, batchFromVersion, 'copy'), /Backup/)
+  context.kitHistory.checkpoint = async () => (link.opened = true)
+  await assert.rejects(save(version, batchFromVersion, 'copy'), /changed/)
+  assert.throws(() => kitVersionSnapshot(saved), /offline/)
+  link.opened = false
+  context.kitHistory.checkpoint = backup
+  assert.equal(JSON.stringify(offline), beforeCopy)
+  assert.equal(writes.length, writeCount)
+  assert.equal(await save(version, batchFromVersion, 'copy'), 2)
+  assert.deepEqual(backups.slice(-2), [[0, 'copy'], [1, 'copy']])
+  assert.equal(offline[common][7], 0)
+  assert.equal(offline[b.common[1]][7], 0)
+  assertBytes(offline[a.c], previous[a.c])
+  assertBytes(offline[a.m], previous[a.m])
+  assert.equal(version.blocks[common][7], 0)
+  const otherZone = stage(version, 1, { from: 1, to: 0 })
+  vm.runInContext('guard++', context)
+  await assert.rejects(save(version, [otherZone], 'copy'), /changed/)
+  console.log('PASS | historical source, same-slot selective edits, multi-kit copy, backup and connection guards')
   // A connected module can only supply the snapshot.
   S.live = true
+  assert.throws(() => kitVersionSnapshot(saved), /offline/)
+  await assert.rejects(save(version, [otherZone], 'copy'), /changed/)
   Object.assign(hw, makeKit(0))
   const original = JSON.stringify(hw),
     live = snap(0, true)
   link.send = () => assert.fail('Attempted hardware write')
   await save(live, [stage(live, 1, { from: 0, to: 0 })], 'copy')
   assert.equal(JSON.stringify(hw), original)
-  await assert.rejects(save(source, [{ target: live, rows: plans[0].rows }], 'compare'), /destination/)
+  await assert.rejects(save(snap(0), [{ target: live, rows: plans[0].rows }], 'compare'), /destination/)
   console.log(
     'Kit tools passed: split zones, layers, effects, selective comparison, atomic backups, persistence and live read-only source.',
   )

@@ -125,7 +125,7 @@ sealed class EditorForm : Form
         edge.DownloadStarting += (_, a) =>
         {
             var name = Path.GetFileName(a.ResultFilePath);
-            if (!new[] { ".td27", ".td27kit", ".td27groove", ".mid", ".wav", ".zip" }.Contains(Path.GetExtension(name).ToLowerInvariant())) { a.Cancel = true; return; }
+            if (!new[] { ".td27", ".td27kit", ".td27groove", ".mid", ".wav", ".zip", ".txt" }.Contains(Path.GetExtension(name).ToLowerInvariant())) { a.Cancel = true; return; }
             a.Handled = true;
 #if DEBUG
             if (test) { a.ResultFilePath = Path.GetFullPath("download-" + name); return; }

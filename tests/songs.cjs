@@ -83,6 +83,7 @@ function user(prefs = {}) {
     AbortController,
     queueMicrotask,
     console,
+    performance: { now: () => state.now },
     Option: class {
       constructor(text, value) {
         Object.assign(this, { text, value })
@@ -138,6 +139,37 @@ function user(prefs = {}) {
 }
 
 async function test() {
+  const tapper = user()
+  tapper.songs.edit(1)
+  const tap = (now) => {
+    tapper.now = now
+    tapper.find('#songTap').onclick()
+    return tapper.find('#songBpm').value
+  }
+  assert.equal(tap(0), '')
+  assert.equal(tap(500), '120')
+  assert.equal(tap(540), '120')
+  assert.equal(tap(990), '121')
+  assert.equal(tap(1500), '120')
+  assert.equal(tap(5000), '120')
+  assert.equal(tap(8000), '20')
+  tapper.find('#songBpm').oninput()
+  assert.equal(tap(8300), '20')
+  assert.equal(tap(8500), '300')
+  assert.equal(tap(12000), '300')
+  assert.equal(tap(12180), '300')
+  assert.match(tapper.find('#songTapStatus').textContent, /20 and 300/)
+  for (let i = 1; i <= 10; i++) tap(12180 + i * 400)
+  assert.equal(tapper.find('#songBpm').value, '150')
+  assert.match(tapper.find('#songTapStatus').textContent, /9 taps/)
+  assert.equal(tapper.get(1).bpm, 0)
+  tapper.panel.dispatchEvent(new Event('submit', { cancelable: true }))
+  assert.equal(tapper.get(0).bpm, 0)
+  assert.equal(tapper.get(1).bpm, 150)
+  assert.equal(user(tapper.prefs).get(1).bpm, 150)
+  tapper.run('historyStep(true)')
+  assert.equal(tapper.get(1).bpm, 0)
+  console.log('PASS | tap tempo, bounds, rolling window, manual reset, save/undo by step')
   const { run, edit, get, songs, panel, find, prefs, click } = user()
   edit(0, 'Intro', 112, 'Kick\nZwei Takte')
   edit(1, 'Überall 🎵', 145, '<b>Solo</b>')
@@ -183,6 +215,11 @@ async function test() {
     [0, 99, 0],
   )
   assert.equal(payload.steps[2].notes, '<b>Solo</b>')
+  await click('compare')
+  assert.equal(find('#songPreview').hidden, false)
+  assert.doesNotMatch(find('#songPreviewTable').innerHTML, /songDiff/)
+  await click('back')
+  assert.equal(find('#songPreview').hidden, true)
   file.entry.revision = 'other'
   await click('overwrite')
   assert.equal(find('#songStatus').textContent, 'File changed')
@@ -195,6 +232,25 @@ async function test() {
   await laptop.songs.open()
   assert.match(laptop.panel.innerHTML, /Setlisten abgleichen/)
   laptop.select(0)
+  const untouched = structuredClone(laptop.prefs)
+  await laptop.click('compare')
+  const table = laptop.find('#songPreviewTable').innerHTML
+  assert.equal((table.match(/songDiff/g) || []).length, 3)
+  assert.match(table, /145 BPM/)
+  assert.match(table, /&lt;b&gt;Solo&lt;\/b&gt;/)
+  assert.match(table, /Kit 100/)
+  assert.deepEqual(laptop.prefs, untouched)
+  file.entry.revision = 'remote-change'
+  await laptop.click('apply')
+  assert.equal(laptop.find('#songStatus').textContent, 'File changed')
+  assert.equal(laptop.find('#songPreview').hidden, true)
+  assert.deepEqual(laptop.prefs, untouched)
+  laptop.select(0)
+  await laptop.click('compare')
+  laptop.panel.dispatchEvent(new Event('cancel', { cancelable: true }))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(laptop.find('#songPreview').hidden, true)
+  console.log('PASS | saved list comparison, escaping, read-only preview and remote changes before apply')
   laptop.confirm = false
   await laptop.click('open')
   assert.equal(laptop.get(2).title, '')
@@ -211,7 +267,8 @@ async function test() {
   assert.equal(laptop.get(0).title, '')
   assert(laptop.panel.open)
   laptop.full = ''
-  await laptop.click('open')
+  await laptop.click('compare')
+  await laptop.click('apply')
   assert(!laptop.panel.open)
   assert.deepEqual(laptop.get(2), get(2))
   laptop.run('historyStep(true)')

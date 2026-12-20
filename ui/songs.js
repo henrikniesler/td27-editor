@@ -167,6 +167,8 @@ window.songs = (() => {
             <input id="songTitle" maxlength="96" autocomplete="off" placeholder="${esc(titleOf(row.kit))}" value="${esc(row.title)}"></label>
           <label>${t('Tempo', 'Tempo')} · BPM
             <input id="songBpm" type="number" min="20" max="300" step="1" placeholder="20–300" value="${row.bpm || ''}"></label>
+          <button type="button" id="songTap" aria-describedby="songTapStatus">${ico('wave')}${t('Tap tempo', 'Tempo tippen')}</button>
+          <div id="songTapStatus" role="status"></div>
         </div>
         <label>${t('Stage notes', 'Bühnennotizen')}
           <textarea id="songNotes" maxlength="768" rows="5" placeholder="${t('Count-in, breaks, ending…', 'Einzähler, Pausen, Schluss…')}"></textarea></label>
@@ -179,6 +181,41 @@ window.songs = (() => {
       </section>
     </form>`
     find('#songNotes').value = row.notes
+    // Average up to eight intervals. A pause longer than the slowest
+    // supported beat starts a new count without erasing the previous BPM.
+    const taps = [],
+      bpm = find('#songBpm'),
+      tip = find('#songTapStatus'),
+      tap = find('#songTap')
+    function resetTaps() {
+      taps.length = 0
+      tip.textContent = t('Tap at least twice to set the tempo.', 'Mindestens zweimal im Takt tippen.')
+    }
+    resetTaps()
+    bpm.oninput = resetTaps
+    tap.onkeydown = (e) => {
+      if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
+    }
+    tap.onclick = () => {
+      const now = performance.now(),
+        gap = now - (taps.at(-1) ?? -Infinity)
+      if (gap > 3100) taps.length = 0
+      if (gap < 160) return // Ignore accidental double taps.
+      taps.push(now)
+      if (taps.length > 9) taps.shift()
+      if (taps.length === 1) {
+        tip.textContent = t('Tap again on the next beat.', 'Beim nächsten Schlag erneut tippen.')
+        return
+      }
+      const tempo = Math.round((60000 * (taps.length - 1)) / (now - taps[0]))
+      if (tempo < 20 || tempo > 300) {
+        taps.splice(0, taps.length - 1)
+        tip.textContent = t('Tap between 20 and 300 BPM.', 'Zwischen 20 und 300 BPM tippen.')
+        return
+      }
+      bpm.value = String(tempo)
+      tip.textContent = tempo + ' BPM · ' + taps.length + t(' taps', ' Schläge')
+    }
     listen('click', (e) => {
       if (e.target.closest('[data-dismiss]')) panel.close()
     })
@@ -224,6 +261,7 @@ window.songs = (() => {
     let view = { entries: [] },
       selected,
       choice,
+      comparing = false,
       busy = false
     const action = (id, text, cls = '') =>
       `<button type="button" class="${cls}" data-song="${id}">${text}</button>`
@@ -239,15 +277,21 @@ window.songs = (() => {
       enable('new', available() && canShare && !!name())
       enable('overwrite', available() && canShare && selected)
       enable('open', available() && selected && block)
+      enable('compare', available() && selected && block)
+      enable('apply', comparing && selected && block)
+      enable('back', comparing)
       enable('default', !view.isDefault && !choice)
-      for (const id of ['refresh', 'choose']) enable(id, !choice)
+      for (const id of ['refresh', 'choose']) enable(id, !choice && !comparing)
       for (const id of ['use', 'cancel', 'close']) enable(id, true)
       find('#songCopy').disabled = busy || !available()
       find('.studioChange').hidden = !choice
-      find('.studioContent').hidden = !!choice
+      find('.studioContent').hidden = !!choice || comparing
+      find('.studioDirectory').hidden = comparing
+      find('#songPreview').hidden = !comparing
       find('#songFiles').disabled = find('#songFileName').disabled = busy
     }
     function display(data, selectedName) {
+      comparing = false
       view = data
       const entries = view.entries.filter((e) => e.kind === 'setlist')
       const list = find('#songFiles')
@@ -321,9 +365,9 @@ window.songs = (() => {
       await refresh(saved.name)
       return t('List saved', 'Liste gespeichert') + ' · ' + saved.name
     }
-    async function load() {
+    async function readSelected() {
       check()
-      if (!selected || !available()) return
+      if (!selected || !available()) throw Error(changed())
       if (link.busy)
         throw Error(t('Editor busy. Try again shortly.', 'Editor beschäftigt. Gleich erneut versuchen.'))
       const raw = JSON.parse(await files.readSetList(selected))
@@ -334,6 +378,38 @@ window.songs = (() => {
         steps: raw.steps.map(({ kit, title, bpm, notes }) => ({ kit, title, bpm, notes })),
       }
       check()
+      return loaded
+    }
+    async function compare() {
+      const loaded = await readSelected()
+      const summary = (s) =>
+        s
+          ? `<strong>${esc(s.title || '—')}</strong>
+             <small>Kit ${padNum(s.kit + 1)} · ${s.bpm || '—'} BPM</small>
+             ${s.notes ? `<div>${esc(s.notes)}</div>` : ''}`
+          : '—'
+      const rows = []
+      for (let i = 0; i < Math.max(doc.steps.length, loaded.steps.length); i++) {
+        const a = doc.steps[i],
+          b = loaded.steps[i],
+          differs = !same(a, b)
+        rows.push(`<tr${differs ? ' class="songDiff"' : ''}>
+          <th scope="row">${padNum(i + 1, 2)}${differs ? ' ≠' : ''}</th>
+          <td>${summary(a)}</td><td>${summary(b)}</td></tr>`)
+      }
+      find('#songPreviewTable').innerHTML = `<table>
+        <thead><tr><th>#</th>
+        <th>${t('Current', 'Aktuell')} · ${esc(label)}</th>
+        <th>${t('Saved', 'Gespeichert')} · ${esc(loaded.name)}</th></tr></thead>
+        <tbody>${rows.join('')}</tbody></table>`
+      find('#songPreviewTable').scrollTop = 0
+      find('#songPreviewName').textContent = selected.name
+      comparing = true
+    }
+    async function load() {
+      // Re-read the exact revision even after a preview. The synced file
+      // may have changed on another computer while the user was comparing.
+      const loaded = await readSelected()
       const target = setData(loaded.name, numbers(loaded))
       if (live && !eq(block, target))
         throw Error(
@@ -372,6 +448,11 @@ window.songs = (() => {
           },
           new: () => save(false),
           overwrite: () => save(true),
+          compare,
+          back: () => {
+            comparing = false
+          },
+          apply: load,
           open: load,
         }[id]()
         status(msg)
@@ -382,8 +463,11 @@ window.songs = (() => {
         busy = false
         panel.removeAttribute('aria-busy')
         controls()
+        if (comparing && id === 'compare') find('#songPreviewTable').focus()
+        if (id === 'back') find('[data-song="compare"]').focus()
       }
     }
+    const openLabel = live ? t('Load song details', 'Songangaben laden') : t('Open offline', 'Offline öffnen')
     panel.className = 'songLibrary'
     panel.innerHTML = `<div class="dhead">
         <h2 id="songsTitle">${t('Set list sync', 'Setlisten abgleichen')}</h2>
@@ -438,11 +522,20 @@ window.songs = (() => {
                 )
           }</p>
           <div class="studioButtons">
+            ${action('compare', t('Compare', 'Vergleichen'))}
             ${action('overwrite', t('Overwrite', 'Überschreiben'))}
-            ${action('open', live ? t('Load song details', 'Songangaben laden') : t('Open offline', 'Offline öffnen'), 'primary')}
+            ${action('open', openLabel, 'primary')}
           </div>
         </section>
       </div>
+      <section id="songPreview" hidden>
+        <div class="studioButtons">
+          ${action('back', ico('left') + t('Back', 'Zurück'))}
+          <strong id="songPreviewName"></strong>
+          ${action('apply', openLabel, 'primary')}
+        </div>
+        <div id="songPreviewTable" role="region" aria-labelledby="songPreviewName" tabindex="0"></div>
+      </section>
       <div class="studioFoot">
         <div role="alert" id="songWarning" class="songAlert"></div>
         <div role="status" id="songStatus"></div>
@@ -456,7 +549,8 @@ window.songs = (() => {
       if (a) run(a.dataset.song)
     })
     listen('cancel', (e) => {
-      if (busy) e.preventDefault()
+      if (busy || comparing) e.preventDefault()
+      if (!busy && comparing) run('back')
     })
     listen('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing && e.target === find('#songFileName')) {

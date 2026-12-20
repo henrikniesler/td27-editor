@@ -170,6 +170,8 @@ window.kitHistory = (() => {
     const button = (key, title, icon = '', cls = '') =>
       `<button type="button" class="${cls}" data-version="${key}" title="${title}" aria-label="${title}">${icon ? ico(icon, 16) : ''}${cls === 'square' ? '' : title}</button>`
     const enableText = t('Sync history', 'Verlauf abgleichen')
+    const searchText = t('Find a version, kit or date', 'Version, Kit oder Datum suchen')
+    const fmt = new Intl.DateTimeFormat(S.lang, { dateStyle: 'medium', timeStyle: 'medium' })
     const about = t(
       'Includes existing and future versions of all kits on this PC. Choose the same synced folder on both PCs.',
       'Umfasst vorhandene und künftige Versionen aller Kits auf diesem PC. Auf beiden PCs denselben synchronisierten Ordner wählen.',
@@ -193,7 +195,13 @@ window.kitHistory = (() => {
         </div>
       </section>
       <form class="versionForm"><input maxlength="72" required aria-label="${t('Version name', 'Versionsname')}" placeholder="${t('Version name', 'Versionsname')}"><button class="primary">${ico('save')} ${t('Save version', 'Version sichern')}</button></form>
-      <div class="versionNotice" role="status"></div><div class="versionsList"></div>
+      <div class="versionNotice" role="status"></div>
+      <div class="versionFilters" hidden>
+        <input id="versionSearch" type="search" aria-label="${searchText}" placeholder="${searchText}" autocomplete="off">
+        <label><input id="versionNamed" type="checkbox"> ${t('Named only', 'Nur benannte')}</label>
+        <small id="versionCount" aria-live="polite"></small>
+      </div>
+      <div class="versionsList"></div>
       <small>${t('Local history keeps named versions and 30 automatic snapshots per kit. Audio files and VSTi links stay separate.', 'Lokal bleiben benannte Versionen und 30 automatische Stände pro Kit. Audiodateien und VSTi-Verknüpfungen bleiben separat.')}</small></div>`
     const input = q('.versionForm input'),
       status = q('[role=status]')
@@ -203,8 +211,8 @@ window.kitHistory = (() => {
         'beforebegin',
         '<p>' +
           t(
-            'TD-27 connected. You can export a version as a kit file. Disconnect to restore it offline.',
-            'TD-27 verbunden. Du kannst Versionen als Kit-Datei exportieren. Zum Offline-Wiederherstellen die Verbindung trennen.',
+            'TD-27 connected. Export is available. Disconnect to compare, copy or restore offline.',
+            'TD-27 verbunden. Export ist möglich. Zum Vergleichen, Kopieren oder Wiederherstellen die Verbindung trennen.',
           ) +
           '</p>',
       )
@@ -219,7 +227,7 @@ window.kitHistory = (() => {
           key !== 'close' &&
           (pending ||
             (!!proposal && !['cancel', 'use'].includes(key)) ||
-            (live && ['delete', 'restore'].includes(key)))
+            (live && ['delete', 'restore', 'compare', 'copy'].includes(key)))
       }
       q('#versionState').textContent = on ? t('Sync on', 'Abgleich aktiv') : t('Local only', 'Nur lokal')
       q('#versionState').classList.toggle('synced', on)
@@ -237,9 +245,24 @@ window.kitHistory = (() => {
           )
         : about
     }
+    function filter() {
+      const query = q('#versionSearch').value.trim().toLowerCase()
+      const named = q('#versionNamed').checked
+      let count = 0
+      for (const row of panel.querySelectorAll('.versionRow')) {
+        const item = items[+row.dataset.entry]
+        row.hidden =
+          (named && !item.name) ||
+          (query !== '' && ![label(item), item.title, fmt.format(item.time)].join(' ').toLowerCase().includes(query))
+        if (!row.hidden) count++
+      }
+      q('#versionCount').textContent = count
+        ? count + ' / ' + items.length
+        : t('No matches', 'Keine Treffer')
+    }
+    q('#versionSearch').oninput = q('#versionNamed').onchange = filter
     function display(rows, shared = []) {
       items = sync.combine(rows, shared, folder)
-      const fmt = new Intl.DateTimeFormat(S.lang, { dateStyle: 'medium', timeStyle: 'medium' })
       q('.versionsList').innerHTML =
         items
           .map((r, i) => {
@@ -251,11 +274,14 @@ window.kitHistory = (() => {
             return `<div class="versionRow" data-entry="${i}">
           <div><strong>${esc(label(r))}</strong><small>${esc(fmt.format(r.time))} · ${esc(r.title)}</small></div>
           <span class="versionOrigin ${r.mirrored || !r.id ? 'synced' : ''}">${where}</span>
+          ${live ? '' : button('compare', t('Compare', 'Vergleichen')) + button('copy', t('Copy sound', 'Sound kopieren'), 'clone', 'square')}
           ${button('export', t('Export kit', 'Kit exportieren'), 'dl', 'square')}
           ${button('restore', t('Restore', 'Wiederherstellen'), 'undo')}
           ${r.id ? button('delete', t('Delete local copy', 'Lokale Kopie löschen'), 'trash', 'square') : '<span class="versionSpacer"></span>'}</div>`
           })
           .join('') || t('No versions yet.', 'Noch keine Versionen.')
+      q('.versionFilters').hidden = !items.length
+      filter()
       controls()
     }
     async function refresh(all = false) {
@@ -306,7 +332,7 @@ window.kitHistory = (() => {
     }
     async function act(action, index) {
       if (pending || !valid()) return
-      if (live && ['save', 'delete', 'restore'].includes(action)) return
+      if (live && ['save', 'delete', 'restore', 'compare', 'copy'].includes(action)) return
       pending = true
       status.textContent = ''
       status.classList.remove('versionWarning')
@@ -365,6 +391,17 @@ window.kitHistory = (() => {
                 'Version nicht mehr verfügbar. Bitte aktualisieren.',
               ),
             )
+          if (action === 'compare' || action === 'copy') {
+            if (S.live || link.opened || db !== offline || row.slot !== slot) return
+            const version = { slot, blocks: row.blocks, title: label(row), date: fmt.format(row.time) }
+            // Cancel returns to this exact filtered list. Successful edits close
+            // both dialogs so no stale history remains after a new checkpoint.
+            if (!window.kitTools.open(action, version, () => {
+              if (valid()) panel.close()
+            }))
+              throw Error(t('Editor busy. Try again shortly.', 'Editor beschäftigt. Gleich erneut versuchen.'))
+            return
+          }
           if (action === 'delete' && row.id) {
             if (
               !confirm(
