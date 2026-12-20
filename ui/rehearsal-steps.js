@@ -1,7 +1,9 @@
 'use strict'
 // Keep step IDs stable across languages, layout changes and saved rehearsal reports.
 // The pad-by-pad checks come from the current layout, separate from these steps.
-function rehearsalSteps() {
+// A spoken translation can differ from the UI without changing the app language.
+function rehearsalSteps(translate = t) {
+  const t = translate
   const step = (id, en, de, english, german, action) => {
     const item = { id, title: t(en, de), text: t(english, german) }
     if (action) item.action = action

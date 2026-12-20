@@ -198,6 +198,55 @@ expect('Play Cymbal five.', 'en')
 voice.reply({ id: done, status: 'missing' })
 assert.equal(reports.length, 3)
 assert(status.hidden)
+
+// Long-form guides may advance only when SAPI reports playback completion.
+const guide = voice.guide((msg) => reports.push(msg))
+let completions = 0
+const step = () => completions++
+const long = 'Read the kit. '.repeat(85) + 'Check now.'
+assert.equal(long.length, 1200)
+guide.say(long, 'Prüfen.', step)
+const longId = events.at(-1).id
+assert.equal(events.at(-1).completion, true)
+assert.equal(events.at(-1).text, long)
+voice.reply({ id: longId, status: 'ok' })
+assert.equal(completions, 0)
+voice.reply({ id: longId, status: 'done' })
+voice.reply({ id: longId, status: 'done' })
+assert.equal(completions, 1)
+guide.say('Next.', 'Weiter.', step)
+const prior = events.at(-1).id
+guide.say('Replacement.', 'Ersatz.', () => {
+  step()
+  guide.say('Final.', 'Letzte.', step)
+})
+voice.reply({ id: prior, status: 'done' })
+assert.equal(completions, 1)
+voice.reply({ id: events.at(-1).id, status: 'done' })
+assert.equal(events.at(-1).text, 'Final.')
+voice.reply({ id: events.at(-1).id, status: 'done' })
+assert.equal(completions, 3)
+for (const status of ['missing', 'error']) {
+  guide.say('Play.', 'Spielen.', step)
+  const id = events.at(-1).id
+  voice.reply({ id, status })
+  assert.match(reports.at(-1), /Windows|Sprachausgabe/)
+  voice.reply({ id, status: 'done' })
+}
+for (const cancel of [
+  () => guide.stop(),
+  () => guide.set({ lang: 'de' }),
+  () => guide.set({ enabled: false }),
+  () => guide.dispose(),
+]) {
+  guide.set({ enabled: true })
+  guide.say('Start.', 'Start.', step)
+  const id = events.at(-1).id
+  cancel()
+  voice.reply({ id, status: 'done' })
+}
+assert.equal(completions, 3)
+assert.equal(timers.size, 0)
 console.log(
-  'PASS | voice prompts, reminders, guided calibration, bilingual names, mute, shared preferences and stale sessions',
+  'PASS | voice prompts, reminders, long guides, playback completion, mute, bilingual names and stale sessions',
 )

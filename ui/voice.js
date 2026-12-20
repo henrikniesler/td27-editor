@@ -63,8 +63,14 @@ const padVoice = (() => {
     if (!v || !v.id || m.id !== v.id) return
     const report = v.notify || status
     if (m.status === 'ok') return report('')
+    // Acknowledgement only means queued. Retire this cue before invoking its
+    // completion so the callback can start a new one, even synchronously.
+    const done = v.done
+    if (m.status === 'done' && !done) return
     clearTimeout(v.timer)
     v.id = 0
+    v.done = null
+    if (m.status === 'done') return done()
     const lang = language(v) === 'de' ? t('German', 'Deutsch') : t('English', 'Englisch')
     report(
       m.status === 'missing'
@@ -84,6 +90,7 @@ const padVoice = (() => {
     if (!v) return
     clearTimeout(v.timer)
     v.last = null
+    v.done = null
     if (v.id) {
       v.id = 0
       try {
@@ -109,7 +116,13 @@ const padVoice = (() => {
     const id = v.id
     try {
       if (!window.chrome?.webview) return reply({ id, status: 'error' })
-      sendHost('learnSpeak', { id, lang: language(v), text, volume: v.options.volume })
+      sendHost('learnSpeak', {
+        id,
+        lang: language(v),
+        text,
+        volume: v.options.volume,
+        ...(v.done ? { completion: true } : {}),
+      })
     } catch {
       reply({ id, status: 'error' })
     }
@@ -147,10 +160,11 @@ const padVoice = (() => {
         savePref('learnVoice', options)
       },
       name: (d, z, de) => spokenPad({ d, z }, de),
-      say(en, de) {
+      say(en, de, onDone) {
         if (guided !== v || !options.enabled) return
         const text = language(v) === 'de' ? de : en
         v.id = ++serial
+        v.done = typeof onDone === 'function' ? onDone : null
         sendCue(v, text.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').trim())
       },
       stop() {

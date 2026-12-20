@@ -517,6 +517,7 @@ async function loadKit(i, program = false, step = -1) {
     window.kitInstruments?.follow()
 }
 function closeLink() {
+  window.checklistGuide?.reset()
   window.rehearsalPads?.cancel()
   if (S.live) window.rehearsalLog?.event('midi.disconnect')
   window.padCalibration?.close()
@@ -538,6 +539,7 @@ function closeLink() {
   changeContext(S.kit, 'kit')
 }
 async function connected() {
+  window.checklistGuide?.reset()
   window.rehearsalPads?.cancel()
   window.padCalibration?.close()
   window.sensitivity?.close()
@@ -622,6 +624,7 @@ link.onEdit = (a, v) => {
 }
 function followKit(i) {
   if (i !== liveKit) {
+    window.checklistGuide?.reset()
     window.rehearsalPads?.cancel()
     window.rehearsalLog?.event('midi.followKit', { from: liveKit + 1, to: i + 1 }, 'info', '1.9')
   }
@@ -647,6 +650,7 @@ link.onVoice = (b) => {
   if ((b[0] & 240) !== 144 || b.length !== 3 || !b[2] || !okBytes(b.slice(1))) return
   window.padCalibration?.midi(b[1], b[0] & 15, b[2])
   if (S.live && link.opened && link.verified) {
+    window.checklistGuide?.midi(b[1], b[0] & 15, b[2])
     window.rehearsalPads?.midi(b[1], b[0] & 15, b[2])
     window.rehearsalLog?.count('noteOn')
     window.moduleDisplay?.midi(b[1], b[0] & 15, b[2])

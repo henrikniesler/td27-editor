@@ -30,6 +30,10 @@ sealed class EditorForm : Form
     readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(16, 19, 23) };
     MidiPort? port;
     LearnSpeech? speech;
+    long speechId;
+#if DEBUG
+    object? simulatedSpeech;
+#endif
     readonly LiveInstrument instrument;
     readonly UsbAudio audio;
     readonly StudioBridge files;
@@ -213,22 +217,48 @@ sealed class EditorForm : Form
         edge.Navigate(home);
     }
     Guid current;
-    void Disconnect() { speech?.Silence(); current = Guid.Empty; var x = port; port = null; x?.Dispose(); if (x != null) instrument.OnDisconnect(); }
-    void CloseSpeech() { var old = speech; speech = null; old?.Dispose(); }
+    void Disconnect() { SilenceSpeech(); current = Guid.Empty; var x = port; port = null; x?.Dispose(); if (x != null) instrument.OnDisconnect(); }
+    void CloseSpeech() { SilenceSpeech(); var old = speech; speech = null; old?.Dispose(); }
+    void SilenceSpeech()
+    {
+        speechId = 0;
+#if DEBUG
+        simulatedSpeech = null;
+#endif
+        speech?.Silence();
+    }
+#if DEBUG
+    async Task CompleteTestVoice(long id, object cue)
+    {
+        await Task.Delay(100);
+        if (simulatedSpeech == cue && !IsDisposed && speechId == id)
+            Reply(new { type = "learnVoice", id, status = "done" });
+    }
+#endif
     void SpeechCommand(string cmd, JsonElement p)
     {
         long id = 0;
         try
         {
-            if (cmd == "learnSilence") { speech?.Silence(); return; }
+            if (cmd == "learnSilence") { SilenceSpeech(); return; }
             id = p.GetProperty("id").GetInt64();
             var text = p.GetProperty("text").GetString();
             var lang = p.GetProperty("lang").GetString();
             int volume = p.GetProperty("volume").GetInt32();
+            bool completion = p.TryGetProperty("completion", out var flag) && flag.GetBoolean();
             if (id <= 0 || lang is not ("en" or "de") || volume is < 0 or > 100 ||
-                string.IsNullOrWhiteSpace(text) || text.Length > 160 || text.Any(char.IsControl))
+                string.IsNullOrWhiteSpace(text) || text.Length > LearnSpeech.MaxTextLength || text.Any(char.IsControl))
                 throw new ArgumentException();
-            if (test) { Reply(new { type = "learnVoice", id, status = "ok" }); return; }
+            speechId = id;
+#if DEBUG
+            if (test)
+            {
+                simulatedSpeech = new object();
+                Reply(new { type = "learnVoice", id, status = "ok" });
+                if (completion) _ = CompleteTestVoice(id, simulatedSpeech);
+                return;
+            }
+#endif
             if (speech == null)
             {
                 LearnSpeech? owner = null;
@@ -238,19 +268,19 @@ sealed class EditorForm : Form
                     {
                         BeginInvoke(() =>
                         {
-                            if (speech == owner && !IsDisposed)
+                            if (speech == owner && speechId == cueId && !IsDisposed)
                                 Reply(new { type = "learnVoice", id = cueId, status });
                         });
                     }
                     catch (InvalidOperationException) { } // editor closed
                 });
             }
-            speech.Speak(id, text, lang, volume);
+            speech.Speak(id, text, lang, volume, completion);
         }
         catch (Exception)
         {
             // A bad announcement must never reach the MIDI disconnect handler.
-            speech?.Silence();
+            SilenceSpeech();
             Reply(new { type = "learnVoice", id, status = "error" });
         }
     }

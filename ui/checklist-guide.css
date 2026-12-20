@@ -1,0 +1,229 @@
+#rehearsal .rGuideButton {
+  color: #ffd4bd;
+  background: #412b22;
+  border-color: #805038;
+}
+#rehearsalGuide[open] {
+  width: min(920px, 94vw);
+  max-height: 94vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+#rehearsalGuide .dhead,
+#rehearsalGuide footer,
+.rgSwitch,
+#rehearsalGuide nav,
+#rehearsalGuide label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#rehearsalGuide label {
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#rehearsalGuide input {
+  accent-color: var(--accent);
+}
+#rehearsalGuide h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 19px;
+}
+#rgVolume {
+  width: 114px;
+}
+#rehearsalGuide output {
+  font-size: 13px;
+  width: 36px;
+  color: #cad2dc;
+}
+.rgBody {
+  padding: 21px 26px;
+  overflow: auto;
+  min-height: 0;
+}
+#rehearsalGuide nav span {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+#rgJump {
+  width: min(485px, 62%);
+  text-overflow: ellipsis;
+}
+#rehearsalGuide progress {
+  display: block;
+  width: 100%;
+  margin: 12px 0 0;
+  height: 9px;
+  accent-color: var(--hot);
+}
+.rgStep {
+  margin: 18px 0 22px;
+  min-height: 175px;
+}
+.rgSection {
+  font-size: 14px;
+  color: var(--hot);
+  font-weight: 600;
+}
+.rgSection b {
+  color: #d5dde6;
+  font-size: 12px;
+  margin-left: 10px;
+  padding: 2px 6px;
+  border: 1px solid #49515d;
+  border-radius: 4px;
+}
+.rgStep h3 {
+  margin: 5px 0 8px;
+  font-size: clamp(24px, 2.4vw, 32px);
+  line-height: 1.15;
+  letter-spacing: -0.7px;
+  overflow-wrap: anywhere;
+}
+.rgStep p {
+  font-size: clamp(16px, 1.5vw, 19px);
+  color: #d2dbe4;
+  line-height: 1.46;
+  margin: 0;
+}
+.rgStep button {
+  margin-top: 14px;
+}
+.rgSafety {
+  color: #ffd18c;
+  margin: 8px 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.rgStep [data-rg='tool'],
+.rgStep [data-rg='measure'] {
+  color: var(--hot);
+}
+.rgSwitch {
+  justify-content: space-between;
+  margin: 4px 0 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 17px;
+}
+#rgConnection {
+  font-size: 13px;
+  text-align: right;
+  color: #ffd18c;
+}
+#rgConnection.rgLive {
+  color: #b4c1ce;
+}
+.rgKeys {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.rgKeys > div {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.rgKeys button {
+  background: #202730;
+  display: grid;
+  gap: 6px;
+  font-size: 16px;
+  min-height: 71px;
+  color: var(--ink);
+  border-color: #404853;
+  --ink: #cbd7e8;
+}
+.rgKeys button[data-rg='pass'] {
+  --ink: #77e1b5;
+}
+.rgKeys button[data-rg='skip'] {
+  --ink: #ffc897;
+}
+.rgKeys button[data-rg='fail'] {
+  --ink: #ff9d98;
+}
+.rgKeys select {
+  font-size: 14px;
+  text-align: center;
+  text-overflow: ellipsis;
+  width: 100%;
+  background: #151a20;
+  color: #d4dde6;
+}
+.rgDots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+.rgDots i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink);
+  visibility: hidden;
+}
+.rgReady .rgDots i {
+  visibility: visible;
+}
+.rgDots .on {
+  background: var(--ink);
+}
+.rgKeys button.rgReady:not([data-hits='0'])[data-hits] {
+  border-color: var(--ink);
+}
+#rehearsalGuide footer {
+  background: #1e242b;
+  border-top: 1px solid var(--line);
+  padding: 13px 20px;
+}
+#rehearsalGuide footer span {
+  flex: 1;
+  font-size: 13px;
+  color: #b8c5d3;
+}
+#rehearsalGuide[data-mode='paused'] [data-rg='pause'] {
+  color: var(--hot);
+  border-color: var(--hot);
+}
+#rgError:not(:empty),
+.rgAlert:not(:empty) {
+  font-size: 14px;
+  margin-top: 12px;
+  color: #ffd18c;
+}
+@media (max-height: 740px) {
+  #rehearsalGuide .dhead,
+  #rehearsalGuide footer {
+    padding: 10px 16px;
+  }
+  .rgBody {
+    padding: 12px 18px;
+  }
+  .rgStep {
+    margin: 12px 0;
+    min-height: 145px;
+  }
+  .rgStep p {
+    font-size: 16px;
+  }
+  .rgStep h3 {
+    font-size: 23px;
+  }
+  .rgStep button {
+    margin-top: 9px;
+  }
+  .rgKeys button {
+    min-height: 56px;
+    font-size: 15px;
+  }
+  .rgSwitch {
+    padding-top: 10px;
+    margin-bottom: 8px;
+  }
+}

@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.34.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.35.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -30,6 +30,18 @@ Open **Tools → Rehearsal test**. For a first visit, complete sections 1–3 an
 Closing the panel keeps the local log active. **End log** or exiting the editor stops collection. Reopening resumes the saved checklist on this PC. Earlier measurements are labelled. Save the report before **New run** replaces local results. The checks never arm editing, send a kit change or start recording. Normal recording, transfer and calibration tools still have their usual effects when you operate them.
 
 ![Rehearsal checklist and a simulated TD-27 quick check](docs/rehearsal.png)
+
+### Follow the checklist from the drum throne
+
+**Tools → Rehearsal test → Voice guide** reads every step aloud, including the instructions. Choose English or German independently of the interface. The guide uses the selected local Windows voice and remembers your step on this PC.
+
+Connect and read the TD-27, then leave the guide in focus. Play **three separate hits on the same pad within two seconds**, about 300 ms apart, then wait for the next prompt. Snare confirms, kick skips, hi-hat bow repeats and Tom 1 flags an issue. Use the menus under each action to change the pads or switch a command off. Check the assignments after switching layouts.
+
+- Rolls, a fourth hit during the 550 ms quiet period, mixed hits, ambiguous assignments and the hi-hat pedal do not count as commands. During normal playing, pause the guide or turn off pad control. Three deliberate hits on a command pad can mark an item.
+- After step 2.5 a connected module can go straight into the pad test. Follow the individual playing prompts. The checklist controls are suspended during measurement. Three quick kicks skip a pad, or use three snare hits when testing the kick. The next checklist section resumes automatically.
+- If MIDI is disconnected, use the on-screen buttons. **Open tool** suspends the guide. Click **Test** in the status bar to return. Pad commands only mark the checklist or repeat a cue. Confirm hardware writes and transfers separately at the computer. The TXT report identifies decisions made by pad.
+
+![Voice guide with four assignable pad commands](docs/checklist-guide.png)
 
 ### Find a pad on the TD-27
 
@@ -337,7 +349,7 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.34.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.35.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
 **Versionshistorie zwischen Zuhause und Proberaum abgleichen**
 
@@ -366,6 +378,16 @@ Wenn du eine lokale Kopie löschst oder die Grenze von 30 automatischen Ständen
 4. Markiere Sicht- und Hörprüfungen selbst. Die Messung bleibt neben deiner Bewertung erhalten. Ein zweiter Klick hebt deine Bewertung auf. **Protokoll → TXT speichern** exportiert die Vorschau mit Zeiten, System- und App-Versionen, Messungen, Checkliste und den letzten 250 Ereignissen. Notizen und Pad-Namen kannst du ausblenden. Es gibt keinen automatischen Upload.
 
 Das Schließen des Fensters lässt die lokale Protokollierung weiterlaufen. **Test beenden** oder das Beenden des Editors stoppt sie. Beim nächsten Öffnen setzt du die gespeicherte Checkliste auf diesem PC fort. Frühere Messungen sind gekennzeichnet. Speichere das Protokoll, bevor **Neuer Test** die lokalen Ergebnisse ersetzt. Die Prüfungen schalten keine Schreibzugriffe frei und starten weder Kitwechsel noch Aufnahmen. Aufnahme, Übertragung und Kalibrierung bedienst du wie gewohnt selbst.
+
+**Die Checkliste am Schlagzeug bedienen**
+
+**Werkzeuge → Proberaumtest → Sprachführung** liest jeden Schritt mit Anleitung vor. Wähle die deutsche oder englische Windows-Stimme unabhängig von der Sprache der Oberfläche. Der Editor merkt sich den aktuellen Schritt auf diesem PC.
+
+Verbinde das TD-27, lies das aktive Kit und lass die Sprachführung im Vordergrund. Spiele **drei einzelne Schläge auf demselben Pad innerhalb von zwei Sekunden**, etwa 300 ms auseinander. Warte dann auf die nächste Ansage. Snare bestätigt, Kick überspringt, die Hi-Hat-Fläche wiederholt und Tom 1 markiert einen Fehler. In den Menüs unter den Aktionen kannst du die Pads ändern oder Befehle abschalten. Prüfe die Zuordnung nach einem Wechsel des Aufbaus.
+
+- Wirbel, ein vierter Schlag in der Ruhezeit von 550 ms, gemischte Schläge, mehrdeutige Zuordnungen und das Hi-Hat-Pedal zählen nicht als Befehle. Zum freien Spielen die Sprachführung pausieren oder die Pad-Steuerung ausschalten. Drei einzelne Schläge auf ein Steuerpad können eine Bewertung auslösen.
+- Nach Schritt 2.5 beginnt bei aktiver MIDI-Verbindung die noch ausstehende Pad-Messung. Folge den einzelnen Spielansagen. Die Checklistenbefehle pausieren während der Messung. Drei schnelle Kicks überspringen ein Pad. Beim Kick-Test nimm dafür die Snare. Danach geht es automatisch im nächsten Abschnitt weiter.
+- Ohne MIDI stehen dir die Schaltflächen zur Verfügung. **Werkzeug öffnen** unterbricht die Sprachführung. Mit **Test** in der Statusleiste kommst du zurück. Pad-Befehle bewerten nur die Checkliste oder wiederholen eine Ansage. Schreibzugriffe und Übertragungen bestätigst du gesondert am Rechner. Im TXT-Protokoll erkennst du, welche Bewertungen per Pad erfolgt sind.
 
 **Ein Pad am TD-27 finden**
 
@@ -541,6 +563,9 @@ node tests/rehearsal-checks.cjs
 node tests/rehearsal-pads.cjs
 node tests/rehearsal-wav.cjs
 node tests/rehearsal-log.cjs
+node tests/checklist-gestures.cjs
+node tests/checklist-guide.cjs
+dotnet run --project tests/voice/Voice.csproj
 node tests/module-display.cjs
 node tests/soundcheck.cjs
 node tests/kit-tools.cjs

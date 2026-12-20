@@ -130,7 +130,7 @@ window.rehearsalLog = (() => {
       signature = ''
       scanSignature = ''
     }
-    event('run.start', { ...environment(), ...runtime, lang: S.lang, version: '0.34.0' })
+    event('run.start', { ...environment(), ...runtime, lang: S.lang, version: '0.35.0' })
     flush()
   }
   function end() {
@@ -139,10 +139,19 @@ window.rehearsalLog = (() => {
     active = false
     flush()
   }
-  function item(id, status, note) {
+  function item(id, status, note, pad) {
     const old = data.tasks[id]
-    data.tasks[id] = { status, note: String(note ?? old?.note ?? '').slice(0, 800), at: now() }
-    if (status !== old?.status) event('manual', { id }, status, id)
+    const editingNote = note !== undefined && old?.status === status
+    const zone = editingNote ? old.pad : pad
+    const fromPad = Number.isInteger(zone) && zone >= 0 && zone < 24
+    data.tasks[id] = {
+      status,
+      note: String(note ?? old?.note ?? '').slice(0, 800),
+      at: editingNote ? old.at : now(),
+      ...(fromPad ? { pad: zone } : {}),
+    }
+    if (!editingNote && (status !== old?.status || fromPad))
+      event('manual', fromPad ? { id, pad: zone } : { id }, status, id)
     flush()
   }
   function probe(k, status, en, de, facts) {
@@ -165,8 +174,8 @@ window.rehearsalLog = (() => {
     scanSignature = scanContext()
     event('check.start', environment())
   }
-  function startPads() {
-    data.pads = {}
+  function startPads(resume = false) {
+    if (!resume || !padsCurrent()) data.pads = {}
     signature = context()
     event('pads.start', { ...environment(), routing: routing() })
     flush()
@@ -276,7 +285,7 @@ window.rehearsalLog = (() => {
     const current = padsCurrent(),
       list = pages.flatMap((p) => p.steps)
     const lines = [
-      'TD-27 Editor 0.34.0 / Rehearsal diagnostics v1',
+      'TD-27 Editor 0.35.0 / Rehearsal diagnostics v1',
       'UTC ' + data.started + ' — ' + now(),
       'Runtime ' + JSON.stringify(runtime),
       'Context ' + JSON.stringify(environment()),
@@ -303,7 +312,7 @@ window.rehearsalLog = (() => {
           status = result(step.id, current)
         const origin =
           x && x.status !== 'open'
-            ? 'manual ' + x.at
+            ? 'manual ' + (Number.isInteger(x.pad) ? 'via pad-' + x.pad + ' ' : '') + x.at
             : status === 'open'
               ? ''
               : step.id === '1.7'

@@ -6,6 +6,7 @@ window.rehearsal = (() => {
     wavRun = null,
     viewContext = '',
     expanded = false,
+    resumeGuide = false,
     notice = '',
     filter = false,
     notes = true,
@@ -130,6 +131,7 @@ ${x.id === '3.8' ? button('wav', t('Check WAVs silently', 'WAVs lautlos prüfen'
   const context = () =>
     [S.kit, S.live, liveKit, link.arm, guard, log.scanCurrent(), log.padsCurrent()].join('/')
   function refresh() {
+    if (window.checklistGuide?.active) return window.checklistGuide.refresh()
     if (
       panel.open &&
       !preview &&
@@ -161,6 +163,7 @@ ${x.id === '3.8' ? button('wav', t('Check WAVs silently', 'WAVs lautlos prüfen'
     panel.innerHTML = `<div class="dhead"><h2 id="rehearsalTitle">${t('Rehearsal test', 'Proberaumtest')}</h2>
 <span class="rChip">${S.live ? 'TD-27 · ' + (liveKit + 1) : 'OFFLINE'}</span>
 ${button('scan', ico('reload', 15) + t('Quick check', 'Schnelltest'), 'primary', probing)}
+${button('guide', ico('sound', 16) + t('Voice guide', 'Sprachführung'), 'rGuideButton', probing)}
 ${button('pads', ico('play', 15) + t('Pad test', 'Pad-Test'), '', probing)}
 <button data-r="close" aria-label="${t('Close', 'Schließen')}" ${probing ? 'disabled' : ''}>${ico('close')}</button></div>
 <div class="rBody"><div class="rNav">
@@ -254,6 +257,31 @@ ${button('save', ico('save', 15) + t('Save TXT', 'TXT speichern'), 'primary')}</
     draw(true)
     panel.showModal()
     renderStatus()
+    if (resumeGuide) {
+      resumeGuide = false
+      guide()
+    }
+  }
+  function guide() {
+    window.checklistGuide.open(sections(), async (action, id) => {
+      filter = expanded = false
+      if (action === 'report') return showReport()
+      if (action && actions[action]) {
+        resumeGuide = true
+        log.event('open', { tool: action }, 'info', id)
+        close()
+        try {
+          await actions[action]()
+        } catch (e) {
+          err(e)
+        }
+        return
+      }
+      draw()
+      const row = panel.querySelector('[data-task="' + id + '"]')
+      row?.scrollIntoView({ block: 'nearest' })
+      panel.querySelector('[data-r="guide"]')?.focus({ preventScroll: true })
+    })
   }
   function close() {
     log.flush()
@@ -406,6 +434,8 @@ ${button('save', ico('save', 15) + t('Save TXT', 'TXT speichern'), 'primary')}</
         return scan()
       case 'pads':
         return testPads()
+      case 'guide':
+        return guide()
     }
   }
   panel.oncancel = (e) => {

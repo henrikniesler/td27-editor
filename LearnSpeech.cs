@@ -5,7 +5,8 @@ using System.Runtime.InteropServices;
 // single replaceable cue, not a playback queue. Null requests silence.
 sealed class LearnSpeech : IDisposable
 {
-    sealed record Cue(long Id, string Text, string Language, int Volume);
+    sealed record Cue(long Id, string Text, string Language, int Volume, bool Completion);
+    internal const int MaxTextLength = 1200;
     const int AsyncPlainTextPurge = 1 | 2 | 16; // SVSFlagsAsync, SVSFPurgeBeforeSpeak, SVSFIsNotXML
     readonly object gate = new();
     readonly Action<long, string> report;
@@ -20,8 +21,8 @@ sealed class LearnSpeech : IDisposable
         worker.Start();
     }
 
-    public void Speak(long id, string text, string language, int volume) =>
-        Post(new Cue(id, text, language, volume));
+    public void Speak(long id, string text, string language, int volume, bool completion = false) =>
+        Post(new Cue(id, text, language, volume, completion));
 
     public void Silence() => Post(null);
 
@@ -86,6 +87,15 @@ sealed class LearnSpeech : IDisposable
                     {
                         SpeakPlain((object)voice, current.Text, current.Volume);
                         status = "ok";
+                        if (current.Completion)
+                        {
+                            if (!Current(current)) continue;
+                            report(current.Id, status);
+                            // Poll only this worker. Short waits let a replacement
+                            // or silence purge even a long checklist instruction.
+                            if (!WaitForPlayback((object)voice, () => Current(current))) continue;
+                            status = "done";
+                        }
                     }
                 }
                 catch (Exception)
@@ -136,6 +146,20 @@ sealed class LearnSpeech : IDisposable
     {
         voice.Volume = (short)volume;
         voice.Speak(text, AsyncPlainTextPurge);
+    }
+
+    internal static bool WaitForPlayback(dynamic voice, Func<bool> current)
+    {
+        while (current())
+        {
+            if (!voice.WaitUntilDone(25)) continue;
+            if (!current()) return false;
+            dynamic status = voice.Status;
+            try { Marshal.ThrowExceptionForHR((int)status.LastHResult); }
+            finally { Marshal.ReleaseComObject((object)status); }
+            return true;
+        }
+        return false;
     }
 
     static void ReleaseVoice(dynamic? voice)

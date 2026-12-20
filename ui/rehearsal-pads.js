@@ -86,7 +86,7 @@ window.rehearsalPads = (() => {
     c.panel.remove()
     c.onDone()
   }
-  function open(onPad, onDone) {
+  function open(onPad, onDone, fromZone = 0) {
     reason = run ? t('Pad test already active.', 'Pad-Test läuft bereits.') : blocked()
     if (reason) return false
     const panel = document.createElement('dialog')
@@ -111,6 +111,7 @@ window.rehearsalPads = (() => {
         if (run === c) q('#rpVoiceError').textContent = text
       }),
     })
+    c.order = c.order.slice(Math.max(0, c.order.indexOf(fromZone)))
     const o = c.voice.options
     panel.innerHTML = `
       <div class="dhead">
