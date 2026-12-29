@@ -285,6 +285,7 @@ function dismissPresets() {
   $('#layoutLibrary').close()
   $('#layoutLibrary').replaceChildren()
   shelf = null
+  window.wiringPlan?.refresh()
   const b = $('#main [data-do=layouts]')
   if (b) b.outerHTML = layoutButton(true)
 }

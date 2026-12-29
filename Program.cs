@@ -153,6 +153,7 @@ sealed class EditorForm : Form
             {
                 using var j = JsonDocument.Parse(a.WebMessageAsJson); var p = j.RootElement;
                 var cmd = p.GetProperty("cmd").GetString();
+                if (cmd == "planPdf") { _ = SavePlanPdfAsync(p, env); return; }
                 if (cmd == "studioFiles")
                 {
                     files.Command(p.Clone(), audio.Capturing);
@@ -215,6 +216,76 @@ sealed class EditorForm : Form
         };
 #endif
         edge.Navigate(home);
+    }
+    bool savingPlanPdf;
+    async Task SavePlanPdfAsync(JsonElement request, CoreWebView2Environment environment)
+    {
+        if (savingPlanPdf) return;
+        savingPlanPdf = true;
+        string status = "error";
+        try
+        {
+            // Read the message before the event handler disposes its JsonDocument.
+            string? lang = request.GetProperty("lang").GetString();
+            int slot = request.GetProperty("slot").GetInt32();
+            if (lang is not ("de" or "en") || slot is < 1 or > 100) return;
+
+            var view = edge!;
+            if (await view.ExecuteScriptAsync("!!document.querySelector('dialog[open] .planSheet')") != "true") return;
+            var settings = environment.CreatePrintSettings();
+            settings.Orientation = CoreWebView2PrintOrientation.Portrait;
+            settings.PageWidth = 210.0 / 25.4;
+            settings.PageHeight = 297.0 / 25.4;
+            settings.ScaleFactor = 1;
+            settings.MarginTop = settings.MarginBottom = settings.MarginLeft = settings.MarginRight = 0;
+            settings.ShouldPrintHeaderAndFooter = false;
+            settings.ShouldPrintBackgrounds = true;
+
+            // Snapshot the displayed layout before the file picker can delay the save.
+            using var pdf = await view.PrintToPdfStreamAsync(settings);
+            using var bytes = new MemoryStream();
+            pdf.CopyTo(bytes);
+            if (!bytes.GetBuffer().AsSpan(0, (int)bytes.Length).StartsWith("%PDF-"u8)) return;
+
+            string destination;
+#if DEBUG
+            if (test) destination = Path.GetFullPath($"plan-{slot}.pdf");
+            else
+#endif
+            {
+                // Leave the WebView2 callback before starting a modal message loop.
+                await Task.Yield();
+                if (IsDisposed || Disposing) return;
+                using var save = new SaveFileDialog
+                {
+                    Title = lang == "de" ? "Belegungsplan als PDF speichern" : "Save wiring plan as PDF",
+                    FileName = lang == "de" ? $"TD-27-Belegungsplan-Kit-{slot}.pdf" : $"TD-27-Wiring-Plan-Kit-{slot}.pdf",
+                    Filter = "PDF (*.pdf)|*.pdf", DefaultExt = "pdf", AddExtension = true,
+                    RestoreDirectory = true, OverwritePrompt = true
+                };
+                if (save.ShowDialog(this) != DialogResult.OK) { status = "cancel"; return; }
+                destination = save.FileName;
+                if (!string.Equals(Path.GetExtension(destination), ".pdf", StringComparison.OrdinalIgnoreCase)) return;
+            }
+            // Keep a previous export intact if the new PDF cannot be written in full.
+            var temp = Path.Combine(Path.GetDirectoryName(destination)!, Path.GetRandomFileName());
+            bytes.Position = 0;
+            var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true);
+            try
+            {
+                await using (file) await bytes.CopyToAsync(file);
+                File.Move(temp, destination, true);
+            }
+            catch { File.Delete(temp); throw; }
+            status = "saved";
+        }
+        catch (Exception) { /* PDF errors must never reach the MIDI disconnect handler. */ }
+        finally
+        {
+            savingPlanPdf = false;
+            try { if (!IsDisposed && !Disposing) Reply(new { type = "planPdf", status }); }
+            catch (Exception) when (IsDisposed || Disposing || web.IsDisposed) { }
+        }
     }
     Guid current;
     void Disconnect() { SilenceSpeech(); current = Guid.Empty; var x = port; port = null; x?.Dispose(); if (x != null) instrument.OnDisconnect(); }

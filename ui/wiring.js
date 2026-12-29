@@ -1,13 +1,15 @@
 'use strict'
-let wiringOpen = false,
-  rearOpen = false
+let layoutTab = 'padmap'
 function wiringTabs() {
   const n = routingPairs.filter((z) => routingSplit(draft, z)).length
   return (
     '<div class="wireTabs row">' +
-    btn('padmap', ico('kit', 16) + 'Pads', '', wiringOpen || rearOpen ? 'plain' : 'lit') +
-    btn('wiring', ico('mix', 16) + t('Inputs', 'Eingänge') + ' · 2× Mono', '', wiringOpen ? 'lit' : 'plain') +
-    btn('rear', ico('rear', 16) + t('Rear panel', 'Rückseite'), '', rearOpen ? 'lit' : 'plain') +
+    [
+      ['padmap', 'kit', 'Pads'],
+      ['wiring', 'mix', t('Inputs', 'Eingänge') + ' · 2× Mono'],
+      ['rear', 'rear', t('Rear panel', 'Rückseite')],
+      ['plan', 'plan', t('Wiring plan', 'Belegungsplan')],
+    ].map(([id, icon, name]) => btn(id, ico(icon, 16) + name, '', layoutTab === id ? 'lit' : 'plain')).join('') +
     '<span class="space"></span><small>' +
     n +
     ' ' +
@@ -28,11 +30,11 @@ function padRoutingOptions(z) {
     )
     .join('')
 }
-function wireName(i) {
-  const name = padLabel(draft.rows[i].name)
-  const base = i < draft.nt ? 'Tom ' + (i + 1) : t('Cymbal ', 'Becken ') + (i + 1 - draft.nt)
+function wireName(i, source = draft) {
+  const name = padLabel(source.rows[i].name)
+  const base = i < source.nt ? 'Tom ' + (i + 1) : t('Cymbal ', 'Becken ') + (i + 1 - source.nt)
   if (!name) return base
-  const duplicate = draft.rows.some((r, j) => i !== j && padLabel(r.name) === name)
+  const duplicate = source.rows.some((r, j) => i !== j && padLabel(r.name) === name)
   return duplicate ? name + ' (' + base + ')' : name
 }
 function paintWiring(message = '', error = false, focus = '') {
@@ -140,7 +142,7 @@ function paintWiring(message = '', error = false, focus = '') {
   if (focus) $(focus)?.focus({ preventScroll: true })
 }
 document.addEventListener('change', (e) => {
-  if (!wiringOpen || !dlg.open || !$('#layoutPanel')) return
+  if (layoutTab !== 'wiring' || !dlg.open || !$('#layoutPanel')) return
   const el = e.target
   if (el.hasAttribute('data-input-mode')) {
     const h = Number(el.dataset.inputMode)

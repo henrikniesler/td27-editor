@@ -2,21 +2,10 @@
 // Original schematic, viewed from behind. See TD-27 Reference Manual p. 10.
 // Physical USB sockets are independent of digital trigger registration numbers.
 window.rearPanel = (() => {
-  const loom = new Map([
-    [0, 'KIK'],
-    [1, 'SNR'],
-    [3, 'T1'],
-    [5, 'T2'],
-    [7, 'T3'],
-    [9, 'HH + HHC'],
-    [11, 'CR1'],
-    [15, 'RD + RDB'],
-  ])
-  const jacks = [22, 20, 18, 13]
+  const loom = triggerLoom, jacks = triggerJacks
   const heads = [...loom.keys(), ...jacks]
   const ports = ['usb3', 'usb2', 'usb1']
-  const socket = (h) => pads[phys(h)].toUpperCase()
-  const lead = (h) => loom.get(h) ?? socket(h)
+  const socket = triggerSocket, lead = triggerLead
   const usb = (mode) => ports.includes(mode)
   const portName = (mode) => 'Digital ' + mode.slice(-1)
   const assigned = (mode) => heads.find((h) => cableMode(draft, h) === mode)
@@ -32,7 +21,7 @@ window.rearPanel = (() => {
   const physical = (h) => (usb(cableMode(draft, h)) ? cableMode(draft, h) : loom.has(h) ? 'loom' : String(h))
   const path = (h) => (usb(cableMode(draft, h)) ? 'USB · ' + portName(cableMode(draft, h)) : lead(h))
   const root = () => $('#layoutPanel')
-  const active = () => dlg.open && rearOpen && !!$('#rearMap')
+  const active = () => dlg.open && layoutTab === 'rear' && !!$('#rearMap')
   let selected, emptyPort
   const jack = (x, y, label, special = '') => `<g transform="translate(${x} ${y})">
     <text y="-32">${label}</text><circle r="23" fill="#141820" stroke="#131519" stroke-width="2"/>

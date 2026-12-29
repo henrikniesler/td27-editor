@@ -92,9 +92,8 @@ function selectedBase(z = S.z) {
   let r = layout.rows.find((r) => r.z === z)
   return r ? r.z : starts[phys(z)]
 }
-function showLayout() {
-  wiringOpen = false
-  rearOpen = false
+function showLayout(tab = 'padmap') {
+  layoutTab = tab
   draftPreset = null
   draft = structuredClone(layout)
   modal(t('Kit layout', 'Kit-Aufbau'), '<div id="layoutPanel"></div>', 'layoutBox')
@@ -102,10 +101,12 @@ function showLayout() {
 }
 function layoutRows() {
   let root = $('#layoutPanel')
-  dlg.classList.toggle('wiringBox', wiringOpen)
-  dlg.classList.toggle('rearBox', rearOpen)
-  if (rearOpen) return rearPanel.paint()
-  if (wiringOpen) return paintWiring()
+  dlg.classList.toggle('wiringBox', layoutTab === 'wiring')
+  dlg.classList.toggle('rearBox', layoutTab === 'rear')
+  dlg.classList.toggle('planBox', layoutTab === 'plan')
+  if (layoutTab === 'plan') return wiringPlan.paint()
+  if (layoutTab === 'rear') return rearPanel.paint()
+  if (layoutTab === 'wiring') return paintWiring()
   root.innerHTML =
     wiringTabs() +
     '<div class="row counts"><label>Toms <select id="nt">' +
@@ -182,12 +183,11 @@ function remap(i, z) {
 }
 function editLayout(a, i) {
   if (a === 'layout') showLayout()
-  if (a === 'wiring' || a === 'padmap' || a === 'rear') {
+  if (['wiring', 'padmap', 'rear', 'plan'].includes(a)) {
     // Record the cable choice even when its last pad is removed later.
     draft = routingNormalize(draft)
-    wiringOpen = a === 'wiring'
-    rearOpen = a === 'rear'
-    if (rearOpen) rearPanel.reset()
+    layoutTab = a
+    if (a === 'rear') rearPanel.reset()
     layoutRows()
   }
   if (a === 'learn') return openPadLearn(i)

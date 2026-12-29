@@ -2,7 +2,7 @@
 
 An independent desktop editor for the Roland TD-27 running firmware 2.x. English is the default. Use **EN** in the top bar to switch to German. The app remembers your choice.
 
-[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.35.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
+[Download the Windows x64 preview](https://github.com/henrikniesler/td27-editor/releases/tag/v0.36.0) · [Join the project / Mitmachen](https://github.com/henrikniesler/td27-editor/issues/new?template=contribute.yml) · [Deutsche Anleitung](#deutsch)
 
 ![Kit view with five toms, five cymbals and a separate hi-hat](docs/kit.png)
 
@@ -42,6 +42,16 @@ Connect and read the TD-27, then leave the guide in focus. Play **three separate
 - If MIDI is disconnected, use the on-screen buttons. **Open tool** suspends the guide. Click **Test** in the status bar to return. Pad commands only mark the checklist or repeat a cue. Confirm hardware writes and transfers separately at the computer. The TXT report identifies decisions made by pad.
 
 ![Voice guide with four assignable pad commands](docs/checklist-guide.png)
+
+### Wiring plan for the current layout (0.36.0)
+
+Choose **Kit layout → Wiring plan** or use the cable icon next to **Kit layout**. Select **Layouts** in the plan to try another setup. The drawing follows the pad positions, sizes and handedness of the draft. The main sounds and MIDI notes come from the kit currently displayed in the editor. Selecting a different layout does not select a different kit.
+
+- Click a pad or a row to highlight its connection. With the module connected and the active kit read, an unambiguous MIDI hit highlights that pad. The plan does not send any edits.
+- Set unknown cable types in **Rear panel**. Assign split pads under **Inputs · 2× Mono**. A is the tip, B the ring. A branch can stay free. Check digital assignments, cable ends and simultaneous hits on the hardware.
+- **Print** or **Save PDF** produces an A4 snapshot of the draft. **Apply layout** keeps it as your working layout. Save a named copy under **Layouts** if you want to recall it later. Re-export a PDF after a change.
+
+[Artstar II wiring example (German PDF)](docs/artstar-ii-kit-100-wiring-de.pdf) shows the rear sockets and a split AUX 2 for a floor tom and splash. The example uses a custom kit in slot 100.
 
 ### Find a pad on the TD-27
 
@@ -349,7 +359,7 @@ Choose a digital pad model manually according to its registration order. Check t
 
 ## Deutsch
 
-[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.35.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
+[Windows-Vorabversion](https://github.com/henrikniesler/td27-editor/releases/tag/v0.36.0) herunterladen und die EXE starten. Oben rechts **EN** anklicken. Zum Testen brauchst du kein Modul. Die App speichert die Sprache, deine Aufbauten und deine lokalen Änderungen auf diesem PC.
 
 **Versionshistorie zwischen Zuhause und Proberaum abgleichen**
 
@@ -388,6 +398,16 @@ Verbinde das TD-27, lies das aktive Kit und lass die Sprachführung im Vordergru
 - Wirbel, ein vierter Schlag in der Ruhezeit von 550 ms, gemischte Schläge, mehrdeutige Zuordnungen und das Hi-Hat-Pedal zählen nicht als Befehle. Zum freien Spielen die Sprachführung pausieren oder die Pad-Steuerung ausschalten. Drei einzelne Schläge auf ein Steuerpad können eine Bewertung auslösen.
 - Nach Schritt 2.5 beginnt bei aktiver MIDI-Verbindung die noch ausstehende Pad-Messung. Folge den einzelnen Spielansagen. Die Checklistenbefehle pausieren während der Messung. Drei schnelle Kicks überspringen ein Pad. Beim Kick-Test nimm dafür die Snare. Danach geht es automatisch im nächsten Abschnitt weiter.
 - Ohne MIDI stehen dir die Schaltflächen zur Verfügung. **Werkzeug öffnen** unterbricht die Sprachführung. Mit **Test** in der Statusleiste kommst du zurück. Pad-Befehle bewerten nur die Checkliste oder wiederholen eine Ansage. Schreibzugriffe und Übertragungen bestätigst du gesondert am Rechner. Im TXT-Protokoll erkennst du, welche Bewertungen per Pad erfolgt sind.
+
+**Belegungsplan für den aktuellen Aufbau (0.36.0)**
+
+Öffne **Kit-Aufbau → Belegungsplan** oder klicke auf das Kabelsymbol neben **Kit-Aufbau**. Über **Aufbauten** kannst du direkt im Plan andere Aufbauten ausprobieren. Die Zeichnung folgt den Padpositionen, Größen und der Spielrichtung des Entwurfs. Hauptklänge und MIDI-Noten stammen aus dem angezeigten Kit. Der Wechsel des Aufbaus wählt kein anderes Kit.
+
+- Klicke auf ein Pad oder eine Zeile, um die Verbindung zu markieren. Bei verbundenem Modul und eingelesenem aktiven Kit markiert auch ein eindeutiger MIDI-Schlag das passende Pad. Der Plan sendet keine Änderungen ans Modul.
+- Trage offene Kabeltypen unter **Rückseite** ein. Geteilte Eingänge belegst du unter **Eingänge · 2× Mono**. A ist die Spitze (Tip), B der Ring. Ein Zweig darf frei bleiben. Digitale Zuweisungen, Kabelenden und gleichzeitige Treffer am Set prüfen.
+- **Drucken** und **PDF speichern** geben den aktuellen Entwurf auf A4 aus. **Aufbau übernehmen** aktiviert ihn im Editor. Unter **Aufbauten** kannst du ihn für später mit eigenem Namen sichern. Eine bereits gespeicherte PDF bleibt eine Momentaufnahme.
+
+Der [Steckplan für Artstar II (PDF)](docs/artstar-ii-kit-100-wiring-de.pdf) zeigt die Buchsen von hinten. In diesem Beispiel teilen sich Standtom und Splash den Eingang AUX 2. Die Belegung gilt für ein eigenes Kit auf Platz 100.
 
 **Ein Pad am TD-27 finden**
 
@@ -577,6 +597,7 @@ node tests/studio-files.cjs
 node tests/kit-instruments.cjs
 node tests/layout.cjs
 node tests/routing.cjs
+node tests/wiring-plan.cjs
 node tests/hits.cjs
 node tests/learn.cjs
 node tests/voice.cjs

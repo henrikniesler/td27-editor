@@ -181,7 +181,7 @@ function renderStatus() {
       'usbLaunch ' + (window.usbStudio?.state.online ? 'online' : ''),
     ) +
     btn('monitor', 'MIDI  ↓ ' + link.inCount + '   ↑ ' + link.outCount, '', 'plain') +
-    '<span class="split"></span>v0.35.0'
+    '<span class="split"></span>v0.36.0'
   let busyEl = $('#busy')
   if (link.busy && !busyEl) {
     busyEl = document.createElement('div')
@@ -203,6 +203,7 @@ function render() {
   let scrollers = $$('[data-scroll]'),
     loc = Object.fromEntries(scrollers.map((n) => [n.dataset.scroll, n.scrollTop]))
   prep()
+  window.wiringPlan?.refresh()
   window.setPlayer?.sync()
   document.documentElement.lang = S.lang
   renderNav()
@@ -309,6 +310,7 @@ function kitView() {
     drums() +
     '<div class="aux">' +
     btn('arrange', ico('move', 16) + t('Arrange', 'Anordnen')) +
+    ib('showPlan', 'plan', t('Wiring plan', 'Belegungsplan')) +
     btn('layout', ico('mix', 16) + t('Kit layout', 'Kit-Aufbau') + ' · ' + layout.nt + ' + ' + layout.nc) +
     zoneselect() +
     '</div>' +

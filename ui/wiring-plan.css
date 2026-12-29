@@ -1,0 +1,232 @@
+.layoutBox:not(.planBox):not(.rearBox):not(.wiringBox) {
+  width: min(748px, 94vw);
+}
+.layoutBox .wireTabs {
+  flex-wrap: wrap;
+}
+.aux button[data-do="showPlan"] {
+  padding: 8px;
+  min-width: 35px;
+}
+.layoutBox.planBox {
+  width: min(1220px, 97vw);
+  max-height: 97vh;
+}
+.planBox .content { padding: 10px 16px 14px; }
+.planBox .dhead { padding: 9px 16px; }
+.planSheet {
+  --ptext: var(--text);
+  --phint: #b6c1cb;
+  --pbg: #13191f;
+  --prule: #34404a;
+  --pmuted: #8695a3;
+  --pblue: #a9cff7;
+  --pgold: #ffb267;
+  --pgreen: #76ddba;
+  --pviolet: #c9b4ff;
+  color: var(--ptext);
+  font-size: 13px;
+}
+.planHeading, .planHeading > div {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.planHeading { margin: 0 0 10px; justify-content: space-between; }
+.planHeading > div { min-width: 0; flex-wrap: wrap; gap: 3px 12px; }
+.planHeading strong { font-size: 17px; overflow-wrap: anywhere; }
+.planHeading span, .planHeading b { color: var(--phint); }
+.planHeading b { white-space: nowrap; font-size: 12px; }
+.planBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(570px, 53%);
+  gap: 14px;
+  align-items: start;
+  max-height: calc(97vh - 244px);
+  overflow: auto;
+}
+.planLeft { position: sticky; top: 0; }
+.planMap, .planList {
+  border: 1px solid var(--prule);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--pbg);
+}
+.planMap {
+  padding: 5px;
+  background-image: radial-gradient(circle, #34404a 1px, transparent 1px);
+  background-size: 17px 17px;
+}
+.planMap svg {
+  display: block;
+  width: 100%;
+  max-height: min(360px, calc(97vh - 354px));
+}
+.planHints {
+  display: grid;
+  gap: 4px;
+  color: var(--phint);
+  font-size: 12px;
+  margin-top: 9px;
+}
+.planHints > div { padding-left: 9px; border-left: 2px solid var(--prule); }
+.planHints > div:first-child { border-color: var(--accent); color: var(--ptext); }
+.planGroup {
+  background: #222c35;
+  border-block: 1px solid var(--prule);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--phint);
+  padding: 4px 10px;
+}
+.planRow, .planColumns {
+  display: grid;
+  grid-template-columns: 1fr 1.04fr 1.21fr 1.58fr 1.07fr;
+  gap: 6px;
+  text-align: left;
+  padding: 5px 9px;
+  width: 100%;
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+.planColumns {
+  color: var(--phint);
+  padding-block: 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.planRow {
+  border-radius: 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid #879bac22;
+  height: auto;
+  font-weight: 400;
+  color: var(--ptext);
+}
+.planRow span { text-overflow: ellipsis; overflow: hidden; }
+.planRow span:first-child, .planRow span:nth-child(3) { font-weight: 650; }
+.planRow span:nth-child(2), .planRow span:nth-child(4) { color: var(--phint); }
+.planRow span:first-child, .planRow.pair span:nth-child(2) { color: var(--lead); }
+.planRow:disabled { opacity: .63; cursor: default; }
+.planRow.picked { background: #38302a; box-shadow: inset 3px 0 var(--accent); }
+.planRow:hover:enabled { background: #2b3a46; }
+.planRow:focus-visible { outline-offset: -2px; }
+.planExtra { padding: 6px 9px; font-size: 12px; color: var(--phint); }
+.planSheet .harness { --lead: var(--pblue); }
+.planSheet .auxIn { --lead: var(--pgreen); }
+.planSheet .usb { --lead: var(--pviolet); }
+.planSheet .pair { --lead: var(--pgold); }
+.planPad { cursor: pointer; }
+.planSkin { fill: #384653; stroke: #91a1ac; stroke-width: 3; }
+.planPad.bronze .planSkin { fill: #524434; stroke: #c6a674; }
+.planPad.picked .planSkin, .planPad:hover .planSkin {
+  fill: #7c422c;
+  stroke: var(--accent);
+  stroke-width: 7;
+}
+.planRing, .planGroove { fill: none; stroke: #bbccdc73; stroke-width: 1.8; }
+.planGroove { stroke: #ddb97880; }
+.planBolt { fill: #bdcbd5; }
+.planTag rect { fill: #11191f; stroke: var(--lead); stroke-width: 1.8; }
+.planTag { cursor: pointer; }
+.planTag text { text-anchor: middle; fill: var(--lead); font-weight: 750; }
+.planTag text:last-child { fill: var(--ptext); font-weight: 550; }
+.planTag.picked rect, .planTag:hover rect { stroke: var(--accent); stroke-width: 4; }
+.planLeader { stroke: var(--ptext); stroke-width: 2; fill: none; }
+#planStatus {
+  padding: 9px 0;
+  color: var(--phint, #c0cedb);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.planButtons { border-top: 1px solid var(--line); padding-top: 10px; }
+.planPrintNote { display: none; }
+@media (max-height: 775px) {
+  .planBox .content { padding-block: 7px; }
+  .planRow { padding-block: 3px; }
+  .planGroup { padding-block: 3px; }
+  .planBody { max-height: calc(97vh - 238px); }
+  .planHints { gap: 2px; }
+  .planMap svg { max-height: calc(97vh - 362px); }
+}
+@media print {
+  @page { size: A4 portrait; margin: 0; }
+  html:has(.planBox[open]), body:has(.planBox[open]) {
+    background: white;
+    margin: 0;
+    height: auto;
+    min-width: 0;
+    width: auto;
+    display: block;
+    overflow: visible;
+    color-scheme: light;
+  }
+  body:has(.planBox[open]) > :not(.planBox),
+  .planBox .dhead, .planBox #layoutPanel > :not(.planSheet) { display: none !important; }
+  .planBox::backdrop { display: none; }
+  dialog.layoutBox.planBox[open], .planBox .content {
+    display: block;
+    margin: 0;
+    padding: 0;
+    position: static;
+    background: white;
+    border: 0;
+    box-shadow: none;
+    width: auto;
+    max-width: none;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+  .planSheet {
+    --ptext: #132635;
+    --phint: #30455b;
+    --pbg: white;
+    --prule: #c7d2db;
+    --pblue: #205483;
+    --pgreen: #096348;
+    --pgold: #a04500;
+    --pviolet: #644196;
+    padding: 10mm;
+    width: 209mm;
+    color: var(--ptext);
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .planHeading { padding-bottom: 2mm; border-bottom: 2px solid #1e3a51; margin-bottom: 2mm; }
+  .planHeading > div { display: grid; }
+  .planHeading strong { font-size: 14pt; }
+  .planBody { display: flex; flex-direction: column; gap: 2mm; max-height: none; overflow: visible; }
+  .planLeft { display: contents; }
+  .planMap { background: white; border: 0; padding: 0; width: 100%; }
+  .planMap svg { height: 83mm; max-height: none; }
+  .planList { width: 100%; border-radius: 4px; }
+  .planHints { order: 2; font-size: 9pt; margin-top: 1mm; }
+  .planGroup { background: #e7eef4; padding-block: 2px; }
+  .planRow, .planColumns { grid-template-columns: 1fr 1fr 1.55fr 1.9fr 1fr; padding-block: 2.7px; font-size: 9.5pt; }
+  .planColumns, .planExtra { padding-block: 4px; font-size: 9pt; }
+  .planRow, .planRow.picked, .planRow:hover:enabled { background: white; box-shadow: none; }
+  .planRow.pair { background: #fff3e5; }
+  .planRow:disabled { opacity: 1; color: #677889; }
+  .planRow span { white-space: normal; overflow-wrap: anywhere; }
+  .planSkin, .planPad.picked .planSkin, .planPad:hover .planSkin {
+    fill: #edf2f6;
+    stroke: #8398aa;
+    stroke-width: 3;
+  }
+  .planPad.bronze .planSkin { fill: #fff3dc; stroke: #b7975a; }
+  .planTag rect, .planTag.picked rect, .planTag:hover rect { fill: white; stroke: var(--lead); stroke-width: 2; }
+  .compactPlan .planMap svg { height: 61mm; }
+  .compactPlan .planRow {
+    font-size: 8.5pt;
+    line-height: 1.12;
+    padding-block: 1.7px;
+  }
+  .compactPlan .planColumns, .compactPlan .planExtra, .compactPlan .planHints {
+    font-size: 8.5pt;
+  }
+  .planPrintNote { display: block; font-size: 9pt; margin-top: 3mm; border-top: 1px solid var(--prule); padding-top: 2mm; }
+}

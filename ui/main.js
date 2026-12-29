@@ -395,6 +395,7 @@ async function act(a, x, e) {
   }
   if (a === 'padLearn') return openPadLearn()
   if (a.startsWith('vst')) return instrumentAction(a)
+  if (a === 'showPlan') return showLayout('plan')
   if (a === 'layouts') return openPresets()
   if (a === 'studio') {
     if (dlg.open) dlg.close()
@@ -474,6 +475,7 @@ async function act(a, x, e) {
       break
     }
     case 'layout':
+    case 'plan':
     case 'rear':
     case 'wiring':
     case 'padmap':

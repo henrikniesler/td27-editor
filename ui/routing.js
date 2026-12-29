@@ -2,6 +2,19 @@
 // Editor layout only. Inputs use TD-27 zone IDs. The fixed pads and the
 // three-zone ride stay intact. Splits describe analogue adapters and leave
 // digital pad assignments and trigger settings on the module untouched.
+const triggerLoom = new Map([
+  [0, 'KIK'],
+  [1, 'SNR'],
+  [3, 'T1'],
+  [5, 'T2'],
+  [7, 'T3'],
+  [9, 'HH + HHC'],
+  [11, 'CR1'],
+  [15, 'RD + RDB'],
+])
+const triggerJacks = [22, 20, 18, 13]
+const triggerSocket = (h) => pads[phys(h)].toUpperCase()
+const triggerLead = (h) => triggerLoom.get(h) ?? triggerSocket(h)
 const routingHeads = Object.freeze([3, 5, 7, 11, 13, 15, 18, 20, 22])
 const routingPairs = Object.freeze(routingHeads.filter((z) => z !== 15))
 const routingCableHeads = Object.freeze([0, 1, 9, ...routingHeads])

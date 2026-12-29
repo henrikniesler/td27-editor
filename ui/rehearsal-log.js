@@ -130,7 +130,7 @@ window.rehearsalLog = (() => {
       signature = ''
       scanSignature = ''
     }
-    event('run.start', { ...environment(), ...runtime, lang: S.lang, version: '0.35.0' })
+    event('run.start', { ...environment(), ...runtime, lang: S.lang, version: '0.36.0' })
     flush()
   }
   function end() {
@@ -285,7 +285,7 @@ window.rehearsalLog = (() => {
     const current = padsCurrent(),
       list = pages.flatMap((p) => p.steps)
     const lines = [
-      'TD-27 Editor 0.35.0 / Rehearsal diagnostics v1',
+      'TD-27 Editor 0.36.0 / Rehearsal diagnostics v1',
       'UTC ' + data.started + ' — ' + now(),
       'Runtime ' + JSON.stringify(runtime),
       'Context ' + JSON.stringify(environment()),

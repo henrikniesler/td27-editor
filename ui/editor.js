@@ -594,6 +594,7 @@ function toggleArm() {
 }
 function packetIncoming(m) {
   window.rehearsalLog?.native(m)
+  if (m.type === 'planPdf') return window.wiringPlan?.saved(m.status)
   if (m.type === 'learnVoice') return padVoice.reply(m)
   if (m.type?.startsWith('vst')) return instrumentEvent(m)
   if (m.type === 'ports') {
@@ -655,6 +656,7 @@ link.onVoice = (b) => {
     window.rehearsalLog?.count('noteOn')
     window.moduleDisplay?.midi(b[1], b[0] & 15, b[2])
     window.rearPanel?.midi(b[1], b[0] & 15)
+    window.wiringPlan?.midi(b[1], b[0] & 15)
   }
   if (learnSession) {
     captureLearnHit(b[1], b[0] & 15, b[2])
